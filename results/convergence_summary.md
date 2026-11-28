@@ -5,21 +5,22 @@ Energy-only market, scarcity at VoLL only, idealised firms investing merchant on
 
 | seed | optimal PV (£bn) | agents PV (£bn) | gap (£bn) | investment | operation | gap (%) |
 |---|---|---|---|---|---|---|
-| 1 | 315 | 323 | 8.1 | 2.2 | 5.9 | 2.6 |
-| 2 | 317 | 330 | 12.7 | 5.3 | 7.4 | 4.0 |
-| 3 | 312 | 322 | 10.2 | 4.1 | 6.2 | 3.3 |
+| 1 | 424 | 476 | 52.8 | 26.1 | 26.8 | 12.5 |
+| 2 | 424 | 472 | 48.5 | 23.4 | 25.0 | 11.4 |
+| 3 | 422 | 471 | 48.7 | 25.5 | 23.2 | 11.5 |
 
 Capacity in 2050 (GW, median of seeds):
 
 | tech | optimal | agents |
 |---|---|---|
-| battery | 2.8 | 26.0 |
-| ccgt | 6.8 | 17.6 |
-| gas_ccs | 10.8 | 5.6 |
+| battery | 5.1 | 27.5 |
+| ccgt | 6.8 | 18.8 |
+| gas_ccs | 10.1 | 0.0 |
 | hydro | 1.5 | 1.5 |
-| nuclear | 6.5 | 6.5 |
-| ocgt | 7.8 | 3.9 |
-| pumped_hydro | 2.9 | 2.9 |
-| solar | 46.4 | 26.0 |
-| wind_offshore | 39.2 | 11.5 |
-| wind_onshore | 57.5 | 98.0 |
+| nuclear | 14.2 | 14.2 |
+| ocgt | 14.5 | 12.0 |
+| other | 0.5 | 0.5 |
+| pumped_hydro | 7.0 | 7.0 |
+| solar | 123.5 | 91.6 |
+| wind_offshore | 32.8 | 25.8 |
+| wind_onshore | 67.4 | 60.9 |
