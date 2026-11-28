@@ -136,8 +136,8 @@ class RuleBased(DecisionMaker):
         return obs.holding_cost                # competitive: offer at the cost of holding
 
     def ic_nomination(self, obs):
-        # flow towards the dearer market at full capacity when the forecast spread covers the cost of
-        # trading across the link (losses and fees, config IC_SPREAD)
+        # nominate the flow a coupled market would give on the trader's forecasts, requiring the spread
+        # to cover the cost of trading across the link (losses and fees, config IC_SPREAD)
         return {"threshold": obs.srmc if obs.srmc is not None else 12.0, "share": 1.0}
 
     def hedge_policy(self, obs):

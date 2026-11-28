@@ -129,6 +129,7 @@ shaped by GB wind (`ukabm/data/pypsagb.py`).
 |---|---|---|---|---|---|
 | `gb_annual_outturn.csv` | One row per year 2021–2025: generation by fuel (incl. embedded wind and solar), NESO carbon intensity, MID price statistics, interconnector flows and peak import, CCGT/OCGT split | NESO "Historic generation mix and carbon intensity" (`df_fuel_ckan.csv`); Elexon Insights API, Market Index Data (APXMIDP) and FUELHH | NESO ODL v1.0; Elexon BMRS licence | NESO and Elexon statements | `scripts/fetch_outturn.py <years>` |
 | `gb_constraints.csv` | 2025 constraint cost (£1.83bn), renewable turn-down (10.4 TWh) and BM premia (£0.54bn) | LCP Delta, *From Bottlenecks to Balance* (March 2026), pp. 16–19 and 45, from NESO constraint and BM data | not stated in the repository; the foundations review calls LCP figures commercial products. Only three figures are quoted | not stated | hand-entered (`ukabm/outturn.py`: "hand-entered from cited reports") |
+| `system_prices_<year>.csv` (2021–2025) | Half-hourly GB imbalance (system) price and net imbalance volume | Elexon Insights Solution API, dataset DISEBSP (`/balancing/settlement/system-prices/{date}`), https://data.elexon.co.uk/bmrs/api/v1; downloaded 28 November 2026 | Elexon BMRS licence | Elexon statement | `scripts/fetch_system_prices.py` |
 
 ## `data/pypsagb_snapshot/`: extracts of PyPSA-GB
 

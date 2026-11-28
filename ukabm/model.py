@@ -781,15 +781,6 @@ class GBMarketModel(ModelBase):
                 kw["adder"] = scarcity_markup(firm - (d - x_max), SCARCITY_STEPS)
             return _clear(d, *a, **kw)
         p1, disp1, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
-        # README item 61: on explicitly allocated links the traders nominate flows before the auction, on
-        # their forecast of the spread (the first pass above, which is on forecasts, is their GB forecast)
-        ic_nom = None
-        if fe is not None and self.scenario.get("interconnector_allocation", "explicit") == "explicit":
-            ic_blocks, x_blocks, ic_nom = self._ic_nominations(year, ic_blocks, x_blocks, p1)
-            allb = blocks + ic_blocks + x_blocks
-            x_max = sum(np.broadcast_to(b.avail, (self.H,)) for b in x_blocks)
-            curve = merit_order(allb, self.H)
-            p1, disp1, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
         # output-limited CfDs: the plant may generate only a share of the year, and sells it in the
         # dearest hours. Those are found from this first pass: its offer is raised to the price that
         # is exceeded in that share of hours.
@@ -810,6 +801,25 @@ class GBMarketModel(ModelBase):
             tblocks, tranche_of, starts, forced = self._commit(plants, plant_blocks, blocks, members, disp1, p1,
                                                                year, res_storage=None)
             allb = tblocks + ic_blocks + x_blocks
+            curve = merit_order(allb, self.H)
+        # README item 61: on explicitly allocated links the traders nominate flows before the auction, on
+        # their forecast of the GB market: the day-ahead forecasts, with thermal plant committed and offering
+        # in tranches (minimum stable output below cost), as traders see it the day before
+        ic_nom = None
+        if fe is not None and self.scenario.get("interconnector_allocation", "explicit") == "explicit":
+            base_b = tblocks if tranche_of is not None else blocks
+
+            def flows_on(fc_ic, fc_x):                   # the coupled flows on the traders' forecasts
+                ab = base_b + fc_ic + fc_x
+                xm = sum(np.broadcast_to(b.avail, (self.H,)) for b in fc_x)
+                _, dd, _ = clear(d1 + xm, ab, self.policy.voll, scarcity_on=self.scarcity_on,
+                                 curve=merit_order(ab, self.H))
+                nb, ni = len(base_b), len(fc_ic)
+                xcap = np.stack([np.broadcast_to(b.avail, (self.H,)) for b in fc_x], 1)
+                return dd[:, nb:nb + ni], xcap - dd[:, nb + ni:]
+            ic_blocks, x_blocks, ic_nom = self._ic_nominations(year, ic_blocks, x_blocks, p1, flows_on)
+            allb = base_b + ic_blocks + x_blocks
+            x_max = sum(np.broadcast_to(b.avail, (self.H,)) for b in x_blocks)
             curve = merit_order(allb, self.H)
         # flexibility reacts to pass-1 prices
         vre = sum(np.broadcast_to(b.avail, (self.H,)) for b in plant_blocks
@@ -920,27 +930,34 @@ class GBMarketModel(ModelBase):
                     demand_domestic=base + heat + ev + h2, balancing=bal, ic_nominations=ic_nom,
                     base=base, heat=heat, ev=ev, h2=h2, storage=stor, ic_cap=ic_cap)
 
-    def _ic_nominations(self, year, ic_blocks, x_blocks, gb_forecast):
+    def _ic_nominations(self, year, ic_blocks, x_blocks, gb_forecast, flows_on=None):
         """README item 61: each explicitly allocated link's trader (InterconnectorTrader) nominates, for every
-        hour, share x capacity towards the dearer market where its forecast spread exceeds its threshold
-        (its ic_nomination policy for the year). Forecasts: the GB day-ahead forecast *gb_forecast*, and
-        the neighbour's price with an error (config.FORECAST_ERROR foreign_price_sd). The nominated flows
-        enter the day-ahead auction as fixed volumes: an import offered at the floor price, an export as
-        demand that is never bought back; both keep their value at the neighbour's price for the system
-        cost. Returns the new blocks and {market: (import MW, export MW)}."""
+        hour, the flow a coupled market would give on its own forecasts: the GB day-ahead market cleared
+        with the link offered at the trader's forecast of the neighbour's price +/- its required spread
+        (its ic_nomination policy: threshold, and share of that flow it nominates). Competitive traders'
+        combined flows close the spread, so they do not all nominate the full capacity; the flows differ
+        from the coupled optimum through the error in the neighbour's price forecast
+        (config.FORECAST_ERROR foreign_price_sd) and the GB forecast error. *flows_on(imports, exports)*
+        returns those coupled flows by link; without it (tests) a trader nominates share x capacity where
+        its forecast spread *gb_forecast* - neighbour exceeds the threshold. The nominated flows enter the
+        day-ahead auction as fixed volumes: an import offered at the floor price, an export as demand
+        bought back only at the value of lost load; both keep their value at the neighbour's price for
+        the system cost. Returns the new blocks and {market: (import MW, export MW)}."""
         H = self.H
         names = sorted(self.data.interconnector_mw_by_market(year))
         rng = np.random.default_rng([int(self._fe_seed), int(year), 61])
         sd = float(FORECAST_ERROR.get("foreign_price_sd", 0.0))
         rho = float(FORECAST_ERROR["autocorrelation"])
-        nom = {}
+        nom, links = {}, {}
         ic_blocks, x_blocks = list(ic_blocks), list(x_blocks)
+        fc_ic, fc_x = list(ic_blocks), list(x_blocks)
         for k, name in enumerate(names):
             if name in IMPLICIT_IC_MARKETS:
                 continue
             imp, exp = ic_blocks[k], x_blocks[k]
             fp = np.broadcast_to(np.asarray(imp.price, dtype=float), (H,)) - IC_SPREAD
             cap = np.broadcast_to(np.asarray(imp.avail, dtype=float), (H,))
+            xcap = np.broadcast_to(np.asarray(exp.avail, dtype=float), (H,))
             e = rng.standard_normal(H)
             err = np.empty(H)
             err[0] = e[0]
@@ -950,15 +967,25 @@ class GBMarketModel(ModelBase):
             trader = self.traders.setdefault(name, InterconnectorTrader(
                 self, name, decider=self.scenario.get("trader_logic", "rules")))
             pol = trader.ic_nomination(year, IC_SPREAD)
-            spread = gb_forecast - f_fc
             thr, share = float(pol["threshold"]), float(pol["share"])
-            f_imp = np.where(spread > thr, share * cap, 0.0)
-            f_exp = np.where(-spread > thr, share * cap, 0.0)
+            fc_ic[k] = Block(imp.key, f_fc + thr, cap)
+            fc_x[k] = Block(exp.key, f_fc - thr, xcap, demand_bid=True)
+            links[k] = (name, fp, f_fc, cap, xcap, thr, share)
+        flows = flows_on(fc_ic, fc_x) if (flows_on is not None and links) else None
+        for k, (name, fp, f_fc, cap, xcap, thr, share) in links.items():
+            if flows is not None:
+                f_imp = share * np.clip(flows[0][:, k], 0.0, cap)
+                f_exp = share * np.clip(flows[1][:, k], 0.0, xcap)
+            else:
+                spread = gb_forecast - f_fc
+                f_imp = np.where(spread > thr, share * cap, 0.0)
+                f_exp = np.where(-spread > thr, share * cap, 0.0)
             nom[name] = (f_imp, f_exp)
-            ic_blocks[k] = Block(imp.key, np.full(H, -500.0), f_imp, value=fp + IC_SPREAD)   # exchange price floor
+            ic_blocks[k] = Block(ic_blocks[k].key, np.full(H, -500.0), f_imp, value=fp + IC_SPREAD)   # exchange price floor
             # nominated exports flow unless GB would otherwise lose load: NESO can curtail them in an
             # emergency, so they are bought back only at the value of lost load
-            x_blocks[k] = Block(exp.key, np.full(H, self.policy.voll * 0.999), f_exp, demand_bid=True, value=fp - IC_SPREAD)
+            x_blocks[k] = Block(x_blocks[k].key, np.full(H, self.policy.voll * 0.999), f_exp, demand_bid=True,
+                                value=fp - IC_SPREAD)
         return ic_blocks, x_blocks, nom
 
     def _balance(self, year, plants, allb, disp, price_da, stor_da, resp, actual_avail, offered, dem_dev,

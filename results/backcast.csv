@@ -1,146 +1,146 @@
 year,metric,model,outturn,diff
-2021,"price, mean vs day-ahead baseload (GBP/MWh)",105.062,127.467,-22.405
-2021,"price, time-weighted mean vs MID (GBP/MWh)",105.062,115.245,-10.183
-2021,"price, model demand-weighted vs MID volume-weighted (GBP/MWh)",107.806,119.999,-12.193
-2021,price p05 (GBP/MWh),27.823,42.114,-14.291
-2021,price p50 (GBP/MWh),115.139,90.71,24.429
-2021,price p95 (GBP/MWh),131.004,248.882,-117.878
-2021,negative-price hours,43.0,32.5,10.5
-2021,"carbon intensity, NESO basis (g/kWh)",171.921,186.684,-14.763
-2021,"carbon intensity, NESO basis, after BM redispatch (g/kWh)",176.451,186.684,-10.233
-2021,"carbon intensity, direct combustion (g/kWh)",139.476,,
-2021,constraint cost (GBP bn),0.591,,
-2021,constraint cost excl. BM premia (GBP bn),0.591,,
-2021,renewable curtailment in BM (TWh),3.477,,
-2021,gas (CCGT+OCGT) (TWh),109.475,107.273,2.202
-2021,"wind and solar, available (TWh)",75.847,76.288,-0.441
-2021,nuclear (TWh),45.333,43.417,1.916
-2021,wind incl. embedded (TWh),64.218,62.174,2.044
-2021,gas after BM redispatch (TWh),113.713,107.273,6.44
-2021,wind after BM redispatch (TWh),60.767,62.174,-1.407
-2021,solar (TWh),11.629,11.792,-0.163
-2021,biomass (TWh),20.553,19.018,1.535
-2021,hydro (TWh),3.385,3.237,0.148
-2021,pumped storage discharge (TWh),0.937,1.805,-0.868
-2021,coal (TWh),1.83,4.974,-3.144
+2021,"price, mean vs day-ahead baseload (GBP/MWh)",105.307,127.467,-22.16
+2021,"price, time-weighted mean vs MID (GBP/MWh)",105.307,115.245,-9.938
+2021,"price, model demand-weighted vs MID volume-weighted (GBP/MWh)",107.871,119.999,-12.128
+2021,price p05 (GBP/MWh),39.463,42.114,-2.651
+2021,price p50 (GBP/MWh),115.063,90.71,24.353
+2021,price p95 (GBP/MWh),131.196,248.882,-117.686
+2021,negative-price hours,42.0,32.5,9.5
+2021,"carbon intensity, NESO basis (g/kWh)",172.456,186.684,-14.228
+2021,"carbon intensity, NESO basis, after BM redispatch (g/kWh)",177.488,186.684,-9.196
+2021,"carbon intensity, direct combustion (g/kWh)",140.085,,
+2021,constraint cost (GBP bn),0.666,,
+2021,constraint cost excl. BM premia (GBP bn),0.666,,
+2021,renewable curtailment in BM (TWh),3.54,,
+2021,gas (CCGT+OCGT) (TWh),109.827,107.273,2.554
+2021,"wind and solar, available (TWh)",75.808,76.288,-0.481
+2021,nuclear (TWh),45.312,43.417,1.895
+2021,wind incl. embedded (TWh),64.182,62.174,2.008
+2021,gas after BM redispatch (TWh),114.697,107.273,7.424
+2021,wind after BM redispatch (TWh),60.679,62.174,-1.495
+2021,solar (TWh),11.626,11.792,-0.166
+2021,biomass (TWh),20.584,19.018,1.566
+2021,hydro (TWh),3.407,3.237,0.17
+2021,pumped storage discharge (TWh),0.822,1.805,-0.983
+2021,coal (TWh),1.885,4.974,-3.089
 2021,"other (CHP, waste, oil) (TWh)",4.686,1.832,2.854
-2021,imports (TWh),34.19,29.22,4.97
-2021,exports (TWh),16.932,4.405,12.527
-2021,net imports (TWh),17.258,24.815,-7.557
-2021,total supply incl. imports (TWh),296.524,284.868,11.656
-2022,"price, mean vs day-ahead baseload (GBP/MWh)",179.304,211.847,-32.543
-2022,"price, time-weighted mean vs MID (GBP/MWh)",179.304,198.19,-18.886
-2022,"price, model demand-weighted vs MID volume-weighted (GBP/MWh)",183.744,202.136,-18.392
-2022,price p05 (GBP/MWh),75.353,60.794,14.559
-2022,price p50 (GBP/MWh),193.916,179.69,14.226
+2021,imports (TWh),33.531,29.22,4.311
+2021,exports (TWh),17.197,4.405,12.792
+2021,net imports (TWh),16.334,24.815,-8.481
+2021,total supply incl. imports (TWh),296.46,284.868,11.592
+2022,"price, mean vs day-ahead baseload (GBP/MWh)",176.248,211.847,-35.599
+2022,"price, time-weighted mean vs MID (GBP/MWh)",176.248,198.19,-21.942
+2022,"price, model demand-weighted vs MID volume-weighted (GBP/MWh)",180.471,202.136,-21.665
+2022,price p05 (GBP/MWh),62.096,60.794,1.302
+2022,price p50 (GBP/MWh),193.649,179.69,13.959
 2022,price p95 (GBP/MWh),214.924,399.543,-184.619
-2022,negative-price hours,25.0,65.5,-40.5
-2022,"carbon intensity, NESO basis (g/kWh)",196.099,182.577,13.522
-2022,"carbon intensity, NESO basis, after BM redispatch (g/kWh)",199.404,182.577,16.827
-2022,"carbon intensity, direct combustion (g/kWh)",167.395,,
-2022,constraint cost (GBP bn),0.956,,
-2022,constraint cost excl. BM premia (GBP bn),0.956,,
-2022,renewable curtailment in BM (TWh),4.688,,
-2022,gas (CCGT+OCGT) (TWh),118.048,111.249,6.799
-2022,"wind and solar, available (TWh)",92.164,94.35,-2.187
-2022,nuclear (TWh),34.74,44.728,-9.988
-2022,wind incl. embedded (TWh),79.215,77.218,1.997
-2022,gas after BM redispatch (TWh),124.863,111.249,13.614
-2022,wind after BM redispatch (TWh),74.527,77.218,-2.691
-2022,solar (TWh),12.949,13.272,-0.323
-2022,biomass (TWh),20.625,14.97,5.655
-2022,hydro (TWh),3.399,3.329,0.07
-2022,pumped storage discharge (TWh),1.179,1.921,-0.742
-2022,coal (TWh),8.249,4.273,3.976
+2022,negative-price hours,29.0,65.5,-36.5
+2022,"carbon intensity, NESO basis (g/kWh)",195.055,182.577,12.478
+2022,"carbon intensity, NESO basis, after BM redispatch (g/kWh)",199.192,182.577,16.615
+2022,"carbon intensity, direct combustion (g/kWh)",166.264,,
+2022,constraint cost (GBP bn),1.045,,
+2022,constraint cost excl. BM premia (GBP bn),1.045,,
+2022,renewable curtailment in BM (TWh),4.646,,
+2022,gas (CCGT+OCGT) (TWh),118.195,111.249,6.946
+2022,"wind and solar, available (TWh)",92.119,94.35,-2.232
+2022,nuclear (TWh),34.748,44.728,-9.98
+2022,wind incl. embedded (TWh),79.18,77.218,1.962
+2022,gas after BM redispatch (TWh),125.192,111.249,13.943
+2022,wind after BM redispatch (TWh),74.597,77.218,-2.621
+2022,solar (TWh),12.939,13.272,-0.333
+2022,biomass (TWh),20.643,14.97,5.673
+2022,hydro (TWh),3.41,3.329,0.081
+2022,pumped storage discharge (TWh),0.903,1.921,-1.018
+2022,coal (TWh),7.862,4.273,3.589
 2022,"other (CHP, waste, oil) (TWh)",4.531,2.555,1.976
-2022,imports (TWh),19.811,16.228,3.583
-2022,exports (TWh),34.432,20.435,13.997
-2022,net imports (TWh),-14.621,-4.207,-10.414
-2022,total supply incl. imports (TWh),303.173,289.783,13.39
-2023,"price, mean vs day-ahead baseload (GBP/MWh)",88.617,97.302,-8.685
-2023,"price, time-weighted mean vs MID (GBP/MWh)",88.617,93.523,-4.906
-2023,"price, model demand-weighted vs MID volume-weighted (GBP/MWh)",91.666,96.711,-5.045
-2023,price p05 (GBP/MWh),12.0,21.098,-9.098
+2022,imports (TWh),20.074,16.228,3.846
+2022,exports (TWh),34.834,20.435,14.399
+2022,net imports (TWh),-14.759,-4.207,-10.552
+2022,total supply incl. imports (TWh),303.323,289.783,13.54
+2023,"price, mean vs day-ahead baseload (GBP/MWh)",88.241,97.302,-9.061
+2023,"price, time-weighted mean vs MID (GBP/MWh)",88.241,93.523,-5.282
+2023,"price, model demand-weighted vs MID volume-weighted (GBP/MWh)",91.006,96.711,-5.705
+2023,price p05 (GBP/MWh),6.789,21.098,-14.309
 2023,price p50 (GBP/MWh),99.479,91.465,8.014
-2023,price p95 (GBP/MWh),119.174,161.373,-42.199
-2023,negative-price hours,123.0,214.0,-91.0
-2023,"carbon intensity, NESO basis (g/kWh)",152.025,151.229,0.796
-2023,"carbon intensity, NESO basis, after BM redispatch (g/kWh)",158.451,151.229,7.222
-2023,"carbon intensity, direct combustion (g/kWh)",121.686,,
-2023,constraint cost (GBP bn),0.588,,
-2023,constraint cost excl. BM premia (GBP bn),0.588,,
-2023,renewable curtailment in BM (TWh),4.507,,
-2023,gas (CCGT+OCGT) (TWh),93.99,86.709,7.281
-2023,"wind and solar, available (TWh)",93.982,96.8,-2.818
-2023,nuclear (TWh),34.58,38.298,-3.718
-2023,wind incl. embedded (TWh),80.596,78.95,1.646
-2023,gas after BM redispatch (TWh),98.356,86.709,11.647
-2023,wind after BM redispatch (TWh),76.165,78.95,-2.785
-2023,solar (TWh),13.386,13.55,-0.164
+2023,price p95 (GBP/MWh),118.066,161.373,-43.307
+2023,negative-price hours,135.0,214.0,-79.0
+2023,"carbon intensity, NESO basis (g/kWh)",151.882,151.229,0.653
+2023,"carbon intensity, NESO basis, after BM redispatch (g/kWh)",158.093,151.229,6.864
+2023,"carbon intensity, direct combustion (g/kWh)",121.37,,
+2023,constraint cost (GBP bn),0.594,,
+2023,constraint cost excl. BM premia (GBP bn),0.594,,
+2023,renewable curtailment in BM (TWh),4.342,,
+2023,gas (CCGT+OCGT) (TWh),94.155,86.709,7.446
+2023,"wind and solar, available (TWh)",93.843,96.8,-2.957
+2023,nuclear (TWh),34.529,38.298,-3.769
+2023,wind incl. embedded (TWh),80.505,78.95,1.555
+2023,gas after BM redispatch (TWh),98.497,86.709,11.788
+2023,wind after BM redispatch (TWh),76.257,78.95,-2.693
+2023,solar (TWh),13.338,13.55,-0.212
 2023,biomass (TWh),20.336,13.358,6.978
-2023,hydro (TWh),3.339,3.248,0.091
-2023,pumped storage discharge (TWh),1.641,1.658,-0.017
-2023,coal (TWh),0.348,2.763,-2.415
-2023,"other (CHP, waste, oil) (TWh)",4.309,2.57,1.739
-2023,imports (TWh),29.855,33.522,-3.667
-2023,exports (TWh),18.236,10.137,8.099
-2023,net imports (TWh),11.619,23.385,-11.766
-2023,total supply incl. imports (TWh),283.4,274.604,8.796
-2024,"price, mean vs day-ahead baseload (GBP/MWh)",71.404,75.692,-4.288
-2024,"price, time-weighted mean vs MID (GBP/MWh)",71.404,71.382,0.022
-2024,"price, model demand-weighted vs MID volume-weighted (GBP/MWh)",73.715,73.549,0.166
-2024,price p05 (GBP/MWh),9.121,8.89,0.231
-2024,price p50 (GBP/MWh),83.094,73.91,9.184
+2023,hydro (TWh),3.384,3.248,0.136
+2023,pumped storage discharge (TWh),0.84,1.658,-0.818
+2023,coal (TWh),0.288,2.763,-2.475
+2023,"other (CHP, waste, oil) (TWh)",4.306,2.57,1.736
+2023,imports (TWh),30.588,33.522,-2.934
+2023,exports (TWh),19.031,10.137,8.894
+2023,net imports (TWh),11.558,23.385,-11.827
+2023,total supply incl. imports (TWh),283.949,274.604,9.345
+2024,"price, mean vs day-ahead baseload (GBP/MWh)",71.179,75.692,-4.513
+2024,"price, time-weighted mean vs MID (GBP/MWh)",71.179,71.382,-0.203
+2024,"price, model demand-weighted vs MID volume-weighted (GBP/MWh)",73.327,73.549,-0.222
+2024,price p05 (GBP/MWh),6.789,8.89,-2.101
+2024,price p50 (GBP/MWh),83.861,73.91,9.951
 2024,price p95 (GBP/MWh),100.661,110.738,-10.077
-2024,negative-price hours,97.0,247.5,-150.5
-2024,"carbon intensity, NESO basis (g/kWh)",129.12,127.688,1.432
-2024,"carbon intensity, NESO basis, after BM redispatch (g/kWh)",134.295,127.688,6.607
-2024,"carbon intensity, direct combustion (g/kWh)",99.152,,
-2024,constraint cost (GBP bn),0.432,,
-2024,constraint cost excl. BM premia (GBP bn),0.432,,
-2024,renewable curtailment in BM (TWh),4.271,,
-2024,gas (CCGT+OCGT) (TWh),76.896,72.618,4.278
-2024,"wind and solar, available (TWh)",102.773,105.006,-2.232
-2024,nuclear (TWh),34.646,38.365,-3.719
-2024,wind incl. embedded (TWh),88.674,82.654,6.02
-2024,gas after BM redispatch (TWh),80.759,72.618,8.141
-2024,wind after BM redispatch (TWh),84.489,82.654,1.835
-2024,solar (TWh),14.1,14.064,0.036
-2024,biomass (TWh),20.236,18.82,1.416
-2024,hydro (TWh),3.33,3.583,-0.253
-2024,pumped storage discharge (TWh),2.029,1.884,0.145
-2024,coal (TWh),0.236,1.572,-1.336
-2024,"other (CHP, waste, oil) (TWh)",4.077,3.337,0.74
-2024,imports (TWh),38.321,43.924,-5.603
-2024,exports (TWh),13.331,10.625,2.706
-2024,net imports (TWh),24.99,33.299,-8.309
-2024,total supply incl. imports (TWh),284.271,280.94,3.331
-2025,"price, mean vs day-ahead baseload (GBP/MWh)",78.744,83.933,-5.189
-2025,"price, time-weighted mean vs MID (GBP/MWh)",78.744,79.887,-1.143
-2025,"price, model demand-weighted vs MID volume-weighted (GBP/MWh)",80.903,80.915,-0.012
-2025,price p05 (GBP/MWh),11.167,8.72,2.447
+2024,negative-price hours,103.0,247.5,-144.5
+2024,"carbon intensity, NESO basis (g/kWh)",129.927,127.688,2.239
+2024,"carbon intensity, NESO basis, after BM redispatch (g/kWh)",135.92,127.688,8.232
+2024,"carbon intensity, direct combustion (g/kWh)",99.887,,
+2024,constraint cost (GBP bn),0.496,,
+2024,constraint cost excl. BM premia (GBP bn),0.496,,
+2024,renewable curtailment in BM (TWh),4.348,,
+2024,gas (CCGT+OCGT) (TWh),77.466,72.618,4.848
+2024,"wind and solar, available (TWh)",102.585,105.006,-2.421
+2024,nuclear (TWh),34.605,38.365,-3.76
+2024,wind incl. embedded (TWh),88.535,82.654,5.881
+2024,gas after BM redispatch (TWh),82.147,72.618,9.529
+2024,wind after BM redispatch (TWh),84.274,82.654,1.62
+2024,solar (TWh),14.05,14.064,-0.014
+2024,biomass (TWh),20.294,18.82,1.474
+2024,hydro (TWh),3.373,3.583,-0.21
+2024,pumped storage discharge (TWh),0.755,1.884,-1.129
+2024,coal (TWh),0.218,1.572,-1.354
+2024,"other (CHP, waste, oil) (TWh)",4.071,3.337,0.734
+2024,imports (TWh),38.053,43.924,-5.871
+2024,exports (TWh),14.186,10.625,3.561
+2024,net imports (TWh),23.867,33.299,-9.432
+2024,total supply incl. imports (TWh),283.957,280.94,3.017
+2025,"price, mean vs day-ahead baseload (GBP/MWh)",78.178,83.933,-5.755
+2025,"price, time-weighted mean vs MID (GBP/MWh)",78.178,79.887,-1.709
+2025,"price, model demand-weighted vs MID volume-weighted (GBP/MWh)",80.339,80.915,-0.576
+2025,price p05 (GBP/MWh),6.789,8.72,-1.931
 2025,price p50 (GBP/MWh),89.776,82.22,7.556
-2025,price p95 (GBP/MWh),107.705,123.396,-15.691
-2025,negative-price hours,73.0,244.0,-171.0
-2025,"carbon intensity, NESO basis (g/kWh)",126.51,129.667,-3.157
-2025,"carbon intensity, NESO basis, after BM redispatch (g/kWh)",136.302,129.667,6.635
-2025,"carbon intensity, direct combustion (g/kWh)",98.063,,
-2025,constraint cost (GBP bn),0.823,1.83,-1.007
-2025,constraint cost excl. BM premia (GBP bn),0.823,1.29,-0.467
+2025,price p95 (GBP/MWh),107.908,123.396,-15.488
+2025,negative-price hours,92.0,244.0,-152.0
+2025,"carbon intensity, NESO basis (g/kWh)",127.359,129.667,-2.308
+2025,"carbon intensity, NESO basis, after BM redispatch (g/kWh)",137.38,129.667,7.713
+2025,"carbon intensity, direct combustion (g/kWh)",98.854,,
+2025,constraint cost (GBP bn),0.867,1.83,-0.963
+2025,constraint cost excl. BM premia (GBP bn),0.867,1.29,-0.423
 2025,renewable curtailment in BM (TWh),7.082,10.4,-3.318
-2025,gas (CCGT+OCGT) (TWh),79.077,77.306,1.771
-2025,"wind and solar, available (TWh)",111.341,114.66,-3.32
-2025,nuclear (TWh),34.682,34.153,0.529
-2025,wind incl. embedded (TWh),93.344,85.846,7.498
-2025,gas after BM redispatch (TWh),86.248,77.306,8.942
-2025,wind after BM redispatch (TWh),86.342,85.846,0.496
-2025,solar (TWh),17.997,18.661,-0.664
-2025,biomass (TWh),20.022,19.933,0.089
-2025,hydro (TWh),3.322,3.366,-0.044
-2025,pumped storage discharge (TWh),1.908,1.311,0.597
+2025,gas (CCGT+OCGT) (TWh),79.597,77.306,2.291
+2025,"wind and solar, available (TWh)",110.99,114.66,-3.67
+2025,nuclear (TWh),34.634,34.153,0.481
+2025,wind incl. embedded (TWh),93.162,85.846,7.316
+2025,gas after BM redispatch (TWh),87.089,77.306,9.783
+2025,wind after BM redispatch (TWh),86.164,85.846,0.318
+2025,solar (TWh),17.828,18.661,-0.833
+2025,biomass (TWh),20.021,19.933,0.088
+2025,hydro (TWh),3.378,3.366,0.012
+2025,pumped storage discharge (TWh),0.536,1.311,-0.775
 2025,coal (TWh),0.0,0.0,0.0
-2025,"other (CHP, waste, oil) (TWh)",3.983,4.668,-0.685
-2025,imports (TWh),38.057,43.957,-5.9
-2025,exports (TWh),18.086,14.811,3.275
-2025,net imports (TWh),19.971,29.145,-9.174
-2025,total supply incl. imports (TWh),294.627,289.229,5.398
+2025,"other (CHP, waste, oil) (TWh)",3.981,4.668,-0.687
+2025,imports (TWh),37.689,43.957,-6.268
+2025,exports (TWh),18.642,14.811,3.831
+2025,net imports (TWh),19.048,29.145,-10.097
+2025,total supply incl. imports (TWh),293.97,289.229,4.741
