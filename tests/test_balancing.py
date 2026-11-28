@@ -82,3 +82,41 @@ def test_a_firms_day_ahead_position_is_its_decision(year2025):
     assert r2["balancing"]["imbalance"].mean() < res["balancing"]["imbalance"].mean()
     vol = sum(v[0] for v in r2["balancing"]["vre_imbalance"].values())
     assert vol > 0                        # wind and solar long against their positions
+
+
+# ------------------------------------------------- explicit interconnector allocation (README item 61)
+def test_explicit_links_follow_trader_nominations(year2025):
+    m, plants, res = year2025
+    nom = res["ic_nominations"]
+    assert nom and not ({"NO2", "SEM"} & set(nom))           # coupled links are not nominated
+    for name, (f_imp, f_exp) in nom.items():
+        assert not ((f_imp > 0) & (f_exp > 0)).any()          # one direction per hour
+    # the nominated volumes flow whatever the day-ahead price turns out to be
+    k = {b.key: j for j, b in enumerate(res["blocks"])}
+    names = sorted(m.data.interconnector_mw_by_market(2025))
+    for i, name in enumerate(names):
+        if name in nom:
+            assert np.allclose(res["disp"][:, k[-1 - i]], nom[name][0])
+
+
+class Timid(decisions.ExpectationBids):
+    """An interconnector trader that only trades very large forecast spreads."""
+    name = "timid"
+
+    def ic_nomination(self, obs):
+        return {"threshold": 200.0, "share": 0.5}
+
+
+decisions.register("timid", Timid)
+
+
+def test_traders_decide_and_coupling_is_a_scenario():
+    def flows(sc):
+        m = GBMarketModel(sc, end=2025, network_every=0)
+        return m.run_market(2025, m.active(2025))
+    timid = flows({"trader_logic": "timid"})
+    rules = flows({})
+    vol = lambda r: sum(float(a.sum() + b.sum()) for a, b in r["ic_nominations"].values())
+    assert vol(timid) < 0.2 * vol(rules)
+    coupled = flows({"interconnector_allocation": "coupled"})
+    assert coupled["ic_nominations"] is None

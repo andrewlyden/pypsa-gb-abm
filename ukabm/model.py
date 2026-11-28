@@ -18,7 +18,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-from .agents import GenCo, Plant
+from .agents import GenCo, InterconnectorTrader, Plant
 from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
                      BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER,
@@ -145,6 +145,7 @@ class GBMarketModel(ModelBase):
         self.scenario = validate_scenario(scenario or {})    # an unknown key is an error
         self.rng = np.random.default_rng(seed)
         self._fe_seed = int(seed)             # forecast errors draw from their own generator (item 58)
+        self.traders = {}                     # interconnector traders by market (item 61), made on first use
         self.data = data or PyPSAGBData()
         self.prof = self.data.profiles
         self.H = len(self.prof)
@@ -675,6 +676,15 @@ class GBMarketModel(ModelBase):
                 kw["adder"] = scarcity_markup(firm - (d - x_max), SCARCITY_STEPS)
             return _clear(d, *a, **kw)
         p1, disp1, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+        # README item 61: on explicitly allocated links the traders nominate flows before the auction, on
+        # their forecast of the spread (the first pass above, which is on forecasts, is their GB forecast)
+        ic_nom = None
+        if fe is not None and self.scenario.get("interconnector_allocation", "explicit") == "explicit":
+            ic_blocks, x_blocks, ic_nom = self._ic_nominations(year, ic_blocks, x_blocks, p1)
+            allb = blocks + ic_blocks + x_blocks
+            x_max = sum(np.broadcast_to(b.avail, (self.H,)) for b in x_blocks)
+            curve = merit_order(allb, self.H)
+            p1, disp1, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
         # output-limited CfDs: the plant may generate only a share of the year, and sells it in the
         # dearest hours. Those are found from this first pass: its offer is raised to the price that
         # is exceeded in that share of hours.
@@ -757,8 +767,47 @@ class GBMarketModel(ModelBase):
         # stage; demand_domestic = GB final consumption, the volume policy costs are recovered from
         return dict(price=price, disp=disp, unserved=uns, blocks=allb, demand=d2 + export, export=export,
                     starts_mw=starts, forced_online=forced if self.inflexibility else {},
-                    demand_domestic=base + heat + ev + h2, balancing=bal,
+                    demand_domestic=base + heat + ev + h2, balancing=bal, ic_nominations=ic_nom,
                     base=base, heat=heat, ev=ev, h2=h2, storage=stor, ic_cap=ic_cap)
+
+    def _ic_nominations(self, year, ic_blocks, x_blocks, gb_forecast):
+        """README item 61: each explicitly allocated link's trader (InterconnectorTrader) nominates, for every
+        hour, share x capacity towards the dearer market where its forecast spread exceeds its threshold
+        (its ic_nomination policy for the year). Forecasts: the GB day-ahead forecast *gb_forecast*, and
+        the neighbour's price with an error (config.FORECAST_ERROR foreign_price_sd). The nominated flows
+        enter the day-ahead auction as fixed volumes: an import offered at the floor price, an export as
+        demand that is never bought back; both keep their value at the neighbour's price for the system
+        cost. Returns the new blocks and {market: (import MW, export MW)}."""
+        H = self.H
+        names = sorted(self.data.interconnector_mw_by_market(year))
+        rng = np.random.default_rng([int(self._fe_seed), int(year), 61])
+        sd = float(FORECAST_ERROR.get("foreign_price_sd", 0.0))
+        rho = float(FORECAST_ERROR["autocorrelation"])
+        nom = {}
+        ic_blocks, x_blocks = list(ic_blocks), list(x_blocks)
+        for k, name in enumerate(names):
+            if name in IMPLICIT_IC_MARKETS:
+                continue
+            imp, exp = ic_blocks[k], x_blocks[k]
+            fp = np.broadcast_to(np.asarray(imp.price, dtype=float), (H,)) - IC_SPREAD
+            cap = np.broadcast_to(np.asarray(imp.avail, dtype=float), (H,))
+            e = rng.standard_normal(H)
+            err = np.empty(H)
+            err[0] = e[0]
+            for h in range(1, H):
+                err[h] = rho * err[h - 1] + np.sqrt(1 - rho ** 2) * e[h]
+            f_fc = fp * (1 + sd * err)
+            trader = self.traders.setdefault(name, InterconnectorTrader(
+                self, name, decider=self.scenario.get("trader_logic", "rules")))
+            pol = trader.ic_nomination(year, IC_SPREAD)
+            spread = gb_forecast - f_fc
+            thr, share = float(pol["threshold"]), float(pol["share"])
+            f_imp = np.where(spread > thr, share * cap, 0.0)
+            f_exp = np.where(-spread > thr, share * cap, 0.0)
+            nom[name] = (f_imp, f_exp)
+            ic_blocks[k] = Block(imp.key, np.full(H, -500.0), f_imp, value=fp + IC_SPREAD)   # exchange price floor
+            x_blocks[k] = Block(exp.key, np.full(H, 1e5), f_exp, demand_bid=True, value=fp - IC_SPREAD)
+        return ic_blocks, x_blocks, nom
 
     def _balance(self, year, plants, allb, disp, price_da, stor_da, resp, actual_avail, offered, dem_dev,
                  n_plant, n_import):
@@ -1004,7 +1053,7 @@ class GBMarketModel(ModelBase):
         pmap = {p.pid: p for p in plants}
         for j, b in enumerate(res["blocks"]):
             q = res["disp"][:, j]
-            price = np.broadcast_to(b.price, q.shape)
+            price = np.broadcast_to(b.price if b.value is None else b.value, q.shape)
             if b.key > 0:
                 p = pmap[b.key]
                 for k, v in variable_cost(p.tech, p.efficiency, float(q.sum()), year, self.fuels, self.policy).items():
@@ -1327,6 +1376,26 @@ class GBMarketModel(ModelBase):
         self.cfd_last = dict(awarded_mw=sum(mw.values()), budget_gbp=sum(budgets) if budgets else np.nan)
         return built
 
+    def _trader_profits(self, year, res):
+        """Realised profit of each interconnector trader (README item 61): the day-ahead spread on its
+        nominated flows less the cost of trading (IC_SPREAD); fed to its decision maker."""
+        nom = res.get("ic_nominations") or {}
+        price = res["price"]
+        names = sorted(self.data.interconnector_mw_by_market(year))
+        imp_blocks = {b.key: b for b in res["blocks"] if -10 < b.key < 0}
+        out = {}
+        for k, name in enumerate(names):
+            if name not in nom or (-1 - k) not in imp_blocks:
+                continue
+            fp = np.broadcast_to(imp_blocks[-1 - k].value, price.shape) - IC_SPREAD
+            f_imp, f_exp = nom[name]
+            pr = float((f_imp * (price - fp - IC_SPREAD)).sum() + (f_exp * (fp - price - IC_SPREAD)).sum())
+            out[name] = pr
+            tr = self.traders[name]
+            tr.profit_history.append((year, pr))
+            tr.decider.learn(Outcome(year=year, profit=pr, by_plant={}))
+        return out
+
     def _learn(self, year, plants):
         """Give each firm's decision maker its realised profit this year (the reward for learning agents)."""
         for g in self.gencos:
@@ -1527,6 +1596,7 @@ class GBMarketModel(ModelBase):
         res = self.run_market(y, plants)
         res["ancillary"] = self.ancillary_market(y, plants, res)
         st = self.settle(y, plants, res)
+        trader_profit = self._trader_profits(y, res)
         anc = res["ancillary"]
         if anc is not None:
             self.ancillary_net_battery = sum(anc["revenue"][p.pid] - anc["cost"][p.pid]
@@ -1587,6 +1657,11 @@ class GBMarketModel(ModelBase):
             rec[f"battery_{k}_k_per_mw"] = v / 1e3
         # services paid to batteries (not yet passed to retail prices or the levy)
         rec["battery_services_bn"] = st["battery"]["services"] * sum(p.mw for p in plants if p.tech == "battery") / 1e9
+        if res.get("ic_nominations"):   # explicit interconnector allocation (README item 61)
+            rec["ic_trader_profit_bn"] = sum(trader_profit.values()) / 1e9
+            nomv = res["ic_nominations"].values()
+            rec["ic_explicit_import_twh"] = sum(float(a.sum()) for a, _ in nomv) / 1e6
+            rec["ic_explicit_export_twh"] = sum(float(b.sum()) for _, b in nomv) / 1e6
         bal = res.get("balancing")
         if bal is not None:      # forecast error and balancing (README item 58)
             ip = bal["price_imbalance"]
@@ -1664,6 +1739,7 @@ class GBMarketModel(ModelBase):
         total and by technology), MW closed, and MW committed that year by route."""
         df = self.datacollector.get_agent_vars_dataframe().reset_index()
         names = {g.unique_id: g.name for g in self.gencos}
+        df = df[df["AgentID"].isin(names)]          # firms only (interconnector traders are agents too)
         df.insert(0, "firm", df["AgentID"].map(names))
         df["year"] = df["year"].astype(int)
         return df.drop(columns=[c for c in ("Step", "AgentID") if c in df]).sort_values(["year", "firm"]).reset_index(drop=True)
