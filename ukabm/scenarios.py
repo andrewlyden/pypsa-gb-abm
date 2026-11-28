@@ -46,6 +46,7 @@ SCENARIO_KEYS = {
     "uncertain_future": "draw gas and carbon price shocks the agents do not foresee (default true; item 35)",
     "interconnector_allocation": "explicit (default: capacity auctions on FR/BE/NL/DK/DE links, flows nominated by traders on forecasts; item 61) | coupled",
     "trader_logic": "decision maker of the interconnector traders (default rules)",
+    "intraday": "an intraday market between day-ahead and balancing (default true; item 58)",
     "balancing": "day-ahead on forecasts, NESO balancing in real time, imbalance settlement (default true; item 58)",
     "inflexibility": "thermal minimum stable generation and start costs in the market and the evaluator (default true; item 57)",
     "ancillary": "battery ancillary revenue: market (default, the reserve and response market, item 56) | pot (fixed pot)",

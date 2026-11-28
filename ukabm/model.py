@@ -826,20 +826,24 @@ class GBMarketModel(ModelBase):
             base = base - e_dem
             # intraday (README item 58): on the intraday forecast, wind and solar owners trade out a share of
             # their expected deviation and demand its expected change; flexible units clear it at one price
-            fid = self._forecast_errors(year, "intraday")
+            fid = self._forecast_errors(year, "intraday") if self.scenario.get("intraday", True) else None
             pmap_i = {p.pid: p for p in plants}
-            target = {}
-            for pid, a in actual_avail.items():
+            target = dict(offered)
+            for pid, a in (actual_avail.items() if fid is not None else ()):
                 p = pmap_i[pid]
                 id_av = np.clip(a / max(p.mw, 1e-9) + fid["solar" if p.tech == "solar" else "wind"], 0.0, 1.0) * p.mw
                 s = float(self._policy(p, "intraday_policy")["trade_share"])
                 target[pid] = offered[pid] + s * (id_av - offered[pid])
-            idr = self._balance(year, plants, allb, disp, price, stor, resp, target, offered,
-                                fid["demand"] - e_dem, len(plant_blocks), len(ic_blocks),
-                                policy_kind="intraday_policy", uniform=True)
-            disp, stor = idr["disp"], idr["storage"]
+            if fid is not None:
+                idr = self._balance(year, plants, allb, disp, price, stor, resp, target, offered,
+                                    fid["demand"] - e_dem, len(plant_blocks), len(ic_blocks),
+                                    policy_kind="intraday_policy", uniform=True)
+                disp, stor = idr["disp"], idr["storage"]
+                rt_dev = -fid["demand"] + idr["unresolved"]
+            else:                  # no intraday market: NESO balances the whole day-ahead error
+                idr, rt_dev = None, -e_dem
             bal = self._balance(year, plants, allb, disp, price, stor, resp, actual_avail, target,
-                                -fid["demand"] + idr["unresolved"], len(plant_blocks), len(ic_blocks))
+                                rt_dev, len(plant_blocks), len(ic_blocks))
             bal["intraday"] = idr
             disp, stor = bal["disp"], bal["storage"]
             for b in allb:                        # wind and solar blocks: back to what was physically available
