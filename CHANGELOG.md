@@ -135,6 +135,10 @@ earlier decision rules, firms and fleet, but on today's data, so it does not rep
 * **Plant whose CfD or RO has ended** is eligible for the Capacity Market and is no longer counted as
   supported (`Plant.scheme`, `Plant.supported`).
 * **The planner's build limits** are net of the contracted pipeline, year by year, as the firms' are.
+* **Merchant investment under build limits.** A firm whose best technology had no build room left for
+  its online year was skipped instead of taking its next-best option, so with identical firms merchant
+  investment stopped for the year. Technologies without build room are now left out of the firm's
+  options (found by the convergence test).
 * **Biomass conversions**: RO to 2026 (was 2032–36), then the low-carbon dispatchable CfDs of
   2027–2030 with output limited to a load factor of 0.27 (`config.BIOMASS_CFD`).
 
