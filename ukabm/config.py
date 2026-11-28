@@ -78,6 +78,23 @@ DEFAULTS = {"decision_logic": "expectations", "government": "targets", "system_o
 
 MUST_RUN_OFFER = -50.0       # GBP/MWh offer of plant that runs whatever the price ("other", nuclear)
 
+# Plant inflexibility in the market (README item 57). Thermal plant commits each day and cannot run
+# below its minimum stable generation (share of committed MW) while committed; every MW started
+# costs start_cost (GBP per MW per start: fuel to warm up, wear). Used by the agents' market
+# (market.commitment_tranches) and, identically, by the evaluator (PyPSA linearised unit
+# commitment), so the gap is not biased by it; the planner's investment LP has none.
+# ASSUMPTIONS: minimum stable generation of GB CCGTs is typically 40-50 % of capacity; start costs
+# are of the order of the lower-bound warm-start costs per MW of capacity in Kumar et al. (2012),
+# Power plant cycling costs, NREL/SR-5500-55433 (gas combined cycle ~USD 55/MW, large coal
+# ~USD 100/MW, gas turbines less), taken in GBP. min_run_hours: the shortest run over which a
+# start is recovered in the offer of capacity that is not yet committed.
+INFLEXIBILITY = dict(
+    min_stable={"ccgt": 0.45, "gas_ccs": 0.50, "biomass": 0.50, "coal": 0.40, "h2_turbine": 0.45},
+    start_cost={"ccgt": 50.0, "gas_ccs": 60.0, "biomass": 80.0, "coal": 100.0, "h2_turbine": 50.0,
+                "ocgt": 20.0},
+    min_run_hours=4,
+)
+
 # Day-ahead offers of supported renewables, by the terms of their support. These are the rules of
 # PyPSA-GB's wholesale stage (scripts/market/curtailment_order.py, revenue_tracking.py), which follow
 # the contract terms:

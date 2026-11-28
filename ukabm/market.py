@@ -96,6 +96,57 @@ def clear(demand: np.ndarray, blocks: list[Block], voll: float = 6000.0,
     return price, dispatch, unserved
 
 
+def commitment_tranches(offer, avail, disp1, price1, min_stable: float, start_cost: float, min_run: int = 4):
+    """Unit-commitment heuristic for one aggregated thermal block (README item 57).
+
+    From a first clearing (*disp1*, *price1*), the block's running periods are the runs of hours in
+    which it was dispatched; each commits the most it ran in that period. Between two periods the
+    committed MW stay on at minimum stable output if the loss of running at *min_stable* through the
+    gap is less than a new start (min_stable x sum of (offer - price) over the gap <= *start_cost*,
+    GBP per MW); otherwise they shut down and start again. The offer is then split in three tranches:
+
+    * minimum stable output of the committed MW, at offer - start_cost / (min_stable x L): a plant on
+      would rather run at a loss for L hours than shut down and start again (L = length of the bridged
+      gap; 1 inside a running period, where it guards against a one-hour dip);
+    * the rest of the committed MW, at the offer;
+    * MW not committed, at offer + start_cost / R: a start recovered over R hours of running (the
+      length of the running period, at least *min_run*).
+
+    Returns ([(price[h], avail[h]), ...] tranches, MW started over the period, committed MW by hour).
+    """
+    H = len(disp1)
+    a = np.broadcast_to(np.asarray(avail, dtype=float), (H,)).copy()
+    o = np.broadcast_to(np.asarray(offer, dtype=float), (H,)).copy()
+    d = np.asarray(disp1, dtype=float)
+    p = np.asarray(price1, dtype=float)
+    on = d > 1e-6
+    online = np.zeros(H)
+    L = np.ones(H)                       # hours a minimum-stable offer is meant to bridge
+    R = np.full(H, float(min_run))       # hours over which an extra start is recovered
+    if on.any():
+        edges = np.flatnonzero(np.diff(np.concatenate([[0], on.astype(int), [0]])))
+        segs = list(zip(edges[::2], edges[1::2]))          # [start, end) of each running period
+        level = [float(d[s:e].max()) for s, e in segs]
+        for (s, e), c in zip(segs, level):
+            online[s:e] = c
+            R[s:e] = max(e - s, min_run)
+        if min_stable > 0:
+            for k in range(len(segs) - 1):
+                g0, g1 = segs[k][1], segs[k + 1][0]
+                loss = min_stable * np.clip(o[g0:g1] - p[g0:g1], 0.0, None).sum()
+                if loss <= start_cost:
+                    online[g0:g1] = min(level[k], level[k + 1])
+                    L[g0:g1] = g1 - g0
+    online = np.minimum(online, a)
+    out = []
+    if min_stable > 0:
+        out.append((o - start_cost / (min_stable * L), min_stable * online))
+    out.append((o.copy(), (1 - min_stable) * online))
+    out.append((o + start_cost / R, np.clip(a - online, 0.0, None)))
+    starts = float(np.clip(np.diff(online, prepend=online[0]), 0.0, None).sum())
+    return out, starts, online
+
+
 def clear_holding(requirement: np.ndarray, offers: list[Block], shortfall_price: float):
     """Uniform-price auction for holding headroom (reserve or response), every hour.
 

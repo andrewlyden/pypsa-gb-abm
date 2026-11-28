@@ -42,6 +42,7 @@ SCENARIO_KEYS = {
     "ic_growth": "annual growth factor of interconnector capacity (default 1.0)",
     "locational_signal": "site new plant on zonal prices of the network stage (default false)",
     "reserve": "overrides of config.RESERVE; `scale` multiplies the requirement (0 = off)",
+    "inflexibility": "thermal minimum stable generation and start costs in the market and the evaluator (default true; item 57)",
     "ancillary": "battery ancillary revenue: market (default, the reserve and response market, item 56) | pot (fixed pot)",
     "new_build_cf": "annual capacity factor of new wind and solar by online year (config.NEW_BUILD_CF)",
     "fleet": "starting fleet: table (default: data/fleet, real vintages and contracted pipeline) | random",
