@@ -22,7 +22,7 @@ from .agents import GenCo, InterconnectorTrader, Plant
 from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
                      BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER,
-                     FORECAST_ERROR, IMPLICIT_IC_MARKETS)
+                     FORECAST_ERROR, IMPLICIT_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
@@ -759,6 +759,9 @@ class GBMarketModel(ModelBase):
             bal = self._balance(year, plants, allb, disp, price, stor, resp, actual_avail, offered,
                                 -e_dem, len(plant_blocks), len(ic_blocks))
             disp, stor = bal["disp"], bal["storage"]
+            for b in allb:                        # wind and solar blocks: back to what was physically available
+                if b.key in actual_avail:
+                    b.avail = actual_avail[b.key]
             uns = uns + bal["unserved"]
             export = x_max - disp[:, [j for j, b in enumerate(allb) if b.key <= -11]].sum(1)
             net_st = sum(stor.values()) if stor else np.zeros(self.H)
@@ -895,6 +898,7 @@ class GBMarketModel(ModelBase):
         stor = {t: v.copy() for t, v in stor_da.items()}
         bm = {}                                       # pid -> dict(up, up_pay, down, down_pay)
         store_bm = {t: 0.0 for t in stor}
+        ic_pay = 0.0                                  # NESO's net payments to the coupled links
         for k, (kind, ref) in enumerate(o_ref):
             v = up[:, k]
             pay = float((v * np.broadcast_to(offers[k].price, (H,))).sum())
@@ -908,6 +912,7 @@ class GBMarketModel(ModelBase):
                 store_bm[ref] += pay
             else:
                 disp[:, ref] += v
+                ic_pay += pay
         for k, (kind, ref) in enumerate(b_ref):
             v = down[:, k]
             pay = float((v * np.broadcast_to(bids[k].price, (H,))).sum())
@@ -924,6 +929,7 @@ class GBMarketModel(ModelBase):
                 store_bm[ref] -= pay
             else:
                 disp[:, ref] -= v                    # export bid: less bought back = more exported
+                ic_pay -= pay
         # wind and solar: their imbalance is output (before any curtailment NESO bought) minus the
         # day-ahead position; curtailment is a balancing action, settled at their bid
         imb = {}                                      # pid -> (MWh, GBP) of imbalance
@@ -940,7 +946,7 @@ class GBMarketModel(ModelBase):
             extra = (stor[tech] - stor_da[tech])[:D * 24].reshape(D, 24).sum(1)
             carry[tech] = float((extra * pday).sum())
         return dict(disp=disp, storage=stor, storage_da=stor_da, price_imbalance=price, imbalance=imbalance,
-                    bm=bm, carry=carry,
+                    bm=bm, carry=carry, ic_bm_pay=ic_pay,
                     storage_bm=store_bm, vre_imbalance=imb, unserved=np.clip(unresolved, 0.0, None),
                     q_da=q_da, demand_dev=dem_dev)
 
@@ -1376,6 +1382,22 @@ class GBMarketModel(ModelBase):
         self.cfd_last = dict(awarded_mw=sum(mw.values()), budget_gbp=sum(budgets) if budgets else np.nan)
         return built
 
+    def bsuos(self, res, st, constraint_cost_bn):
+        """NESO's costs in the year (GBP), recovered from GB demand as BSUoS (README item 58): reserve and
+        response payments (item 56), payments to plant kept on for inertia (item 57), net balancing spend
+        (accepted actions, payments to wind and solar for their imbalance, the coupled links, less what
+        demand pays for its own forecast error at the imbalance price) and constraint costs (the network
+        stage; the last year it ran)."""
+        cost = float(constraint_cost_bn) * 1e9 + st.get("stability_cost", 0.0)
+        anc = res.get("ancillary")
+        if anc is not None:
+            cost += sum(anc["revenue"].values())
+        bal = res.get("balancing")
+        if bal is not None:
+            cost += st.get("bm_paid", 0.0) + st.get("imbalance_paid", 0.0) + bal.get("ic_bm_pay", 0.0)
+            cost -= float((bal["price_imbalance"] * bal["demand_dev"]).sum())
+        return cost
+
     def _trader_profits(self, year, res):
         """Realised profit of each interconnector trader (README item 61): the day-ahead spread on its
         nominated flows less the cost of trading (IC_SPREAD); fed to its decision maker."""
@@ -1615,11 +1637,17 @@ class GBMarketModel(ModelBase):
         if self.network_every and (y - self.start) % self.network_every == 0:
             net = self.network_stage(y, plants, res)
         constraint_cost = net.get("constraint_cost_bn", np.nan)
+        if np.isfinite(constraint_cost):
+            self.last_constraint_cost_bn = constraint_cost
+        bsuos = self.bsuos(res, st, getattr(self, "last_constraint_cost_bn", 0.0)) / dem
         # multi-energy feedbacks
         twavg = float((price * dem_d).sum() / dem)
         hp_price = float((price * self.heat.heat_shape(self.prof)).sum())
         reb = self.policy.gas_levy_rebalancing
-        elec_retail = hp_price + 70 + self.levy + 25 - reb
+        if self.balancing_on:      # README item 58: BSUoS modelled, the rest of network charges fixed
+            elec_retail = hp_price + RETAIL_NETWORK_EXCL_BSUOS + bsuos + self.levy + 25 - reb
+        else:
+            elec_retail = hp_price + 70 + self.levy + 25 - reb
         gasr = self.gas.update(y, self.heat.gas_homes, float(np.mean(self.heat.heat_mwh)), st["gas_burn_twh"])
         gas_retail = self.fuels.price("gas", y) + gasr["gas_network_tariff"] + 12 + reb * 0.35
         hr = self.heat.update(y, elec_retail, gas_retail, self.policy.hp_grant)
@@ -1643,7 +1671,8 @@ class GBMarketModel(ModelBase):
                    intensity_g_kwh=st["emissions_t"] / max(sum(gen.values()), 1) * 1e3,
                    intensity_neso_g_kwh=self.neso_basis_ci(gen, st),
                    cfd_cost_bn=st["cfd_cost"] / 1e9, ro_cost_bn=st["ro_cost"] / 1e9, cm_cost_bn=st["cm_cost"] / 1e9,
-                   levy_gbp_mwh=self.levy, cm_clearing=self.cm_clearing, constraint_cost_bn=constraint_cost,
+                   levy_gbp_mwh=self.levy, bsuos_gbp_mwh=bsuos, cm_clearing=self.cm_clearing,
+                   constraint_cost_bn=constraint_cost,
                    carbon_price=self.policy.carbon_price(y), gas_price=self.fuels.price("gas", y),
                    elec_retail=elec_retail, gas_retail=gas_retail, gas_network_tariff=gasr["gas_network_tariff"],
                    gas_throughput_twh=gasr["gas_throughput_twh"], power_gas_twh=st["gas_burn_twh"],

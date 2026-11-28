@@ -120,3 +120,20 @@ def test_traders_decide_and_coupling_is_a_scenario():
     assert vol(timid) < 0.2 * vol(rules)
     coupled = flows({"interconnector_allocation": "coupled"})
     assert coupled["ic_nominations"] is None
+
+
+def test_bsuos_recovers_neso_costs_in_the_retail_price():
+    m = GBMarketModel(end=2025, network_every=0)
+    plants = m.active(2025)
+    res = m.run_market(2025, plants)
+    res["ancillary"] = m.ancillary_market(2025, plants, res)
+    st = m.settle(2025, plants, res)
+    cost = m.bsuos(res, st, 0.5)
+    # the parts: constraint cost, stability and reserve payments, net balancing spend
+    parts = (0.5e9 + st["stability_cost"] + sum(res["ancillary"]["revenue"].values()) + st["bm_paid"]
+             + st["imbalance_paid"] + res["balancing"]["ic_bm_pay"]
+             - float((res["balancing"]["price_imbalance"] * res["balancing"]["demand_dev"]).sum()))
+    assert cost == pytest.approx(parts)
+    assert cost > 0.5e9
+    from ukabm.config import RETAIL_NETWORK_EXCL_BSUOS
+    assert RETAIL_NETWORK_EXCL_BSUOS == 58.0       # GBP 70 network less the assumed 2025 BSUoS of 12

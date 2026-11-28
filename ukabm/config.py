@@ -126,6 +126,11 @@ INERTIA = dict(
 # autocorrelation are ASSUMPTIONS. Wind errors apply to onshore and offshore alike (one GB error).
 FORECAST_ERROR = dict(demand_sd_mw=750.0, wind_sd_cf=0.06, solar_sd_cf=0.03, autocorrelation=0.9,
                       foreign_price_sd=0.10)   # neighbours' day-ahead price, share of price (ASSUMPTION)
+# Retail electricity price (GBP/MWh): wholesale + network + BSUoS + levies + supplier. The fixed network
+# charge was GBP 70 including balancing (BSUoS); since README item 58 BSUoS is modelled (NESO's
+# reserve, stability, balancing and constraint costs over GB demand), so the fixed part excludes an
+# ASSUMED 2025 BSUoS of GBP 12/MWh (NESO's fixed BSUoS tariff was of that order in 2025/26).
+RETAIL_NETWORK_EXCL_BSUOS = 70.0 - 12.0
 # implicitly coupled interconnector markets (the rest are explicitly allocated since 2021, item 61)
 IMPLICIT_IC_MARKETS = ("NO2", "SEM")
 
