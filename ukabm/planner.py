@@ -296,9 +296,12 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     w = model.H / len(hours)
     units = [u for u in units if u.active(year)]
     flex = bool(getattr(model, "inflexibility", False))      # unit commitment and inertia (README item 57)
-    # README item 58: with forecast error the plant is committed on the day-ahead forecasts the agents
-    # see, then dispatched on the actual values with that commitment (two stages, below)
-    fe = model._forecast_errors(year) if (flex and getattr(model, "balancing_on", False)) else None
+    # README item 58: with forecast error the plant is committed on the forecasts the agents see, then
+    # dispatched on the actual values with that commitment (two stages, below). Commitment is final at the
+    # intraday stage when there is an intraday market (the agents may start plant there), else day-ahead.
+    fe = None
+    if flex and getattr(model, "balancing_on", False):
+        fe = model._forecast_errors(year, "intraday" if model.scenario.get("intraday", True) else "day_ahead")
     if fe is None:
         return _evaluate_stage(model, year, units, load, hours, w, flex)
     vre_err = {"wind_onshore": fe["wind"][hours], "wind_offshore": fe["wind"][hours], "solar": fe["solar"][hours]}
@@ -306,7 +309,7 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     load_fc[hours] = load_fc[hours] + fe["demand"][hours]
     day_ahead = _evaluate_stage(model, year, units, load_fc, hours, w, flex, vre_err=vre_err)
     out = _evaluate_stage(model, year, units, load, hours, w, flex, status=day_ahead["status"])
-    out["costs"]["fuel"] += day_ahead["start_cost"]         # starts are decided day-ahead
+    out["costs"]["fuel"] += day_ahead["start_cost"]         # starts are decided at the commitment stage
     return out
 
 
