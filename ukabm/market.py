@@ -96,6 +96,35 @@ def clear(demand: np.ndarray, blocks: list[Block], voll: float = 6000.0,
     return price, dispatch, unserved
 
 
+def clear_holding(requirement: np.ndarray, offers: list[Block], shortfall_price: float):
+    """Uniform-price auction for holding headroom (reserve or response), every hour.
+
+    *requirement*: MW to hold per hour. *offers*: one Block per provider, price in GBP per MW per
+    hour, avail = MW of headroom it can hold per hour. The cheapest headroom is held first, offers
+    at the same price share pro rata, and the price is the offer of the marginal MW held. Where the
+    offers fall short, all of them are held, the price is *shortfall_price* and the rest is short.
+    Returns price[h] (0 where nothing is required), held[h, b] (ordered like *offers*), short[h].
+    """
+    req = np.maximum(np.asarray(requirement, dtype=float), 0.0)
+    H = len(req)
+    if not offers:
+        return np.where(req > 0, shortfall_price, 0.0), np.zeros((H, 0)), req
+    # offers at one price share the volume pro rata: merge them, clear, then split back
+    groups: dict[float, list[int]] = {}
+    for j, b in enumerate(offers):
+        groups.setdefault(float(b.price), []).append(j)
+    merged = [Block(i, pr, sum(np.broadcast_to(offers[j].avail, (H,)) for j in idx))
+              for i, (pr, idx) in enumerate(groups.items())]
+    price, disp, short = clear(req, merged, voll=shortfall_price, scarcity_on=False)
+    held = np.zeros((H, len(offers)))
+    for i, idx in enumerate(groups.values()):
+        a = np.stack([np.broadcast_to(offers[j].avail, (H,)) for j in idx], 1).astype(float)
+        tot = a.sum(1, keepdims=True)
+        held[:, idx] = disp[:, [i]] * np.divide(a, tot, out=np.zeros_like(a), where=tot > 0)
+    price = np.where(req > 0, price, 0.0)
+    return price, held, short
+
+
 def storage_arbitrage(price: np.ndarray, p_mw: float, hours: float, eff: float, min_spread: float = 5.0):
     """Daily price-taking arbitrage heuristic for an aggregated storage fleet.
 
