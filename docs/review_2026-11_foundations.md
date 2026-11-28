@@ -30,7 +30,7 @@ finding stands now. Numbers quoted in the review (the 9.9 % gap, 88 GW of offsho
 | F8 forecasts on the true future | Open |
 | F9 order of moves | Done: redrawn before every decision |
 | F10 costs and hurdle rates | Done from published sources (DESNZ 2025, CEPA 2025); auction check: offshore +20 %, onshore −13 %, solar 0 % against Round 7; not fitted |
-| F11 Capacity Market | Partly: reliability-standard target, NESO de-rating factors, build-rate limits; first T-4 £38/kW against £27 |
+| F11 Capacity Market | Partly: reliability-standard target, NESO de-rating factors, build-rate limits; first T-4 £12/kW against £27; at the £75 cap from 2034 |
 | F12 non-delivery | Open |
 | F13 prices too smooth | Partly: support-based offers, empirical scarcity curve, the zero floor removed; still no negative-price hours in 2021–2025 |
 | F14 firms | Done: twelve firms with real portfolios; traits by type are assumptions |

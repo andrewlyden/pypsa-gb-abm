@@ -94,7 +94,7 @@ here, or whose weight was understated. Finding numbers refer to it.
 | Firms' forecasts are the model's own run on the true future (F8) | **Open.** Firms know future fuel, carbon and demand paths. |
 | Order of moves (F9) | **Changed.** The order of firms is drawn again before every merchant decision. |
 | Costs and hurdle rates (F10) | **Changed.** DESNZ 2025 costs and CEPA hurdle rates. The first offshore strike is £109/MWh against £91 in Round 7 (before: £53–66). Not fitted to the auctions. |
-| Capacity Market entrants (F11) | **Partly.** NESO de-rating factors; target from the reliability standard; the first T-4 clears at £38/kW against £27. Still no small engines, demand response or refurbishment. |
+| Capacity Market entrants (F11) | **Partly.** NESO de-rating factors; target from the reliability standard; the first T-4 clears at £12/kW against £27, and the auction is at its £75 cap from 2034 (see Known inconsistencies). Still no small engines, demand response or refurbishment. |
 | Every award is built, in whole blocks (F12) | **Open.** No non-delivery. |
 | Five invented firms (F14) | **Changed.** Twelve firms with the plants their companies own; traits by type remain assumptions. |
 | Uncertainty (F21) | **Open.** The parameter register exists; no sensitivity analysis has been run on it. |

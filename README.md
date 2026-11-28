@@ -106,16 +106,16 @@ The first auctions of a run that starts in 2025, against the auctions held ([res
 | | model (median of 5 seeds) | held |
 |---|---|---|
 | CfD strike, offshore wind (£/MWh, 2024 prices) | 105 | 91 (Allocation Round 7) |
-| CfD strike, onshore wind | 57 | 72 |
-| CfD strike, solar | 66 | 65 |
-| Capacity Market T-4 for 2029 (£/kW) | 15 | 27 |
+| CfD strike, onshore wind | 56 | 72 |
+| CfD strike, solar | 65 | 65 |
+| Capacity Market T-4 for 2029 (£/kW) | 12 | 27 |
 
 Why the auctions are a check and not a target: over the seven rounds held, the cleared offshore wind
 strike has been anywhere from 0.42 to 1.75 times the official levelised cost of the day
 ([results/cfd_rounds_replay.md](results/cfd_rounds_replay.md)).
 
 The baseline in 2030–2050 is inside the range of the four FES 2025 pathways on fleet and demand, with
-three exceptions: heat pumps (5 million homes in 2050 against 9–24 million), offshore wind in 2030
+three exceptions: heat pumps (6 million homes in 2050 against 9–24 million), offshore wind in 2030
 (33 GW against 36–48 GW) and batteries to 2035 ([results/pathways_comparison.md](results/pathways_comparison.md)).
 
 ## Optimal versus emergent: the gap (illustrative)
@@ -164,29 +164,42 @@ for the seed with the median gap, [range across 3 seeds]:
 Ensembles, median [min–max] of seeds 1–5 ([results/ensemble_summary.md](results/ensemble_summary.md)). Seeds vary
 agent and path draws, not weather, demand, fuel or carbon paths.
 
-| scenario | price 2030 (£/MWh) | price 2050 (£/MWh) | CI 2050 (g/kWh) | LOLE total 2025-50 (h) | HP homes 2050 (m) | offshore wind 2050 (GW) |
-|---|---|---|---|---|---|---|
-| baseline | 88 [86–90] | 44 [43–46] | 13 [13–14] | 0 [0–0] | 8.0 [7.7–8.3] | 87 [84–89] |
-| heat_push | 92 [91–95] | 58 [55–60] | 22 [19–23] | 0 [0–30] | 27.3 [27.3–27.5] | 87 [84–89] |
-| no_cfd | 92 [91–95] | 85 [84–88] | 29 [28–31] | 0 [0–0] | 5.8 [5.0–6.0] | 3 [0–5] |
+| scenario | price 2030 (£/MWh) | price 2050 (£/MWh) | CI 2050 (g/kWh) | loss of load 2025–50 (h) | heat-pump homes 2050 (m) | offshore wind 2050 (GW) | batteries 2050 (GW) |
+|---|---|---|---|---|---|---|---|
+| baseline | 83 [83–84] | 32 [31–32] | 1.9 | 0 | 6.0 [5.1–6.3] | 103 | 37 [36–37] |
+| heat_push | 93 [91–95] | 45 | 4.6 [4.5–4.6] | 137 [124–151] | 26.9 [26.5–27.0] | 103 | 40 |
+| no_cfd | 95 | 77 | 11.0 [10.7–11.0] | 23 [14–27] | 5.8 [5.0–6.0] | 26 | 28 [24–29] |
 
 All scenarios, seed 42:
 
-| scenario | price 2030 / 2050 (£/MWh) | CI 2050 (g/kWh), direct (NESO basis) | LOLE total 2025-50 (h) | HP homes 2050 | batteries 2030 / 2050 (GW) |
-|---|---|---|---|---|---|
-| baseline | 87 / 44 | 13 (20) | 0 | 8.4 m | 6 / 26 |
-| high_carbon (£300/t 2050) | 94 / 47 | 7 (11) | 0 | 7.6 m | 7 / 28 |
-| no_cfd | 92 / 85 | 27 (40) | 0 | 5.9 m | 5 / 6 |
-| no_capacity_market | 93 / 57 | 11 (17) | 79 | 7.0 m | 7 / 16 |
-| heat_push (£11.5k grant, £25/MWh levy rebalancing) | 92 / 57 | 20 (27) | 0 | 27.5 m | 6 / 24 |
-| high_gas (central gas path + £15/MWh_th) | 112 / 61 | 18 (25) | 0 | 15.5 m | 7 / 35 |
+| scenario | price 2030 / 2050 (£/MWh) | CI 2050 (g/kWh), direct (NESO basis) | loss of load 2025–50 (h) | heat-pump homes 2050 | batteries 2030 / 2050 (GW) | unabated gas 2050 (GW) |
+|---|---|---|---|---|---|---|
+| baseline | 83 / 32 | 2 (5) | 0 | 6.1 m | 13 / 37 | 7 |
+| high_carbon (£300/t in 2050) | 92 / 37 | 2 (4) | 0 | 5.9 m | 13 / 46 | 7 |
+| no_cfd | 95 / 77 | 11 (21) | 27 | 6.0 m | 10 / 28 | 18 |
+| no_capacity_market | 84 / 32 | 1 (4) | 257 | 5.4 m | 12 / 26 | 0 |
+| heat_push (£11.5k grant, £25/MWh levy rebalancing) | 93 / 45 | 5 (8) | 127 | 26.9 m | 16 / 40 | 24 |
+| high_gas (central gas path + £15/MWh_th) | 107 / 44 | 2 (5) | 8 | 12.9 m | 16 / 53 | 9 |
 
-The central gas path now includes the 2026 spike (£55/MWh_th in 2026, £63 in 2027, easing to £35 by 2030;
-[assumptions](docs/assumptions.md)), so wholesale prices peak at ~£150/MWh in 2027 in every scenario. CfDs
-drive offshore wind and lower long-run prices; without a Capacity Market, loss of load appears from the late 2030s
-(79 h over 2033–50) rather than as an early scarcity episode; high gas prices and levy rebalancing both accelerate
-heat-pump uptake, which raises winter peak and carbon intensity until the fleet catches up. Loss-of-load hours
-are seed-dependent (0–30 h across seeds in heat_push) and should not be quoted from one seed.
+* **The baseline follows the government's target path**, which is the FES 2025 Holistic Transition
+  pathway: 103 GW of offshore wind, 47 GW of onshore wind and 96 GW of solar by 2050, with
+  16 GW of gas CCS and 21 GW of hydrogen power under government contracts. Wholesale prices fall
+  from £83/MWh in 2030 to £32 in 2050 while the levy that pays for the contracts rises from
+  £21 to £66/MWh. The seeds barely move it, because the volumes are the government's.
+* **Without new CfDs** firms build onshore wind and little else (26 GW offshore, the contracted
+  pipeline), prices stay at £77/MWh and emissions in 2050 are 5 times the baseline's.
+* **The Capacity Market reaches its £75/kW price cap in 2034** and stays there for 10 years: at
+  the published costs new gas plant bids above the cap, so batteries are the only entrant. The baseline
+  still loses no load. Without the Capacity Market 257 hours are lost over 2031–2045; with the
+  heat-pump push (27 million homes) 127 hours are lost even with it. The model has no gas
+  engines, demand-side response or plant refurbishment, which is what cleared under the cap in the
+  auctions held ([known inconsistencies](docs/assumptions.md)), so read these loss-of-load numbers as a
+  property of this model's Capacity Market, not of the scheme.
+* **Heat pumps stay far below the pathways** (6 million homes in 2050 against 9–24 million) unless the
+  grant and the levy are changed; a high gas price doubles uptake.
+
+The central gas path includes the 2026 spike (£55/MWh_th in 2026, £63 in 2027, easing to £35 by 2030;
+[assumptions](docs/assumptions.md)), so wholesale prices peak at about £142/MWh in 2027 in every scenario.
 
 ![scenarios](docs/figures/scenario_comparison.svg)
 ![capacity](docs/figures/capacity_mix.svg)
@@ -205,7 +218,7 @@ are seed-dependent (0–30 h across seeds in heat_push) and should not be quoted
 | Storage arbitrage (battery, pumped hydro), smart EV valley-filling, electrolysers | ✅ works (heuristic, perfect intra-day foresight; storage fleet dispatched in price-aware tranches) |
 | Decision interface (`ukabm.decisions`, `ukabm.observations`) | ✅ every firm decision behind one `DecisionMaker` with a declared information set; `expectations` by default, `rules` for the earlier model; ready for learning and LLM decision makers |
 | CfD allocation rounds | ✅ government sets volume, £ budget and caps to a target path (the FES pathway's capacity); firms bid the lowest strike that meets their required return. [Auction check](results/auction_check.md): offshore +20 %, onshore −13 %, solar 0 % against Round 7, unfitted. ⚠️ every award is built |
-| Capacity Market (T-4 and T-1) | ✅ target from the reliability standard, NESO de-rating factors, build-rate limits; first T-4 £38/kW against £27 in the auction held. ⚠️ no small engines, demand response or refurbishment; at DESNZ 2025 costs new gas plant is above the price cap, so new capacity is mostly batteries |
+| Capacity Market (T-4 and T-1) | ✅ target from the reliability standard, NESO de-rating factors, build-rate limits; first T-4 £12/kW against £27 in the auction held; at the £75 cap from 2034. ⚠️ no small engines, demand response or refurbishment; at DESNZ 2025 costs new gas plant is above the price cap, so new capacity is mostly batteries |
 | Government tender for gas CCS and hydrogen power (`dpa_round`) | ⚠️ stylised: contracts the pathway's capacity at each project's missing money (stands for Dispatchable Power Agreements and hydrogen to power) |
 | Exogenous drivers (`ukabm/drivers.py`) | ✅ a FES 2025 pathway sets non-heat demand growth, EVs, electrolysers, interconnectors, nuclear and pumped hydro. [Comparison with published pathways](results/pathways_comparison.md) |
 | Retirement on persistent losses / end of life | ✅ works; existing gas plant on a 40/45-year technical life (assumed) |

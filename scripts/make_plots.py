@@ -24,7 +24,7 @@ plt.Figure.savefig = _save_both
 COL = {"nuclear": "#8e44ad", "ccgt": "#7f8c8d", "ocgt": "#c0392b", "gas_ccs": "#34495e", "h2_turbine": "#16a085",
        "biomass": "#6e4b2a", "wind_onshore": "#5dade2", "wind_offshore": "#1f618d", "solar": "#f4d03f",
        "hydro": "#48c9b0", "battery": "#e67e22", "pumped_hydro": "#a3e4d7", "imports": "#bdc3c7",
-       "interconnector": "#bdc3c7"}
+       "interconnector": "#bdc3c7", "coal": "#2c3e50", "other": "#95a5a6", "electrolyser": "#af7ac5"}
 runs = {p.stem.replace("annual_", ""): pd.read_csv(p, index_col=0) for p in sorted(RES.glob("annual_*.csv"))}
 base = runs.get("baseline", next(iter(runs.values())))
 
@@ -57,7 +57,7 @@ clipped = {n: d.price_twa.max() for n, d in runs.items() if d.price_twa.max() > 
 if clipped:
     axs[0, 0].text(0.02, 0.92, "; ".join(f"{n} peaks at GBP{v:,.0f}/MWh (clipped)" for n, v in clipped.items()),
                    transform=axs[0, 0].transAxes, fontsize=7)
-axs[1, 0].set_ylim(-5, 25)
+axs[1, 0].set_ylim(bottom=-5)
 fig.tight_layout(); fig.savefig(FIG / "scenario_comparison.png", dpi=130); plt.close(fig)
 
 fig, axs = plt.subplots(1, 3, figsize=(13, 3.8))

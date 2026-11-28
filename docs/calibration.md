@@ -106,17 +106,20 @@ What it shows:
 The model starts in 2025, so its first CfD round is the counterpart of Allocation Round 7 and its
 first T-4 auction that of the auction for 2029-30.
 
-* **Solar** clears within 2 % of the Round 7 strike (£66 against £65/MWh).
+* **Solar** clears at the Round 7 strike (£65 against £65/MWh).
 * **Offshore wind** clears 15 % above it (£105 against £91). With published costs and CEPA's hurdle
   rate the levelised cost of an offshore project commissioning in 2030 is £105/MWh (DESNZ's own figure
   is £103). The model's strike would equal the auction's with capital costs at 0.80 of the published
   ones, or a required return about a point and a half lower, which is within the ±1.1–1.7 points of
   uncertainty that CEPA gives.
-* **Onshore wind** clears 21 % below the Round 7 strike (£57 against £72): the published cost is lower
+* **Onshore wind** clears 22 % below the Round 7 strike (£56 against £72): the published cost is lower
   than what bidders asked, as in every round since 2023.
-* **The Capacity Market** clears at £15/kW for 2029 against £27 in the auction held; the auctions held
-  since 2014 have ranged from £6 to £65, and the model's own price moves over that whole range from
-  year to year.
+* **The Capacity Market** clears at £12/kW for 2029 against £27 in the auction held. The target is
+  the same (39.6 GW against 39.4 GW), but 47 GW offers in the model against 44 GW that entered the
+  auction, and nearly all of the model's existing plant offers at zero because its energy margin
+  covers its fixed costs. In the auction about 4 GW left at prices up to £27. The model's plant has
+  no refurbishment cost and no cost that differs between stations of one technology and age. The
+  auctions held since 2014 have ranged from £6 to £65.
 
 Before the costs were taken from DESNZ's 2025 edition, including connection and use-of-system charges,
 the model's offshore bids were £53–66/MWh.
@@ -131,7 +134,7 @@ target path is the pathway's) or a *result*, because agreement means little for 
 
 Where the baseline is outside the range of the four FES pathways:
 
-* **Heat pumps: 5 million homes in 2050 against 9–24 million.** Households choose on running cost at
+* **Heat pumps: 6 million homes in 2050 against 9–24 million.** Households choose on running cost at
   today's grant and price ratio, and the levy that pays for CfDs and capacity is on electricity bills.
   This is a result of the model, not an input, and it is the main difference from published thinking:
   the pathways assume the policy that closes this gap.
@@ -139,8 +142,19 @@ Where the baseline is outside the range of the four FES pathways:
   pipeline gives 36 GW by 2031; a round held in 2025 delivers in 2030 and no more than 6 GW a year can
   come online. On what is already contracted, the Clean Power 2030 range for offshore wind is out of
   reach in this model.
-* **Batteries in 2030 and 2035: 13 and 20 GW against 20–33 GW.** Capacity Market agreements already
+* **Batteries in 2030 and 2035: 13 and 18 GW against 20–33 GW.** Capacity Market agreements already
   held by batteries not yet built are not in the starting pipeline.
+
+On every other row the baseline is inside the FES range or differs by definition (peak demand in
+2030, interconnectors in 2030, electric vehicles in 2040; the comparison file says why). The fleet of
+wind, solar, gas CCS and hydrogen power is inside it because the government's targets and tenders
+are the pathway's; that is agreement by construction, not a result.
+
+One result has no counterpart in the pathways: **from 2034 the model's Capacity Market clears at its
+£75/kW price cap** and buys less than its target for about ten years, because at the published costs
+new gas plant bids above the cap ([known inconsistencies](assumptions.md)). The baseline loses no
+load all the same. This is a gap in the model's list of entrants (no gas engines, demand-side
+response or refurbishment), not a finding about the scheme.
 
 ## What has not been done
 
