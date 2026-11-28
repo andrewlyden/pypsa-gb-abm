@@ -125,8 +125,10 @@ INERTIA = dict(
 # normal error the standard deviation is 1.25 x the mean absolute error. Solar and the
 # autocorrelation are ASSUMPTIONS. Wind errors apply to onshore and offshore alike (one GB error).
 # Intraday (README item 58): the error left in the forecast at intraday trading, as a share of the
-# day-ahead error's size (ASSUMPTION: forecasts a few hours ahead are about half as wrong).
-INTRADAY_ERROR_SHARE = 0.5
+# day-ahead error's size. CALIBRATED on 2025: the real-time imbalance it leaves has the standard
+# deviation of Elexon's hourly net imbalance volume (0.60 GW; data/outturn/system_prices_2025.csv);
+# 0.5, the earlier assumption, gave 1.0 GW. Checked on 2021-2024 in the back-cast.
+INTRADAY_ERROR_SHARE = 0.3
 FORECAST_ERROR = dict(demand_sd_mw=750.0, wind_sd_cf=0.06, solar_sd_cf=0.03, autocorrelation=0.9,
                       foreign_price_sd=0.10)   # neighbours' day-ahead price, share of price (ASSUMPTION)
 # Retail electricity price (GBP/MWh): wholesale + network + BSUoS + levies + supplier. The fixed network

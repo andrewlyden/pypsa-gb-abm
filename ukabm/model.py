@@ -2109,6 +2109,7 @@ class GBMarketModel(ModelBase):
             rec["imbalance_sd_gw"] = float(np.std(bal["imbalance"])) / 1e3
             rec["imbalance_price_mean"] = float(np.mean(ip))
             rec["imbalance_price_p95"] = float(np.percentile(ip, 95))
+            rec["imbalance_price_p05"] = float(np.percentile(ip, 5))
             rec["imbalance_price_negative_hours"] = int((ip < 0).sum())
             rec["bm_payments_bn"] = st["bm_paid"] / 1e9
             rec["vre_imbalance_paid_bn"] = st["imbalance_paid"] / 1e9

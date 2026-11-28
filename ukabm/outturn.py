@@ -52,6 +52,11 @@ METRICS = [
     ("exports (TWh)", "export_twh", "ic_exports_twh"),
     ("net imports (TWh)", lambda r: r["gen_imports"] - r["export_twh"], "ic_net_imports_twh"),
     ("total supply incl. imports (TWh)", "gen_total", "gen_total"),
+    # balancing (README item 58), against Elexon's hourly system price and net imbalance volume
+    ("imbalance volume, sd (GW)", "imbalance_sd_gw", "niv_sd_gw"),
+    ("imbalance price, mean (GBP/MWh)", "imbalance_price_mean", "sp_mean"),
+    ("imbalance price p05 (GBP/MWh)", "imbalance_price_p05", "sp_p05"),
+    ("imbalance price p95 (GBP/MWh)", "imbalance_price_p95", "sp_p95"),
 ]
 
 
@@ -65,6 +70,17 @@ def load_outturn() -> pd.DataFrame:
     hist = OUTTURN.parents[1] / "history" / "annual_inputs.csv"
     if hist.exists():
         out = out.join(pd.read_csv(hist, index_col="year")[["power_day_ahead_nominal"]], how="left")
+    rows = {}
+    for f in sorted(OUTTURN.parent.glob("system_prices_*.csv")):    # Elexon, half-hourly -> hourly
+        s = pd.read_csv(f)
+        s["h"] = (s["settlementPeriod"] - 1) // 2
+        hh = s.groupby(["settlementDate", "h"]).agg(sp=("system_price", "mean"), niv=("niv_mwh", "sum"))
+        rows[int(f.stem.split("_")[-1])] = dict(niv_sd_gw=float(hh["niv"].std(ddof=0)) / 1e3,
+                                                 sp_mean=float(hh["sp"].mean()),
+                                                 sp_p05=float(hh["sp"].quantile(0.05)),
+                                                 sp_p95=float(hh["sp"].quantile(0.95)))
+    if rows:
+        out = out.join(pd.DataFrame.from_dict(rows, orient="index"), how="left")
     val = OUTTURN.parents[1] / "profiles" / "validation.csv"
     if val.exists():
         v = pd.read_csv(val, index_col="year")
