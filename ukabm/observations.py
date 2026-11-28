@@ -119,6 +119,8 @@ class Observation:
     new: bool | None = None
     year: int | None = None
     options: tuple = ()              # candidate actions where the action space is a choice
+    holding_cost: float | None = None   # GBP/MW/h, the plant's own cost of holding reserve (reserve_offer)
+    ppa: tuple | None = None         # (discount, MWh a year still wanted) of the PPA market (merchant_investment)
 
     def to_dict(self) -> dict:
         """JSON-safe summary: arrays as mean / percentiles, tools and the generator left out."""
@@ -139,6 +141,7 @@ class Observation:
                     plant=None if self.plant is None else dict(tech=self.plant.tech, mw=self.plant.mw,
                                                                support=self.plant.support),
                     margin_per_kw=self.margin_per_kw, new=self.new, decision_year=self.year,
+                    holding_cost=self.holding_cost,
                     options=list(self.options))
 
 
@@ -153,6 +156,13 @@ class Continuous:
 
 
 @dataclass(frozen=True)
+class Policy:
+    """A strategy for the year, applied hour by hour by the market: named parameters, each within
+    (low, high). Further keys are allowed (e.g. a learned table) and are passed to the market unchecked."""
+    params: tuple                    # ((name, low, high), ...)
+
+
+@dataclass(frozen=True)
 class Choice:
     """One of the observation's ``options`` (or None for 'do nothing')."""
     allow_none: bool = True
@@ -164,6 +174,29 @@ ACTIONS = {
     "merchant_investment": Choice(),                   # (tech, MW, NPV) with tech in options, or None
     "cfd_bid": Continuous(0.0, 1e4, allow_none=True),  # strike GBP/MWh, None = abstain
     "cm_bid": Continuous(0.0, 1e4),                    # GBP/kW/yr de-rated (capped by the auction)
+    # README items 56-57 (agent-based markets): a plant's offer to hold reserve or response, GBP/MW/h,
+    # and a thermal technology's commitment strategy for the year (market.commitment_tranches):
+    # bridge a gap at minimum stable output if its loss <= bridge_factor x start cost; offer minimum
+    # stable output at offer - min_stable_discount x start cost / (min stable x gap hours)
+    "reserve_offer": Continuous(0.0, 1e4),
+    "commitment_policy": Policy((("bridge_factor", 0.0, 10.0), ("min_stable_discount", 0.0, 1.0))),
+    # README item 58: how much of its forecast output a wind or solar owner sells day-ahead (position =
+    # forecast x (1 + bias)), and how a firm offers its flexibility to NESO in the Balancing Mechanism
+    # (offer = its day-ahead offer + offer_markup; bid = day-ahead offer - bid_discount; storage around
+    # the day-ahead price)
+    "da_position": Policy((("bias", -0.5, 0.5),)),
+    "bm_policy": Policy((("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4))),
+    # intraday: the share of its expected deviation a wind or solar owner trades out intraday, and the
+    # mark-ups at which a firm offers its flexibility in the intraday auction
+    "intraday_policy": Policy((("trade_share", 0.0, 1.0), ("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4))),
+    # README item 61: an interconnector trader's strategy on an explicitly allocated link: hold and
+    # nominate share x capacity towards the dearer market when the forecast spread exceeds threshold
+    "ic_nomination": Policy((("threshold", 0.0, 500.0), ("share", 0.0, 1.0))),
+    # README item 59: a supplier's hedging for next year (share of its expected demand bought forward,
+    # share it holds on PPAs, the discount on expected capture value it asks of a PPA), and a GenCo's
+    # share of its expected unsupported output sold forward
+    "hedge_policy": Policy((("forward_share", 0.0, 1.5), ("ppa_share", 0.0, 1.0), ("ppa_discount", 0.0, 0.5))),
+    "forward_policy": Policy((("sell_share", 0.0, 1.0),)),
 }
 
 
@@ -174,6 +207,16 @@ def validate(kind: str, action, obs: Observation):
         if space.allow_none:
             return None
         raise ValueError(f"{kind}: None is not allowed")
+    if isinstance(space, Policy):
+        if not isinstance(action, dict):
+            raise ValueError(f"{kind}: a policy is a dict of parameters, not {type(action).__name__}")
+        for name, lo, hi in space.params:
+            if name not in action:
+                raise ValueError(f"{kind}: parameter {name!r} missing")
+            x = float(action[name])
+            if not np.isfinite(x) or not lo <= x <= hi:
+                raise ValueError(f"{kind}: {name} = {x} outside [{lo}, {hi}]")
+        return action
     if isinstance(space, Choice):
         tech = action[0]
         if tech not in obs.options:

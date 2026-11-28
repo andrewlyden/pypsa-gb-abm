@@ -56,7 +56,16 @@ def test_actions_are_validated():
     for kind, bad in (("offer_price", float("nan")), ("cm_bid", -1.0), ("cm_bid", None), ("cfd_bid", 1e6)):
         with pytest.raises(ValueError):
             validate(kind, bad, obs)
-    assert set(ACTIONS) == {"offer_price", "expected_carbon", "merchant_investment", "cfd_bid", "cm_bid"}
+    assert set(ACTIONS) == {"offer_price", "expected_carbon", "merchant_investment", "cfd_bid", "cm_bid",
+                            "reserve_offer", "commitment_policy", "da_position", "bm_policy", "ic_nomination", "intraday_policy",
+                            "hedge_policy", "forward_policy"}
+    # a policy (README items 56-57): named parameters within bounds; extra keys pass through
+    ok = {"bridge_factor": 2.0, "min_stable_discount": 0.5, "table": [1, 2]}
+    assert validate("commitment_policy", ok, obs) is ok
+    for bad in ({"bridge_factor": 2.0}, {"bridge_factor": -1.0, "min_stable_discount": 0.5},
+                {"bridge_factor": 1.0, "min_stable_discount": 1.5}, (1.0, 1.0)):
+        with pytest.raises(ValueError):
+            validate("commitment_policy", bad, obs)
 
 
 class Recorder(RuleBased):

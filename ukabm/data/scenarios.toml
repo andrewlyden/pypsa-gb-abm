@@ -56,6 +56,12 @@ decision_logic = "expectations"
 scarcity_adder = false
 max_merchant_decisions = 40
 firms = "stylised"
+# textbook conditions also for the short-run markets: the future is the central one the firms expect (the
+# optimum's perfect foresight of a drawn future would leave a gap by construction, item 35), and every
+# interconnector is coupled, as in the optimum (no trader forecasts of the spread, item 61). Forecast error
+# stays: the optimum is evaluated on the same forecasts (two stages).
+uncertain_future = false
+interconnector_allocation = "coupled"
 
 [benchmarks.competitive_benchmark.policy]
 cfd_enabled = false

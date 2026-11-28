@@ -24,7 +24,8 @@ import numpy as np
 import pandas as pd
 
 from .config import (capex_kw, fom_kw, CFD_TARGET_GW, PLANNER_EXTREME_DAYS, TECHS, STORAGE_TECHS, VRE_TECHS, SOCIAL_DISCOUNT_RATE,
-                     PLANNER_BUILD_MW_PER_YEAR, RESERVE, holding_cost)
+                     PLANNER_BUILD_MW_PER_YEAR, RESERVE, holding_cost,
+                     INFLEXIBILITY, INERTIA, inertia_level)
 from .costs import COMPONENTS, Unit, crf, fixed_costs, variable_cost
 
 log = logging.getLogger(__name__)
@@ -90,6 +91,13 @@ def reserve_settings(model) -> dict | None:
     if s["response_mw"] <= 0 and s["vre_share"] <= 0 and s["load_share"] <= 0:
         return None
     return s
+
+
+def _neso_reserve(model, year):
+    """NESO's reserve and response requirement (SystemOperator.reserve_requirement), the one the agents'
+    market buys; config.RESERVE with the scenario's overrides for a model without a system operator."""
+    op = getattr(model, "operator", None)
+    return op.reserve_requirement(year) if op is not None else reserve_settings(model)
 
 
 def _zeros(a):
@@ -209,6 +217,54 @@ def _add_reserve(n, s):
     m.add_objective(m.objective.expression + cost, overwrite=True)
 
 
+INERTIA_SHORTFALL_COST = 100.0    # GBP per MVA.s per hour of inertia below the requirement (evaluator)
+
+
+def _add_inertia(n, model, year):
+    """System inertia requirement (config.INERTIA, README item 57) on the evaluator's network, which uses
+    linearised unit commitment: committable thermal plant contributes h / power factor per MW online
+    (its status times its rating), other synchronous plant per MW it generates, plus NESO's
+    contracted providers and half the pumped-storage fleet (as in the agents' market). A shortfall is
+    allowed at INERTIA_SHORTFALL_COST."""
+    m = n.model
+    inr = INERTIA
+    pf, hs = inr["power_factor"], inr["h_s"]
+    snap = m["Generator-p"].lower.isel(name=0, drop=True)
+    ns = len(n.snapshots)
+    required, const = (model.operator.inertia_requirement(year) if hasattr(model, "operator") else
+                       (inertia_level(inr["requirement_gva_s"], year) * 1e3,
+                        inertia_level(inr["contracted_gva_s"], year) * 1e3))
+    ps = n.storage_units.index[n.storage_units.carrier == "pumped_hydro"]
+    const += hs.get("pumped_hydro", 0.0) * 0.5 * float(n.storage_units.loc[ps, "p_nom"].sum()) / pf
+    lhs = 0
+    gens = n.generators
+    com = gens.index[gens.committable & gens.carrier.isin(list(hs))]
+    if len(com):
+        c = np.array([hs[x] / pf * gens.at[g, "p_nom"] for g, x in zip(com, gens.loc[com, "carrier"])])
+        st = m["Generator-status"].sel(name=list(com))
+        lhs = lhs + (st * st.lower.copy(data=np.broadcast_to(c, (ns, len(com))).copy())).sum("name")
+    oth = gens.index[~gens.committable & gens.carrier.isin(list(hs))]
+    if len(oth):
+        c = np.array([hs[x] / pf for x in gens.loc[oth, "carrier"]])
+        p = m["Generator-p"].sel(name=list(oth))
+        lhs = lhs + (p * p.lower.copy(data=np.broadcast_to(c, (ns, len(oth))).copy())).sum("name")
+    short = m.add_variables(lower=snap.copy(data=np.zeros(ns)), name="Inertia-shortfall")
+    req = required - const
+    m.add_constraints(lhs + short >= snap.copy(data=np.full(ns, req)), name="Inertia")
+    w = n.snapshot_weightings.objective.values.astype(float)
+    m.add_objective(m.objective.expression + (short * snap.copy(data=w * INERTIA_SHORTFALL_COST)).sum(),
+                    overwrite=True)
+
+
+def _start_cost(n, weights) -> float:
+    """Start-up cost of the committable plant over the solved snapshots, GBP (weighted to the year)."""
+    if "Generator-start_up" not in n.model.variables:
+        return 0.0
+    su = n.model["Generator-start_up"].solution
+    cost = n.generators.loc[su.coords["name"].values, "start_up_cost"].values
+    return float((su.values * cost[None, :]).sum() * weights)
+
+
 def _holding_cost(n, s, weights) -> float:
     """Cost of the reserve and response held over the solved snapshots, GBP (weighted to the year)."""
     tot = 0.0
@@ -239,6 +295,29 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     hours = np.arange(model.H) if hours is None else np.asarray(hours)
     w = model.H / len(hours)
     units = [u for u in units if u.active(year)]
+    flex = bool(getattr(model, "inflexibility", False))      # unit commitment and inertia (README item 57)
+    # README item 58: with forecast error the plant is committed on the forecasts the agents see, then
+    # dispatched on the actual values with that commitment (two stages, below). Commitment is final at the
+    # intraday stage when there is an intraday market (the agents may start plant there), else day-ahead.
+    fe = None
+    if flex and getattr(model, "balancing_on", False):
+        fe = model._forecast_errors(year, "intraday" if model.scenario.get("intraday", True) else "day_ahead")
+    if fe is None:
+        return _evaluate_stage(model, year, units, load, hours, w, flex)
+    vre_err = {"wind_onshore": fe["wind"][hours], "wind_offshore": fe["wind"][hours], "solar": fe["solar"][hours]}
+    load_fc = np.asarray(load, dtype=float).copy()
+    load_fc[hours] = load_fc[hours] + fe["demand"][hours]
+    day_ahead = _evaluate_stage(model, year, units, load_fc, hours, w, flex, vre_err=vre_err)
+    out = _evaluate_stage(model, year, units, load, hours, w, flex, status=day_ahead["status"])
+    out["costs"]["fuel"] += day_ahead["start_cost"]         # starts are decided at the commitment stage
+    return out
+
+
+def _evaluate_stage(model, year, units, load, hours, w, flex, vre_err=None, status=None) -> dict:
+    """One least-cost dispatch for evaluate(). *vre_err*: forecast errors added to wind and solar
+    availability (the day-ahead stage). *status*: committed share of each committable generator by hour,
+    fixed (the real-time stage: no unit commitment or inertia constraint, which the commitment met)."""
+    import pypsa
     n = pypsa.Network()
     n.set_snapshots(pd.RangeIndex(len(hours)))
     # objective and generator energy scale with the sampling weight; storage steps one hour per snapshot
@@ -257,8 +336,21 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
         else:
             u = Unit(tech, mw, online, year, eff, av)
             mc = model.srmc(tech, year, efficiency=eff)
-            n.add("Generator", name, bus="GB", carrier=tech, p_nom=mw, p_max_pu=_avail(model, u, hours),
-                  marginal_cost=mc)
+            uc = {}
+            pmax = _avail(model, u, hours)
+            if vre_err is not None and tech in vre_err:
+                pmax = np.clip(pmax + vre_err[tech], 0.0, 1.0)
+            committable = flex and (tech in INFLEXIBILITY["min_stable"] or tech in INFLEXIBILITY["start_cost"])
+            if committable and status is None:
+                # README item 57: the same minimum stable output and start costs as the agents' market
+                uc = dict(committable=True, p_min_pu=INFLEXIBILITY["min_stable"].get(tech, 0.0),
+                          start_up_cost=INFLEXIBILITY["start_cost"].get(tech, 0.0) * mw)
+            elif committable and name in status and tech != "ocgt":   # committed day-ahead (OCGT is fast)
+                on = np.clip(status[name], 0.0, 1.0)
+                uc = dict(p_min_pu=INFLEXIBILITY["min_stable"].get(tech, 0.0) * on)
+                pmax = np.minimum(pmax, on)
+            n.add("Generator", name, bus="GB", carrier=tech, p_nom=mw, p_max_pu=pmax,
+                  marginal_cost=mc, **uc)
         info[name] = (tech, eff)
     trade = {}
     for name, p_nom, price, sign in _trade_and_h2(model, year, hours):
@@ -269,11 +361,19 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
         trade[name] = price
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        rs = reserve_settings(model)
-        status, cond = n.optimize(solver_name="highs", solver_options=HIGHS_OPTIONS, progress=False,
-                                  extra_functionality=(lambda n_, s_: _add_reserve(n_, rs)) if rs else None)
-    if status != "ok":
-        raise RuntimeError(f"evaluator dispatch failed in {year}: {status} {cond}")
+        rs = _neso_reserve(model, year)
+
+        def extra(n_, s_):
+            if rs:
+                _add_reserve(n_, rs)
+            if uc_stage:
+                _add_inertia(n_, model, year)
+        uc_stage = flex and status is None
+        ok, cond = n.optimize(solver_name="highs", solver_options=HIGHS_OPTIONS, progress=False,
+                              extra_functionality=extra if (rs or uc_stage) else None,
+                              linearized_unit_commitment=uc_stage)
+    if ok != "ok":
+        raise RuntimeError(f"evaluator dispatch failed in {year}: {ok} {cond}")
     short = _shortfall_mwh(n, w) if rs else 0.0
     gp, sp = n.generators_t.p, n.storage_units_t.p
     c = dict.fromkeys(COMPONENTS, 0.0)
@@ -304,7 +404,15 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     # reserve not held is costed with unserved energy (it is a reliability shortfall)
     c["unserved"] = shed * model.policy.voll + (short * rs["shortfall_cost"] if rs else 0.0)
     c["fuel"] += _holding_cost(n, rs, w) if rs else 0.0     # holding reserve, as in the agents' market
-    return {"costs": c, "gen": gen, "unserved_mwh": shed, "emissions_t": em, "reserve_shortfall_mwh": short}
+    starts = _start_cost(n, w) if uc_stage else 0.0         # starts (README item 57)
+    committed = {}
+    if uc_stage and "Generator-status" in n.model.variables:
+        sol = n.model["Generator-status"].solution
+        committed = {g: sol.sel(name=g).values for g in sol.coords["name"].values}
+    if vre_err is None:          # a real-time or single-stage dispatch counts its own starts, if any
+        c["fuel"] += starts
+    return {"costs": c, "gen": gen, "unserved_mwh": shed, "emissions_t": em, "reserve_shortfall_mwh": short,
+            "status": committed, "start_cost": starts}
 
 
 # ----------------------------------------------------------------------------------------- planner
@@ -467,7 +575,7 @@ def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: d
                   lifetime=step, **kw)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        rs = reserve_settings(model)
+        rs = _neso_reserve(model, model.year)
         status, cond = n.optimize(multi_investment_periods=True, solver_name="highs",
                                   solver_options=HIGHS_OPTIONS, progress=False,
                                   extra_functionality=(lambda n_, s_: _add_reserve(n_, rs)) if rs else None)

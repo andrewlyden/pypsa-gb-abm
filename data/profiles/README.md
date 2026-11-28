@@ -26,7 +26,8 @@ the mean of the two half hours.
 
 | Column | Meaning |
 |---|---|
-| `demand_mw` | GB demand consistent with NESO's generation mix: `GENERATION` (all GB generation and imports, including embedded wind and solar) minus interconnector exports minus pumped-storage pumping. Includes station load and battery charging. See "Demand". |
+| `demand_mw` | GB demand consistent with NESO's generation mix: `GENERATION` (all GB generation and imports, including embedded wind and solar) minus interconnector exports minus pumped-storage pumping minus the charging of the metered batteries (README roadmap item 57). Includes station load and the charging of batteries without their own BM unit. See "Demand". |
+| `demand_incl_battery_mw` | the same without the battery charging removed (the definition before item 57) |
 | `wind_onshore_cf` | available output per MW of the GB onshore fleet: onshore wind BM units plus NESO's embedded wind |
 | `wind_offshore_cf` | available output per MW of the offshore wind BM units |
 | `solar_cf` | NESO embedded solar generation / embedded solar capacity |
@@ -149,7 +150,10 @@ embedded wind in the "Historic generation mix" file.
 | `nameplate_factor_offshore` | 0.979 | 0.983 | 0.956 | 0.939 | 0.950 |
 | `nameplate_factor_onshore` (BM units + embedded / DESNZ GB) | 0.981 | 0.984 | 0.973 | 0.966 | 0.981 |
 | **Demand, TWh (whole year)** | | | | | |
-| demand_mw | 278.0 | 266.8 | 262.3 | 267.8 | 272.7 |
+| demand_mw | 278.0 | 266.7 | 261.8 | 266.9 | 271.3 |
+| demand_incl_battery_mw (before item 57) | 278.0 | 266.8 | 262.3 | 267.8 | 272.7 |
+| battery charging removed (metered batteries, fleet net) | 0.04 | 0.10 | 0.51 | 0.89 | 1.36 |
+| metered battery capacity, MW / share of DESNZ DUKES 5.16 | 544 / 35% | 951 / 41% | 1,959 / 51% | 3,108 / 60% | 4,185 / 56% |
 | demand_nd_embedded_mw | 274.9 | 263.0 | 257.2 | 261.8 | 264.9 |
 | peak of demand_mw, GW | 48.6 | 48.7 | 46.4 | 48.2 | 48.9 |
 | wind units with output | 169 | 182 | 189 | 202 | 217 |
@@ -186,7 +190,7 @@ Reading the table:
 The model is calibrated against NESO's generation mix, whose `GENERATION` column is all GB generation plus
 imports, embedded wind and solar included. The demand that this generation served is
 
-    demand_mw = GENERATION - interconnector exports - pumped-storage pumping
+    demand_mw = GENERATION - interconnector exports - pumped-storage pumping - battery charging
 
 with exports the negative interconnector flows of the NESO demand data, and pumping the net import of the
 pumped-storage BM units in B1610. NESO states that in the mix "Pumped Storage units (NET) are represented in
@@ -203,7 +207,7 @@ Reconciliation (whole year, TWh):
 | generation mix `GENERATION` | 284.87 | 289.78 | 274.60 | 280.94 | 289.23 |
 | - interconnector exports | 4.41 | 20.45 | 10.13 | 10.61 | 14.80 |
 | - pumped-storage pumping (B1610, fleet net) | 2.42 | 2.57 | 2.20 | 2.51 | 1.72 |
-| **= `demand_mw`** | **278.04** | **266.76** | **262.27** | **267.82** | **272.70** |
+| **= `demand_incl_battery_mw`** | **278.04** | **266.76** | **262.27** | **267.82** | **272.70** |
 | `demand_nd_embedded_mw` (ND + embedded wind + solar) | 274.87 | 263.00 | 257.22 | 261.83 | 264.90 |
 | **difference** | **3.16** | **3.76** | **5.04** | **5.99** | **7.80** |
 | = station load allowance (TSD - ND - NESO pumping column - exports) | 4.74 | 4.74 | 4.73 | 4.77 | 4.75 |
@@ -219,8 +223,20 @@ round 500 to 700 MW. The generation mix has no such deduction, so station load i
 
 Batteries: NESO states that "Batteries (NET discharge) are currently included in the OTHER category" of the
 mix, floored at zero like pumped storage. Battery charging is therefore part of the load that `GENERATION`
-served and is **inside `demand_mw`**. No data on battery charging is used here, so it is not removed and its
-size is not estimated. A model that charges its own batteries on top of `demand_mw` counts that energy twice.
+served. A model that charges its own batteries on top of that load counts the energy twice, mostly in the
+cheapest hours. Since README roadmap item 57, `demand_mw` removes the charging of the metered battery fleet,
+as for pumped storage: the negative part of the fleet's net B1610 output (`battery_charging_twh` in
+`validation.csv`; the earlier definition is kept as `demand_incl_battery_mw`). Elexon has no battery fuel
+type, so battery BM units are those whose name says battery, BESS or storage (pumped storage excluded), or
+of fuel type OTHER that can import about as much as they export (`battery_units` in the script; some of
+these are aggregated flexible portfolios). The metered units are 35 % (2021) to 60 % (2024) of DESNZ's UK
+battery capacity (DUKES 5.16, end of year); batteries without their own BM unit charge inside NESO's demand
+and that part stays in `demand_mw`.
+
+| removed from `demand_incl_battery_mw`, TWh | 2021 | 2022 | 2023 | 2024 | 2025 |
+|---|---:|---:|---:|---:|---:|
+| battery charging (metered fleet, net) | 0.04 | 0.10 | 0.51 | 0.89 | 1.36 |
+| **= `demand_mw`** | **278.00** | **266.66** | **261.76** | **266.93** | **271.35** |
 
 ## Capacity factor by vintage
 
@@ -362,4 +378,5 @@ The profile files are derived from the NESO and Elexon data and carry both attri
   none was found missing in spot checks of 2019, 2021 and 2025. Cached monthly files hold the units of the list
   at download time: delete `raw/elexon_b1610_wind_*` and `raw/elexon_boav_wind_*` after adding units.
 * **Leap years** lose 31 December (8,760 hours). Annual figures in `validation.csv` are for the whole year.
-* **Battery charging is inside `demand_mw`** (see "Demand").
+* **Embedded batteries' charging is inside `demand_mw`**: only batteries with their own BM unit (35-60 % of
+  capacity) are removed (see "Demand").

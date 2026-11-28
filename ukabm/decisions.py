@@ -4,7 +4,9 @@ The model asks the owning GenCo, and the GenCo asks its decision maker with an `
 (``ukabm.observations``): the firm's traits and own plants, public market information and analysis
 tools, and the fields of the decision (forecast, technology, plant ...). A decision maker never sees the
 model. Outputs are plain decisions (an offer price, an expected carbon price, a merchant investment, a
-CfD strike bid or a CM bid), checked against the declared action space (``observations.ACTIONS``).
+CfD strike bid, a CM bid, a reserve offer) or a policy for the year (a commitment strategy: named
+parameters the market applies hour by hour), checked against the declared action space
+(``observations.ACTIONS``).
 After settlement each year ``learn`` receives the firm's realised profit (the reward for learning agents).
 
 ``RuleBased`` holds the model's original rules. Other implementations (government and system-operator
@@ -65,6 +67,44 @@ class DecisionMaker:
         ``obs.margin_per_kw``) or one new-build block of ``obs.tech`` (``obs.new``)."""
         raise NotImplementedError
 
+    def reserve_offer(self, obs: "Observation") -> float:
+        """Offer (GBP/MW/h) to hold reserve or response on ``obs.plant`` in ``obs.year``; the plant's own
+        holding cost is ``obs.holding_cost`` (README item 56)."""
+        raise NotImplementedError
+
+    def commitment_policy(self, obs: "Observation") -> dict:
+        """Commitment strategy for the firm's ``obs.tech`` plant in ``obs.year`` (README item 57):
+        ``{"bridge_factor": ..., "min_stable_discount": ...}`` (observations.ACTIONS)."""
+        raise NotImplementedError
+
+    def da_position(self, obs: "Observation") -> dict:
+        """Day-ahead position of the firm's ``obs.tech`` (wind or solar) for ``obs.year``: ``{"bias": b}``,
+        selling forecast x (1 + b) (README item 58)."""
+        raise NotImplementedError
+
+    def intraday_policy(self, obs: "Observation") -> dict:
+        """Intraday strategy of the firm's ``obs.tech`` for ``obs.year``: ``{"trade_share", "offer_markup",
+        "bid_discount"}`` (README item 58)."""
+        raise NotImplementedError
+
+    def bm_policy(self, obs: "Observation") -> dict:
+        """Balancing Mechanism strategy of the firm's ``obs.tech`` for ``obs.year``:
+        ``{"offer_markup": ..., "bid_discount": ...}`` (README item 58)."""
+        raise NotImplementedError
+
+    def ic_nomination(self, obs: "Observation") -> dict:
+        """An interconnector trader's strategy on link ``obs.tech`` for ``obs.year``: ``{"threshold": GBP/MWh,
+        "share": 0-1}`` (README item 61)."""
+        raise NotImplementedError
+
+    def hedge_policy(self, obs: "Observation") -> dict:
+        """A supplier's hedging for ``obs.year`` + 1 (README item 59)."""
+        raise NotImplementedError
+
+    def forward_policy(self, obs: "Observation") -> dict:
+        """A GenCo's share of its expected unsupported output sold forward for ``obs.year`` + 1 (item 59)."""
+        raise NotImplementedError
+
     def learn(self, outcome: "Outcome") -> None:
         """Called once a year after settlement with the firm's realised profit. Default: nothing."""
 
@@ -91,6 +131,39 @@ class RuleBased(DecisionMaker):
         # a fuelled plant on a CfD offers at cost: its contract limits its output (config.CFD_MAX_LOAD_FACTOR),
         # which the market stage applies
         return srmc * (1.0 + obs.traits.markup)
+
+    def reserve_offer(self, obs):
+        return obs.holding_cost                # competitive: offer at the cost of holding
+
+    def ic_nomination(self, obs):
+        # flow towards the dearer market at full capacity when the forecast spread covers the cost of
+        # trading across the link (losses and fees, config IC_SPREAD)
+        return {"threshold": obs.srmc if obs.srmc is not None else 12.0, "share": 1.0}
+
+    def hedge_policy(self, obs):
+        # GB suppliers hedge most of next year's demand 12-18 months ahead; a modest PPA book
+        return {"forward_share": 0.7, "ppa_share": 0.15, "ppa_discount": 0.10}
+
+    def forward_policy(self, obs):
+        return {"sell_share": 0.5}
+
+    def da_position(self, obs):
+        return {"bias": 0.0}                   # sell the forecast
+
+    def intraday_policy(self, obs):
+        # trade out the whole expected deviation; offer flexibility as in balancing
+        m = 5.0 if obs.tech in STORAGE_TECHS else 0.0
+        return {"trade_share": 1.0, "offer_markup": m, "bid_discount": m}
+
+    def bm_policy(self, obs):
+        if obs.tech in STORAGE_TECHS:          # storage: a margin over the day-ahead price for cycling
+            return {"offer_markup": 5.0, "bid_discount": 5.0}
+        return {"offer_markup": 0.0, "bid_discount": 0.0}   # cost-reflective
+
+    def commitment_policy(self, obs):
+        # bridge a gap when that costs less than a new start; bid minimum stable output down to the
+        # price at which shutting down and restarting would cost the same
+        return {"bridge_factor": 1.0, "min_stable_discount": 1.0}
 
     def expected_carbon(self, obs):
         p = obs.market.policy
@@ -271,14 +344,23 @@ class ExpectationBids(RuleBased):
             online = year + t.lead_time
             rate = tr.rate(tech)
             npv = self.path_npv(tech, path, online, rate, tr.risk_aversion)
+            route = None
             if tech in VRE_TECHS:          # PPA: a fixed price on the t+3 capture value, then merchant
-                ppa = path[year + 3] * (1 - self.PPA_DISCOUNT)
-                npv = max(npv, self.path_npv(tech, path, online, rate, tr.risk_aversion,
-                                             first=(self.PPA_YEARS, ppa, max(rate - self.PPA_RATE_CUT, 0.03))))
+                # the PPA market's terms (README item 59): the suppliers' discount, while they want volume
+                disc, room = obs.ppa if obs.ppa is not None else (self.PPA_DISCOUNT, float("inf"))
+                need = TECHS[tech].chunk_mw * obs.market.capacity_factor(tech) * 8760
+                if room >= need:
+                    ppa = path[year + 3] * (1 - disc)
+                    npv_ppa = self.path_npv(tech, path, online, rate, tr.risk_aversion,
+                                            first=(self.PPA_YEARS, ppa, max(rate - self.PPA_RATE_CUT, 0.03)))
+                    if npv_ppa > npv:
+                        npv, route = npv_ppa, "ppa"
             if npv > 0 and (best is None or npv > best[1]):
-                best = (tech, npv)
+                best = (tech, npv, route)
         if best is None:
             return None
+        if best[2] == "ppa":
+            return best[0], TECHS[best[0]].chunk_mw, best[1], "ppa"
         return best[0], TECHS[best[0]].chunk_mw, best[1]
 
 

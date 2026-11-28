@@ -64,6 +64,32 @@ design and its history.
    the headroom left; uniform price, offers at holding cost, shortfall at £1,000/MWh. Payments go to
    each plant's profit net of its holding cost; holding cost and shortfall enter the system cost.
    The same function enters battery investment NPVs and CM bids, at the expected fleet size.
+   Plant inflexibility (item 57, `_commit`, `market.commitment_tranches`): after pass 1, each thermal
+   offer block commits the MW it ran in each running period and bridges a gap at minimum stable
+   output when the loss is below a new start; its offer splits into minimum stable output (below
+   cost: offer − start cost / (min stable × gap hours)), the rest of the committed MW (at cost), and
+   uncommitted MW (offer + start cost / run hours). Where the synchronous plant online (h / power
+   factor per MW) plus NESO's contracted providers falls short of the minimum inertia
+   (`config.INERTIA`), the cheapest committable gas is kept on at minimum stable output as must-run
+   and made whole in settlement (`stability_payments_bn`). Starts are costed (`config.INFLEXIBILITY`).
+   The evaluator uses PyPSA linearised unit commitment with the same parameters and inertia
+   constraint; the planner's investment LP has neither.
+   Forecast error and balancing (item 58, `run_market`, `_balance`, `ukabm/balancing.py`): in the model
+   year (not in investment forecasts) the day-ahead market clears on forecast demand, wind and solar,
+   wind and solar offered at the owner's `da_position`; on explicitly allocated links (item 61) the
+   `InterconnectorTrader` agents' nominated flows enter as fixed volumes. In real time NESO balances
+   the actual values (`balancing.balance`): offers and bids from the owners' `bm_policy`; paid as bid;
+   one imbalance price, at which wind and solar settle their imbalance. BSUoS (`bsuos`) recovers
+   NESO's costs in the retail price. The evaluator commits on the forecasts, then dispatches the
+   actual values (two stages).
+   Uncertain futures (item 35): the model year's market, settlement, system cost and network stage
+   run inside `realised()`, where `fuels.price` and `policy.carbon_price` carry the seed's drawn
+   multipliers (`_Realised` wraps them); outside it (forecasts, expectations, investment) they are the
+   central paths. `gap.py` runs the planner and the evaluator inside `realised()`.
+   Suppliers, forwards and PPAs (item 59): `Supplier` agents decide `hedge_policy`; at the end of each
+   year `forward_trade` clears the year-ahead baseload forward against the GenCos' `forward_policy`;
+   `settle_hedges` settles it next year; merchant wind and solar may be built on a PPA on the terms of
+   `ppa_terms` (`sign_ppa`), the PPA settled in `settle`.
 5. Every *k* years: network stage (`network_stage`). 96 hours stratified by wind CF. Each plant's market
    schedule can be turned down at its BM bid (`bm_bids`: thermal SRMC, −ROC, −CfD top-up, nuclear −£300)
    and its headroom turned up at its offer, on the 20-zone network with year-dependent boundary
@@ -93,7 +119,20 @@ design and its history.
 
 ### Decision interface (`ukabm.decisions`)
 Every GenCo decision goes through a `DecisionMaker`: `offer_price`, `expected_carbon`,
-`merchant_investment`, `cfd_bid` and `cm_bid`. The model calls the GenCo, and the GenCo calls its
+`merchant_investment`, `cfd_bid`, `cm_bid`, and for the short-run markets `reserve_offer` (a plant's
+offer to hold reserve or response, item 56) and `commitment_policy` (item 57).
+
+Short-run market decisions are **policies for the year** (agreed with the maintainer, 28 Nov 2026): the
+agent returns the parameters of a strategy once a year (`observations.Policy`: named parameters with
+bounds; further keys, e.g. a learned table, pass through), and the market applies it hour by hour,
+vectorised. Rules return a formula's parameters, a Q-learner can return an hourly table, an LLM agent the
+parameters (one call a year). The model asks each owner once per year and caches the answer
+(`GBMarketModel._policy`), because the market also runs for forecasts. `commitment_policy`:
+`bridge_factor` (bridge a gap at minimum stable output if its loss is at most this times a start) and
+`min_stable_discount` (how far below cost minimum stable output is offered); rules 1 and 1. Offer blocks
+of owners with different commitment policies are not merged. NESO's requirements are the system
+operator's decisions: `SystemOperator.reserve_requirement` and `inertia_requirement` (rules: config),
+read by the agents' markets and the evaluator alike. The model calls the GenCo, and the GenCo calls its
 decision maker with itself (traits, and the year, fleet, policy and forecasting helpers through
 `agent.model`) and the call's arguments (price forecast, plant, technology). `RuleBased` holds the
 rules described above and is the default; results are identical to the code before the interface.

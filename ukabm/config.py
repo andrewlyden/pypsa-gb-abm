@@ -78,6 +78,87 @@ DEFAULTS = {"decision_logic": "expectations", "government": "targets", "system_o
 
 MUST_RUN_OFFER = -50.0       # GBP/MWh offer of plant that runs whatever the price ("other", nuclear)
 
+# Plant inflexibility in the market (README item 57). Thermal plant commits each day and cannot run
+# below its minimum stable generation (share of committed MW) while committed; every MW started
+# costs start_cost (GBP per MW per start: fuel to warm up, wear). Used by the agents' market
+# (market.commitment_tranches) and, identically, by the evaluator (PyPSA linearised unit
+# commitment), so the gap is not biased by it; the planner's investment LP has none.
+# ASSUMPTIONS: minimum stable generation of GB CCGTs is typically 40-50 % of capacity; start costs
+# are of the order of the lower-bound warm-start costs per MW of capacity in Kumar et al. (2012),
+# Power plant cycling costs, NREL/SR-5500-55433 (gas combined cycle ~USD 55/MW, large coal
+# ~USD 100/MW, gas turbines less), taken in GBP. min_run_hours: the shortest run over which a
+# start is recovered in the offer of capacity that is not yet committed.
+INFLEXIBILITY = dict(
+    min_stable={"ccgt": 0.45, "gas_ccs": 0.50, "biomass": 0.50, "coal": 0.40, "h2_turbine": 0.45},
+    start_cost={"ccgt": 50.0, "gas_ccs": 60.0, "biomass": 80.0, "coal": 100.0, "h2_turbine": 50.0,
+                "ocgt": 20.0},
+    min_run_hours=4,
+)
+
+# System inertia (README item 57). NESO keeps enough synchronous plant online for the system's minimum
+# inertia; wind, solar and batteries (grid-following) provide none. Each hour, the inertia of the
+# synchronous plant online plus the zero-carbon providers it has contracted must reach the
+# requirement; if not, gas plant is committed at minimum stable output until it does (agents' market)
+# or the evaluator's unit commitment keeps it on. Inertia of a plant: h_s x MW online / power_factor.
+# requirement_gva_s: 140 GVA.s, lowered by NESO to 120 (the 2025 Frequency Risk and Control Report
+# reviewed a further cut to 102; Ofgem, 2026); the year of each step is an ASSUMPTION; flat after
+# 2027 (no further reduction assumed). contracted_gva_s: synchronous compensators and grid-forming
+# plant contracted by NESO: Stability Pathfinder phase 1 (12 synchronous compensators, ASSUMPTION
+# 12.5 GVA.s, online by 2022), phase 2 (6.75 GVA.s, NESO), the mid-term stability market from
+# 2027-28 (15 GVA.s, NESO tender). h_s: inertia constants on machine rating, typical textbook values
+# (Kundur, Power System Stability and Control, 1994: thermal units 2.5-6 s, hydro 2-4 s); ASSUMPTION.
+# Demand-side inertia is not counted (conservative). Linear between years, flat outside.
+INERTIA = dict(
+    requirement_gva_s={2021: 140.0, 2024: 120.0, 2027: 102.0},
+    contracted_gva_s={2021: 0.0, 2022: 12.5, 2025: 19.25, 2028: 34.25},
+    h_s={"nuclear": 5.0, "ccgt": 5.0, "ocgt": 5.0, "gas_ccs": 5.0, "h2_turbine": 5.0, "biomass": 4.0,
+         "coal": 4.0, "hydro": 3.0, "pumped_hydro": 3.0, "other": 3.0},
+    power_factor=0.85,
+    # technologies committed to meet a shortfall, in this order of preference within the merit order
+    committable=("ccgt", "gas_ccs", "h2_turbine", "biomass", "coal", "ocgt"),
+)
+
+
+# Day-ahead forecast error (README item 58): standard deviations of forecast minus actual, AR(1) with
+# the hourly autocorrelation given. NESO's reported day-ahead errors (monthly performance reports
+# 2024-2026): wind ~3.5-5 % of capacity and national demand ~600 MW, as mean absolute errors; for a
+# normal error the standard deviation is 1.25 x the mean absolute error. Solar and the
+# autocorrelation are ASSUMPTIONS. Wind errors apply to onshore and offshore alike (one GB error).
+# Intraday (README item 58): the error left in the forecast at intraday trading, as a share of the
+# day-ahead error's size (ASSUMPTION: forecasts a few hours ahead are about half as wrong).
+INTRADAY_ERROR_SHARE = 0.5
+FORECAST_ERROR = dict(demand_sd_mw=750.0, wind_sd_cf=0.06, solar_sd_cf=0.03, autocorrelation=0.9,
+                      foreign_price_sd=0.10)   # neighbours' day-ahead price, share of price (ASSUMPTION)
+# Retail electricity price (GBP/MWh): wholesale + network + BSUoS + levies + supplier. The fixed network
+# charge was GBP 70 including balancing (BSUoS); since README item 58 BSUoS is modelled (NESO's
+# reserve, stability, balancing and constraint costs over GB demand), so the fixed part excludes an
+# ASSUMED 2025 BSUoS of GBP 12/MWh (NESO's fixed BSUoS tariff was of that order in 2025/26).
+RETAIL_NETWORK_EXCL_BSUOS = 70.0 - 12.0
+# Uncertain futures (README item 35): each seed draws annual multipliers on the central gas and carbon
+# price paths, log-normal AR(1) from `start` (ASSUMPTION: standard deviations of the log and annual
+# autocorrelations; GB gas prices moved by more than a factor of three within 2021-2023). Agents
+# expect the central paths; the realised year and the optimum (perfect foresight) see the draw.
+FUTURE_SHOCKS = dict(start=2026, gas_sd=0.25, gas_rho=0.6, carbon_sd=0.20, carbon_rho=0.7)
+# Suppliers, forwards and PPAs (README item 59). Stylised supplier agents with shares of GB demand; the
+# year-ahead baseload forward price is the expected day-ahead average x (1 + forward_premium_slope x
+# (hedging demand - forward supply) / the larger of the two), an ASSUMED linear clearing rule; PPAs
+# run ppa_years at a fixed price per MWh of output.
+SUPPLIERS = ({"name": "BigSupplier", "share": 0.40, "risk_aversion": 0.2},
+             {"name": "MidSupplier", "share": 0.35, "risk_aversion": 0.1},
+             {"name": "Challenger", "share": 0.25, "risk_aversion": 0.05})
+HEDGING = dict(forward_premium_slope=0.10, ppa_years=15)
+# NESO's cross-border balancing trades (SO-to-SO) on explicitly allocated links: GBP/MWh above the
+# neighbour's price it pays to import more, or below it accepts to export more (ASSUMPTION).
+BM_INTERCONNECTOR_PREMIUM = 20.0
+# implicitly coupled interconnector markets (the rest are explicitly allocated since 2021, item 61)
+IMPLICIT_IC_MARKETS = ("NO2", "SEM")
+
+
+def inertia_level(path: dict, year: int) -> float:
+    """Value of a {year: value} path in *year* (linear between points, flat outside)."""
+    ys = sorted(path)
+    return float(np.interp(year, ys, [path[y] for y in ys]))
+
 # Day-ahead offers of supported renewables, by the terms of their support. These are the rules of
 # PyPSA-GB's wholesale stage (scripts/market/curtailment_order.py, revenue_tracking.py), which follow
 # the contract terms:

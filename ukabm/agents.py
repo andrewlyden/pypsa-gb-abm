@@ -56,6 +56,9 @@ class Plant:
     efficiency: float | None = None     # overrides Tech.efficiency (e.g. older CCGT fleet)
     route: str = "initial"              # how it came about: initial | pipeline | cfd | cm | merchant
     cfd_paid_negative: bool = False     # CfD of the investment contracts or rounds 1-3: paid at negative prices
+    ppa_price: float = 0.0              # README item 59: PPA price (GBP/MWh of output), buyer and last year
+    ppa_buyer: str = ""
+    ppa_end: int = 0
 
     def active(self, year):
         return self.online <= year <= self.retire
@@ -99,6 +102,52 @@ class Plant:
             self.cm_years[year] = ((p0 * s0 + price * (s - s0)) / s, s)
 
 
+class InterconnectorTrader(AgentBase):
+    """Holds capacity on one explicitly allocated interconnector (README item 61) and nominates flows
+    before the day-ahead auction on its forecast of the spread. Decisions go through a DecisionMaker
+    (``ic_nomination``); its profit is the realised spread on its flows less the cost of trading."""
+
+    def __init__(self, model, market: str, decider=None):
+        super().__init__(model)
+        self.name = f"trader_{market}"
+        self.market = market
+        # traits the shared Observation carries (a trader holds no plant and builds nothing)
+        self.wacc, self.expectation, self.markup, self.risk_aversion = 0.08, "adaptive", 0.0, 0.0
+        self.budget, self.tech_preference, self.hurdle, self.merchant_uplift = 0.0, [], {}, 0.0
+        self.decider = decisions.make(decider or "rules")
+        self.profit_history = []
+        self.panel = {}        # not a firm: no row in the firm panel
+
+    def ic_nomination(self, year: int, trading_cost: float) -> dict:
+        obs = self.model.observation(self, "ic_nomination", tech=self.market, year=year, srmc=trading_cost)
+        return validate("ic_nomination", self.decider.ic_nomination(obs), obs)
+
+    def step(self):
+        pass
+
+
+class Supplier(AgentBase):
+    """An electricity supplier with a share of GB demand (README item 59). It hedges next year's demand
+    forward and contracts PPAs with new wind and solar (decision ``hedge_policy``); its reward is the
+    profit and loss of those hedges (the retail margin is not modelled)."""
+
+    def __init__(self, model, name, share, risk_aversion=0.1, decider=None):
+        super().__init__(model)
+        self.name, self.share = name, share
+        self.wacc, self.expectation, self.markup, self.risk_aversion = 0.08, "adaptive", 0.0, risk_aversion
+        self.budget, self.tech_preference, self.hurdle, self.merchant_uplift = 0.0, [], {}, 0.0
+        self.decider = decisions.make(decider or "rules")
+        self.panel = {}
+        self.pnl = {}             # year -> GBP from forwards and PPAs
+
+    def hedge_policy(self, year: int) -> dict:
+        obs = self.model.observation(self, "hedge_policy", year=year)
+        return validate("hedge_policy", self.decider.hedge_policy(obs), obs)
+
+    def step(self):
+        pass
+
+
 class GenCo(AgentBase):
     """A generation company.
 
@@ -138,12 +187,32 @@ class GenCo(AgentBase):
     def expected_carbon(self, year):
         return self._decide("expected_carbon", year=year)
 
-    def decide_investment(self, forecast):
-        """Merchant investment: (tech, MW, NPV per MW) or None."""
-        return self._decide("merchant_investment", forecast=forecast)
+    def decide_investment(self, forecast, ppa=None):
+        """Merchant investment: (tech, MW, NPV per MW) or None; with a fourth element "ppa" when built on
+        a PPA. *ppa*: the PPA market's terms (discount, MWh a year still wanted), README item 59."""
+        return self._decide("merchant_investment", forecast=forecast, ppa=ppa)
+
+    def forward_policy(self, year: int) -> dict:
+        return self._decide("forward_policy", year=year)
 
     def cfd_bid(self, tech: str, forecast) -> float | None:
         return self._decide("cfd_bid", tech=tech, forecast=forecast)
+
+    def reserve_offer(self, plant: Plant, holding_cost: float, year: int) -> float:
+        return self._decide("reserve_offer", plant=PlantView.of(plant, with_history=False), tech=plant.tech,
+                            holding_cost=holding_cost, year=year)
+
+    def commitment_policy(self, tech: str, year: int) -> dict:
+        return self._decide("commitment_policy", tech=tech, year=year)
+
+    def da_position(self, tech: str, year: int) -> dict:
+        return self._decide("da_position", tech=tech, year=year)
+
+    def bm_policy(self, tech: str, year: int) -> dict:
+        return self._decide("bm_policy", tech=tech, year=year)
+
+    def intraday_policy(self, tech: str, year: int) -> dict:
+        return self._decide("intraday_policy", tech=tech, year=year)
 
     def cm_bid(self, plant_or_tech, expected_margin_per_kw: float, new: bool) -> float:
         if new:

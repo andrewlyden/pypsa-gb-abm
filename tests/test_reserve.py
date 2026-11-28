@@ -120,5 +120,7 @@ def test_evaluator_with_and_without_the_requirement(run2030):
         off = evaluate(m, 2030, m.plants, load)
     finally:
         del m.scenario["reserve"]
-    assert on["reserve_shortfall_mwh"] < 1.0 and off["reserve_shortfall_mwh"] == 0.0
-    assert total(off["costs"]) <= total(on["costs"]) <= total(off["costs"]) * 1.01
+    # with unit commitment (item 57) and commitment on the day-ahead forecast (item 58) an uncommitted
+    # CCGT holds no reserve, so a small shortfall can be cheaper than committing more plant
+    assert on["reserve_shortfall_mwh"] < 1e4 and off["reserve_shortfall_mwh"] == 0.0
+    assert total(off["costs"]) <= total(on["costs"]) <= total(off["costs"]) * 1.02

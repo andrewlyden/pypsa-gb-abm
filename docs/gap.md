@@ -17,6 +17,100 @@ to the same build-rate limits as the planner. The earlier numbers, and the reser
 item 9 that was made on them, are kept further down where they still answer a question; each table
 says which model it comes from.
 
+## With the short-run markets (roadmap group G, 28 Nov 2026)
+
+Since the foundations measurement the agents trade in coarse first versions of the GB short-run markets,
+every choice an agent decision through `DecisionMaker` (rules as the default):
+
+* a reserve and response market (item 56);
+* plant inflexibility, with NESO's inertia requirement (item 57);
+* day-ahead forecast error, an intraday auction, balancing with imbalance settlement, and BSUoS (item 58);
+* explicit interconnector allocation by trader agents (item 61);
+* suppliers with a forward market and a PPA market (item 59);
+* a drawn future of gas and carbon prices that the agents do not foresee (item 35).
+
+The optimum gets the same physics:
+* the same holding costs;
+* linearised unit commitment and the inertia constraint;
+* a two-stage evaluation that commits on the forecast and dispatches the actual, with commitment final
+  at the intraday stage as for the agents;
+* perfect foresight of the drawn future.
+
+Present value 2025–2054 (£bn). The baseline is on seeds 1–3 (median seed, [range]); each item switched
+off is on seed 1, compared with the baseline's seed 1 (£103.0bn). Code at f744386; results in
+`results/gap_*.csv`.
+
+| run | optimal | agents | gap | investment | operation | gap % | vs baseline |
+|---|---|---|---|---|---|---|---|
+| **baseline** | **420** | **528** | **108 [103–112]** | **70** | **37** | **25.6** | |
+| item 56 off: fixed ancillary pot | 428 | 525 | 96 | 64 | 33 | 22.5 | −6.7 |
+| intraday off | 429 | 532 | 103 | 65 | 38 | 24.0 | +0.1 |
+| item 57 off: no inflexibility | 421 | 506 | 85 | 62 | 24 | 20.3 | −17.6 |
+| item 58 off: no forecast error or balancing | 425 | 517 | 92 | 78 | 14 | 21.6 | −11.1 |
+| item 61 off: every link coupled (see caveat) | 429 | 538 | 109 | 65 | 44 | 25.4 | +6.0 |
+| item 35 off: the central future | 427 | 528 | 101 | 61 | 40 | 23.6 | −2.2 |
+| competitive_benchmark (convergence, seeds 1–3) | 424 | 472 | 49 [48–53] | 23 | 25 | 11.5 | |
+
+* **The gap rises from £83bn to £108bn (20 % to 26 %), and almost all of the rise is operation**
+  (£12bn to £37bn). The investment gap is about where it was (£71bn to £70bn). The short-run markets
+  bring forecast error, commitment and balancing, which the agents handle with heuristics and the
+  optimum re-dispatches exactly. In 2050 the operation gap is about £3.4bn a year:
+  * fuel £1.8bn;
+  * trade £0.7bn;
+  * reserve shortfall £0.5bn;
+  * electrolysers £0.3bn.
+
+  The agents' operation also emits more. Over 2025–2054 (each period year standing for five) the
+  agents' fleet emits 361 Mt as run, against 287 Mt run optimally (the planner's fleet: 392 Mt).
+* **Inflexibility (item 57) is the largest single item (£18bn), and part of it comes from the yardstick.**
+  The evaluator's linearised unit commitment is cheaper than any real commitment schedule, so it
+  understates what inflexibility costs and overstates this part of the gap.
+* **Balancing (item 58) moves the gap from investment to operation.** Balancing revenue replaces the
+  fixed trading pot, so the firms build fewer batteries (16 GW in 2050 against 34 GW without
+  balancing), and the investment gap falls by £13bn. Running the balancing by heuristics adds £24bn.
+* **The reserve market (item 56) adds £7bn against the fixed pot**, mostly in operation. Batteries are 16 GW
+  in 2050 against 12 GW with the pot, 36 GW on the foundations model and 5 GW in the optimum.
+* **The intraday market hardly moves the gap**, but without it more load is lost in real time
+  (118 GWh in 2045 against 7 GWh).
+* **The uncertain future (item 35) adds only £2bn,** because the government, not the firms' price
+  forecasts, decides most of the agents' fleet.
+* **Caveat on the coupled run (item 61 off).** With every link coupled, the day-ahead market uses the
+  full import capacity, so NESO has no headroom on the links in real time. Reserve is sized at 10 % of
+  wind and solar *output*, which is smallest exactly when the wind drops, so the agents lose 0.1–0.4 TWh
+  a year from 2040. The £6bn is therefore not yet a measurement of explicit against implicit
+  allocation. Sizing reserve on forecast error belongs to the re-calibration below.
+
+**Checks (nothing fitted; [calibration](calibration.md)).**
+* **Prices:**
+  * the 2025 mean day-ahead price is £68/MWh, with 208 negative-price hours (outturn 244);
+  * from 2035 the mean price is about £45/MWh;
+  * the 2025 battery stack is about £33k/MW against Modo's £73k, because balancing offers at cost give
+    almost no real-time margin.
+* **Contract volumes in 2026** ([check 4](calibration.md)), against demand of 271 TWh:
+  * forwards 101 TWh;
+  * route-to-market contracts 128 TWh;
+  * intraday 10 TWh;
+  * balancing 4 TWh.
+* **PPAs: no PPA is signed under the default rules**, whereas GB has an active corporate PPA market.
+  The emergent PPA market (item 59) fails this check.
+
+**Fixed on the way** (found by the first combined batch):
+* coupled links could not cut flows already scheduled in real time (1–2.7 TWh of lost load a year in
+  the coupled run);
+* electrolysers switched all on or all off around their willingness to pay; they now bid part-load at
+  it (the hydrogen part of the operation gap fell from £1.4bn to £0.3bn a year in 2050);
+* plant not committed day-ahead could not start in the intraday market.
+
+**Next: one re-calibration of the short-run markets**, as the maintainer decided:
+* balancing premiums;
+* the mean price;
+* reserve sizing on forecast error;
+* the trade-off between inertia and interconnector flows;
+* the PPA market.
+
+The scenario runs further down (no_cfd, heat_push, the ladder and the others) are on the foundations
+model and have not been re-run. The figures on this page are not regenerated yet.
+
 ## Method: the same system, solved two ways
 
 * **Run 2, many actors.** The agent-based model (`GBMarketModel`, default settings) runs 2025–2050:
@@ -216,6 +310,38 @@ optimum when the textbook conditions hold. `scripts/run_convergence.py` runs the
 CM (legacy contracts run on as transfers), idealised firms (3.5 % hurdle, no risk aversion, budget or
 mark-up) investing merchant on lifetime price forecasts (`decision_logic: "expectations"`), held to the
 same build-rate limits as the planner. Aim: a gap below 3 % ([summary](../results/convergence_summary.md)).
+
+With the short-run markets (group G) the benchmark also keeps textbook conditions in those markets.
+The future is the central one the firms expect (`uncertain_future = false`): the optimum's foresight
+of a drawn future would leave a gap by construction. Every link is coupled, as in the optimum.
+Forecast error stays, because the optimum is evaluated on the same forecasts.
+
+| seed | optimal | agents | gap | investment | operation | gap % |
+|---|---|---|---|---|---|---|
+| 1 | 424 | 476 | 52.8 | 26.1 | 26.8 | 12.5 |
+| 2 | 424 | 472 | 48.5 | 23.4 | 25.0 | 11.4 |
+| 3 | 422 | 471 | 48.7 | 25.5 | 23.2 | 11.5 |
+
+**The test still fails: 11.4–12.5 % against the 3 % aim.** With the drawn future and explicit links
+left in, it was 10.2–12.1 %, so it is not those two features that fail it. In 2050 (median of seeds):
+
+| GW in 2050 | batteries | solar | onshore wind | offshore wind | gas CCS | CCGT | OCGT |
+|---|---|---|---|---|---|---|---|
+| agents | 28 | 92 | 61 | 26 | 0 | 19 | 12 |
+| optimum | 5 | 124 | 67 | 33 | 10 | 7 | 15 |
+
+* **Investment (£23–26bn).** The merchant firms build more batteries and CCGT, and less solar and gas
+  CCS, than the optimum. Their fleet costs less to build but imports more (£3.7bn a year more by 2050)
+  and emits more. Batteries fall from 64 GW (with the fixed pots) to 28 GW, but are still 5 times the
+  optimum's.
+* **Operation (£23–27bn).** The heuristics for commitment, storage and balancing cost about £1bn of fuel
+  and £0.6bn of carbon a year, plus some lost load in real time on the coupled links (the
+  reserve-sizing caveat above).
+
+Until the test passes, read the headline gap as an upper bound on the cost of the market design. About
+12 % of system cost is the model's own decision procedure, not the design.
+
+*Foundations model, before group G (kept for the record):*
 
 | seed | optimal | agents | gap | investment | operation | gap % |
 |---|---|---|---|---|---|---|

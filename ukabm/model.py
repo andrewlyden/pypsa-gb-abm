@@ -12,34 +12,58 @@ Yearly sequence (each step = one delivery year):
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import logging
 
 import numpy as np
 import pandas as pd
 
-from .agents import GenCo, Plant
+from .agents import GenCo, InterconnectorTrader, Plant, Supplier
 from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
-                     BATTERY_FLEET_FLOOR_MW, holding_cost)
+                     BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER,
+                     FORECAST_ERROR, IMPLICIT_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS, FUTURE_SHOCKS,
+                     SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
 from . import drivers as fes_drivers
 from .institutions import CFD_TECHS, SystemOperator, make_government
 from .observations import MarketInfo, Observation, Outcome, PlantView, Traits
-from .market import Block, clear as _clear, clear_holding, merit_order, scarcity_markup, storage_arbitrage
+from .market import Block, clear as _clear, clear_holding, commitment_tranches, merit_order, scarcity_markup, storage_arbitrage
 from .scenarios import IDEAL_TRAITS, validate as validate_scenario
 from .multienergy import HeatModule, GasNetworkModule, EVModule, HydrogenModule
 from . import network as netmod
+from .balancing import balance, forecast_errors
 
 log = logging.getLogger(__name__)
+
+
+class _Realised:
+    """A view of config.Fuels or config.Policy whose gas or carbon price carries the model's drawn future
+    (README item 35) while the model is in its realised context (GBMarketModel.realised); otherwise the
+    central path, which is what agents expect. Everything else is the wrapped object's."""
+
+    def __init__(self, base, model, kind):
+        self._base, self._model, self._kind = base, model, kind
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+    def price(self, fuel, year):                       # Fuels
+        p = self._base.price(fuel, year)
+        return p * self._model.shock("gas", year) if fuel == "gas" else p
+
+    def carbon_price(self, year):                      # Policy
+        return self._base.carbon_price(year) * self._model.shock("carbon", year)
 
 import mesa
 
 ModelBase = mesa.Model
 PANEL_ROUTES = ("cfd", "cm", "merchant", "dpa")
 DPA_TECHS = ("gas_ccs", "h2_turbine")     # contracted by the government (Dispatchable Power Agreement, hydrogen to power)
+H2_BISECTION_STEPS = 8      # electrolysers' part-load volume to 1/256 of capacity
 MERGED_KEY = 10 ** 9          # keys of merged offer blocks inside run_market (plant ids are far smaller)
 
 # Interconnector trade (see interconnector_blocks). Price levels are foreign mean price / SRMC of an
@@ -142,6 +166,10 @@ class GBMarketModel(ModelBase):
         super().__init__(seed=seed)
         self.scenario = validate_scenario(scenario or {})    # an unknown key is an error
         self.rng = np.random.default_rng(seed)
+        self._fe_seed = int(seed)             # forecast errors draw from their own generator (item 58)
+        self.traders = {}                     # interconnector traders by market (item 61), made on first use
+        self.suppliers = []                   # supplier agents (item 59), made once the firms exist
+        self.forward_book = {}                # delivery year -> [(party, MW baseload, GBP/MWh)] (item 59)
         self.data = data or PyPSAGBData()
         self.prof = self.data.profiles
         self.H = len(self.prof)
@@ -149,8 +177,12 @@ class GBMarketModel(ModelBase):
         self._new_build_cf = dict(nb) if nb else {}
         self._cf_cache = {}
         self.drivers = fes_drivers.make(self.scenario)      # exogenous drivers of a FES pathway, or None
-        self.policy = Policy(**self.scenario.get("policy", {}))
-        self.fuels = Fuels(**self.scenario.get("fuels", {}))
+        self.policy = _Realised(Policy(**self.scenario.get("policy", {})), self, "carbon")
+        self.fuels = _Realised(Fuels(**self.scenario.get("fuels", {})), self, "gas")
+        # README item 35: the future this seed draws (gas and carbon multipliers by year), applied only in
+        # the realised context; agents' expectations and forecasts use the central paths
+        self._realised = False
+        self.future = self._draw_future(seed) if self.scenario.get("uncertain_future", True) else {}
         self.start, self.end, self.year = start, end, start
         self.network_every, self.network_hours = network_every, network_hours
         firms = self.data.firms_table() if self.scenario.get("firms", "real") == "real" else None
@@ -169,6 +201,11 @@ class GBMarketModel(ModelBase):
         # "ordc" = the earlier VoLL x LoLP formula, False = none
         self.scarcity_mode = self.scenario.get("scarcity_adder", True)
         self.ancillary_mode = self.scenario.get("ancillary", "market")   # README item 56
+        self.inflexibility = bool(self.scenario.get("inflexibility", True))   # README item 57
+        self.balancing_on = bool(self.scenario.get("balancing", True))         # README item 58
+        # the battery fleet's net margin (GBP/yr) in the Balancing Mechanism last year (adaptive
+        # expectation for new batteries, replacing the trading pot); None before the first year
+        self.bm_net_battery = None
         if self.ancillary_mode not in ("market", "pot"):
             raise ValueError(f"scenario ancillary must be 'market' or 'pot', not {self.ancillary_mode!r}")
         # the battery fleet's net margin (GBP/yr) in the reserve and response market last year, which
@@ -519,24 +556,218 @@ class GBMarketModel(ModelBase):
                 shape = ("flat", TECHS[p.tech].availability if p.availability is None else p.availability)
             else:
                 shape = ("profile", p.tech, self.cf_key(p.tech, p.online))
-            groups.setdefault((float(b.price), shape), []).append(j)
+            pol = ()
+            if self.inflexibility and (p.tech in INFLEXIBILITY["min_stable"] or p.tech in INFLEXIBILITY["start_cost"]):
+                c = self._policy(p, "commitment_policy")
+                pol = (float(c["bridge_factor"]), float(c["min_stable_discount"]))
+            groups.setdefault((float(b.price), shape, pol), []).append(j)
         merged, members = [], []
-        for g, ((price, _), idx) in enumerate(groups.items()):
+        for g, ((price, _, _), idx) in enumerate(groups.items()):
             avail = sum(blocks[j].avail for j in idx)
             mw = np.array([pmap[blocks[j].key].mw for j in idx])
             merged.append(Block(MERGED_KEY + g, price, avail))
             members.append((idx, mw / mw.sum()))
         return merged, members
 
-    def run_market(self, year, plants, record=True):
+    @staticmethod
+    def start_cost(tech):
+        """GBP per MW started (config.INFLEXIBILITY)."""
+        return float(INFLEXIBILITY["start_cost"].get(tech, 0.0))
+
+    def _commit(self, plants, plant_blocks, blocks, members, disp1, p1, year, res_storage=None):
+        """README item 57: split each merged thermal block into commitment tranches
+        (market.commitment_tranches) from the pass-1 dispatch *disp1* (columns of *blocks* first) and
+        price *p1*, then commit more plant where the synchronous plant online falls short of the system
+        inertia requirement (config.INERTIA): the cheapest committable blocks with spare capacity are
+        kept on at minimum stable output, offered at MUST_RUN_OFFER (NESO keeps them on whatever the
+        price; they are made whole in settlement). Returns (tranche blocks, merged-block index of each
+        tranche, MW started by plant, MW forced online by plant and hour)."""
+        pmap = {p.pid: p for p in plants}
+        H = self.H
+        ms_all, sc_all = INFLEXIBILITY["min_stable"], INFLEXIBILITY["start_cost"]
+        inr = INERTIA
+        pf, hs = inr["power_factor"], inr["h_s"]
+        tech_of = [pmap[plant_blocks[members[g][0][0]].key].tech for g in range(len(blocks))]
+        online, plain = {}, {}
+        for g, b in enumerate(blocks):
+            tech = tech_of[g]
+            if tech in sc_all or tech in ms_all:
+                pol = self._policy(pmap[plant_blocks[members[g][0][0]].key], "commitment_policy")
+                online[g] = commitment_tranches(b.price, b.avail, disp1[:, g], p1, ms_all.get(tech, 0.0),
+                                                sc_all.get(tech, 0.0), INFLEXIBILITY["min_run_hours"],
+                                                float(pol["bridge_factor"]), float(pol["min_stable_discount"]))
+            else:
+                plain[g] = b
+        # inertia online: committed thermal at its committed MW, other synchronous plant at its output
+        required, contracted = self.operator.inertia_requirement(year)    # NESO's decision, MVA.s
+        have = np.full(H, contracted)
+        for g, b in enumerate(blocks):
+            tech = tech_of[g]
+            if tech not in hs:
+                continue
+            mw = online[g][2] if g in online else disp1[:, g]
+            have = have + hs[tech] * mw / pf
+        for tech in ("pumped_hydro",):
+            mw = sum(p.mw for p in plants if p.tech == tech)
+            have = have + hs.get(tech, 0.0) * 0.5 * mw / pf      # ASSUMPTION: half the fleet spinning (pump or turbine)
+        short = np.clip(required - have, 0.0, None)
+        forced = {}
+        if short.any():
+            order = sorted((g for g in online if tech_of[g] in inr["committable"]),
+                           key=lambda g: (inr["committable"].index(tech_of[g]), float(np.mean(blocks[g].price))))
+            for g in order:
+                if not short.any():
+                    break
+                tr, st, on = online[g]
+                spare = np.clip(np.broadcast_to(blocks[g].avail, (H,)) - on, 0.0, None)
+                add = np.minimum(spare, short * pf / hs[tech_of[g]])
+                if not add.any():
+                    continue
+                forced[g] = add
+                short = np.clip(short - add * hs[tech_of[g]] / pf, 0.0, None)
+        # NESO also keeps enough headroom committed for the reserve requirement (README items 56, 58; the
+        # optimum's day-ahead stage holds it as a constraint): headroom of committed thermal plant, all spare
+        # fast plant (OCGT) and storage less response must reach it; where short, the cheapest committable
+        # gas is kept on at minimum stable output (its headroom is the rest of the MW kept on)
+        s_res = self.reserve_settings(year)
+        if s_res is not None and s_res["vre_share"] > 0:
+            pmap_c = {p.pid: p for p in plants}
+            vre_fc = sum((np.broadcast_to(b.avail, (H,)) for b in plant_blocks
+                          if pmap_c[b.key].tech in VRE_TECHS), np.zeros(H))
+            req = s_res["vre_share"] * vre_fc
+            head = np.zeros(H)
+            for g, b in enumerate(blocks):
+                if tech_of[g] not in s_res["generators"]:
+                    continue
+                avail = np.broadcast_to(np.asarray(b.avail, dtype=float), (H,))
+                if tech_of[g] == "ocgt" or g not in online:
+                    head = head + np.clip(avail - disp1[:, g], 0.0, None)
+                else:
+                    on = online[g][2] + forced.get(g, 0.0)
+                    head = head + np.clip(np.minimum(on, avail) - disp1[:, g], 0.0, None)
+            sto_mw = sum(p.mw for p in plants if p.tech in s_res["storage"]) - sum(self.response_held(plants).values())
+            short_r = np.clip(req - head - 0.5 * max(sto_mw, 0.0), 0.0, None)
+            if short_r.any():
+                order = sorted((g for g in online if tech_of[g] in inr["committable"] and tech_of[g] != "ocgt"),
+                               key=lambda g: float(np.mean(blocks[g].price)))
+                for g in order:
+                    if not short_r.any():
+                        break
+                    ms = ms_all.get(tech_of[g], 0.0)
+                    on = online[g][2] + forced.get(g, 0.0)
+                    spare = np.clip(np.broadcast_to(blocks[g].avail, (H,)) - on, 0.0, None)
+                    add = np.minimum(spare, short_r / max(1.0 - ms, 0.1))
+                    if not add.any():
+                        continue
+                    forced[g] = forced.get(g, 0.0) + add
+                    short_r = np.clip(short_r - add * (1.0 - ms), 0.0, None)
+        out, owner, starts, forced_pid, online_pid = [], [], {}, {}, {}
+        for g, b in enumerate(blocks):
+            if g in plain:
+                out.append(b)
+                owner.append(g)
+                continue
+            tr, st, on = online[g]
+            ms = ms_all.get(tech_of[g], 0.0)
+            if g in forced:     # forced-on MW: minimum stable output as must-run, the rest at cost
+                add = forced[g]
+                uncommitted = tr[-1]
+                tr = tr[:-1] + [(uncommitted[0], np.clip(uncommitted[1] - add, 0.0, None))]
+                tr.append((np.full(H, MUST_RUN_OFFER), max(ms, 1e-3) * add))
+                tr.append((np.broadcast_to(np.asarray(b.price, dtype=float), (H,)).copy(), (1 - max(ms, 1e-3)) * add))
+                tot = on + add
+                st = float(np.clip(np.diff(tot, prepend=tot[0]), 0.0, None).sum())
+            for price, avail in tr:
+                out.append(Block(b.key, price, avail))
+                owner.append(g)
+            idx, share = members[g]
+            for j, s in zip(idx, share):
+                pid = plant_blocks[j].key
+                starts[pid] = starts.get(pid, 0.0) + st * s
+                if g in forced:
+                    forced_pid[pid] = forced[g] * s
+                online_pid[pid] = (on + forced.get(g, 0.0)) * s
+        self._online_pid = online_pid          # committed MW by plant and hour (balancing, item 58)
+        return out, owner, starts, forced_pid
+
+    def _draw_future(self, seed):
+        """{"gas": {year: multiplier}, "carbon": {...}}: log-normal AR(1) multipliers from FUTURE_SHOCKS["start"]
+        to 2070, from a generator of their own (seed, 35) so other random draws are unchanged."""
+        f = FUTURE_SHOCKS
+        rng = np.random.default_rng([int(seed), 35])
+        out = {}
+        for kind in ("gas", "carbon"):
+            sd, rho = f[f"{kind}_sd"], f[f"{kind}_rho"]
+            x, path = 0.0, {}
+            for y in range(int(f["start"]), 2071):
+                x = rho * x + np.sqrt(1 - rho ** 2) * sd * rng.standard_normal()
+                path[y] = float(np.exp(x - 0.5 * sd ** 2))        # mean 1
+            out[kind] = path
+        return out
+
+    def _realised_price(self, kind, year):
+        with self.realised():
+            return self.policy.carbon_price(year) if kind == "carbon" else self.fuels.price("gas", year)
+
+    def shock(self, kind, year):
+        """Multiplier on the central *kind* price in *year*: the drawn future in the realised context, else 1."""
+        if not self._realised or not self.future:
+            return 1.0
+        return self.future[kind].get(int(year), 1.0)
+
+    @contextlib.contextmanager
+    def realised(self):
+        """Prices as they turn out (the drawn future): the model year's market, settlement and system
+        cost, and the optimum's plan and evaluation (perfect foresight of the drawn future)."""
+        prev, self._realised = self._realised, True
+        try:
+            yield self
+        finally:
+            self._realised = prev
+
+    def _forecast_errors(self, year, stage="day_ahead"):
+        """Forecast errors of *year* at *stage* ("day_ahead" or "intraday", the latter INTRADAY_ERROR_SHARE
+        of the size), drawn from generators of their own (seed, year, stage) so other draws are unchanged."""
+        cache = self.__dict__.setdefault("_fe_cache", {})
+        key = (year, stage)
+        if key not in cache:
+            k = 58 if stage == "day_ahead" else 59
+            params = dict(FORECAST_ERROR)
+            if stage != "day_ahead":
+                for f in ("demand_sd_mw", "wind_sd_cf", "solar_sd_cf"):
+                    params[f] = params[f] * INTRADAY_ERROR_SHARE
+            rng = np.random.default_rng([int(self._fe_seed), int(year), k])
+            cache[key] = forecast_errors(self.H, rng, self.prof.solar_cf.values, params)
+        return cache[key]
+
+    def run_market(self, year, plants, record=True, expected=False):
+        """One year's market. With balancing (scenario ``balancing``, README item 58) and not *expected*,
+        the day-ahead market clears on forecast demand and on the wind and solar output owners sell
+        day-ahead; NESO then balances the actual values in real time (``_balance``). *expected*: the
+        year as an investor forecasts it (no forecast error, no balancing stage)."""
         self._tech_of = {p.pid: p.tech for p in plants}
         plant_blocks = self.blocks(plants, year)
+        fe = self._forecast_errors(year) if (self.balancing_on and not expected) else None
+        actual_avail, offered = {}, {}
+        if fe is not None:     # wind and solar offered day-ahead at the owner's position on the forecast
+            pmap0 = {p.pid: p for p in plants}
+            for b in plant_blocks:
+                p = pmap0[b.key]
+                if p.tech in VRE_TECHS:
+                    a = np.broadcast_to(b.avail, (self.H,)).astype(float)
+                    actual_avail[b.key] = a
+                    cf = a / max(p.mw, 1e-9) + fe["solar" if p.tech == "solar" else "wind"]
+                    bias = float(self._policy(p, "da_position")["bias"])
+                    b.avail = np.clip(cf, 0.0, 1.0) * p.mw * (1.0 + bias)
+                    offered[b.key] = b.avail
         blocks, members = self._merge_blocks(plants, plant_blocks)
         ic_blocks, x_blocks, ic_cap, ref = self.interconnector_blocks(year)
         allb = blocks + ic_blocks + x_blocks
         x_max = sum(b.avail for b in x_blocks)          # export bids enter demand at full volume
         curve = merit_order(allb, self.H)                # offers are fixed within the year
         base, heat, ev0, _ = self.demand(year)
+        e_dem = fe["demand"] if fe is not None else 0.0      # the day-ahead demand forecast's error
+        base = base + e_dem
         d1 = base + heat + ev0
         # de-rated supply for the scarcity mark-up: GB plant as offered (thermal at its availability, wind
         # and solar at output), storage and interconnectors at their Capacity Market de-rating factors
@@ -549,7 +780,16 @@ class GBMarketModel(ModelBase):
             if curve_mode:
                 kw["adder"] = scarcity_markup(firm - (d - x_max), SCARCITY_STEPS)
             return _clear(d, *a, **kw)
-        p1, _, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+        p1, disp1, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+        # README item 61: on explicitly allocated links the traders nominate flows before the auction, on
+        # their forecast of the spread (the first pass above, which is on forecasts, is their GB forecast)
+        ic_nom = None
+        if fe is not None and self.scenario.get("interconnector_allocation", "explicit") == "explicit":
+            ic_blocks, x_blocks, ic_nom = self._ic_nominations(year, ic_blocks, x_blocks, p1)
+            allb = blocks + ic_blocks + x_blocks
+            x_max = sum(np.broadcast_to(b.avail, (self.H,)) for b in x_blocks)
+            curve = merit_order(allb, self.H)
+            p1, disp1, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
         # output-limited CfDs: the plant may generate only a share of the year, and sells it in the
         # dearest hours. Those are found from this first pass: its offer is raised to the price that
         # is exceeded in that share of hours.
@@ -562,11 +802,20 @@ class GBMarketModel(ModelBase):
             blocks, members = self._merge_blocks(plants, plant_blocks)
             allb = blocks + ic_blocks + x_blocks
             curve = merit_order(allb, self.H)
-            p1, _, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+            p1, disp1, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+        # README item 57: thermal plant commits each day on the pass-1 outcome and offers in tranches
+        # (minimum stable output below cost, committed capacity at cost, the rest with a start premium)
+        tranche_of, starts = None, {}
+        if self.inflexibility:
+            tblocks, tranche_of, starts, forced = self._commit(plants, plant_blocks, blocks, members, disp1, p1,
+                                                               year, res_storage=None)
+            allb = tblocks + ic_blocks + x_blocks
+            curve = merit_order(allb, self.H)
         # flexibility reacts to pass-1 prices
         vre = sum(np.broadcast_to(b.avail, (self.H,)) for b in plant_blocks
                   if self._tech_of.get(b.key) in VRE_TECHS)
         base, heat, ev, h2 = self.demand(year, p1, residual=d1 - vre)
+        base = base + e_dem
         # storage: the fleet is dispatched in tranches, each a price-taker on the price left by the flexible
         # demand and the tranches before it; a tranche skips days on which its own trades would lose money
         # at the price they produce, so the fleet does not trade away its own spread
@@ -587,13 +836,36 @@ class GBMarketModel(ModelBase):
                 net_st += nk
         d2 = base + heat + ev + h2 - net_st
         price, disp, uns = clear(d2 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
-        # pass 3: electrolysers withdraw where the pass-2 price is above their willingness to pay
-        # (avoids flexibility-induced scarcity from a one-shot response)
-        bad_h = price > self.h2.wtp()
-        if np.any(bad_h & (h2 > 0)):
-            h2 = np.where(bad_h, 0.0, h2)
+        # pass 3: electrolysers bid their capacity at their willingness to pay (a price-responsive demand,
+        # like the export bids): all of it where the price with them running stays at or below it, none
+        # where the price without them is above it, and in between the volume that brings the price to
+        # their bid (found by bisection), where they are marginal and set the price
+        cap_h2 = self.h2.capacity_mw(year)
+        if cap_h2 > 0:
+            wtp = self.h2.wtp()
+            d0 = base + heat + ev - net_st + x_max
+
+            def p_at(f):
+                return clear(d0 + f * cap_h2, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)[0]
+            p_full, p_none = p_at(np.ones(self.H)), p_at(np.zeros(self.H))
+            part = (p_full > wtp) & (p_none < wtp)
+            lo, hi = np.zeros(self.H), np.ones(self.H)
+            for _ in range(H2_BISECTION_STEPS if part.any() else 0):
+                mid = 0.5 * (lo + hi)
+                ok = p_at(mid) <= wtp
+                lo, hi = np.where(ok, mid, lo), np.where(ok, hi, mid)
+            f = np.where(p_full <= wtp, 1.0, np.where(part, lo, 0.0))
+            h2 = f * cap_h2
             d2 = base + heat + ev + h2 - net_st
             price, disp, uns = clear(d2 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+            price = np.where(part & (f > 0), wtp, price)
+        if tranche_of is not None:                       # tranches back to their merged blocks
+            nt = len(tranche_of)
+            dm = np.zeros((self.H, len(blocks)))
+            for k, g in enumerate(tranche_of):
+                dm[:, g] += disp[:, k]
+            disp = np.concatenate([dm, disp[:, nt:]], axis=1)
+            allb = blocks + ic_blocks + x_blocks
         xj = [j for j, b in enumerate(allb) if b.key <= -11]
         export = x_max - disp[:, xj].sum(1)              # bought-back volume = export not taken
         # back to one column per plant: a merged block's dispatch is shared in proportion to capacity
@@ -602,19 +874,333 @@ class GBMarketModel(ModelBase):
             full[:, idx] = disp[:, [g]] * share[None, :]
         full[:, len(plant_blocks):] = disp[:, len(blocks):]
         disp, allb = full, plant_blocks + ic_blocks + x_blocks
+        bal = None
+        if fe is not None:     # README item 58: NESO balances the actual values in real time
+            base = base - e_dem
+            # a shortfall in the day-ahead market (on forecasts) is not yet lost load: the intraday market and
+            # then NESO have to cover it, and only what balancing cannot cover is unserved
+            # intraday (README item 58): on the intraday forecast, wind and solar owners trade out a share of
+            # their expected deviation and demand its expected change; flexible units clear it at one price
+            fid = self._forecast_errors(year, "intraday") if self.scenario.get("intraday", True) else None
+            pmap_i = {p.pid: p for p in plants}
+            target = dict(offered)
+            for pid, a in (actual_avail.items() if fid is not None else ()):
+                p = pmap_i[pid]
+                id_av = np.clip(a / max(p.mw, 1e-9) + fid["solar" if p.tech == "solar" else "wind"], 0.0, 1.0) * p.mw
+                s = float(self._policy(p, "intraday_policy")["trade_share"])
+                target[pid] = offered[pid] + s * (id_av - offered[pid])
+            if fid is not None:
+                idr = self._balance(year, plants, allb, disp, price, stor, resp, target, offered,
+                                    fid["demand"] - e_dem + uns, len(plant_blocks), len(ic_blocks),
+                                    policy_kind="intraday_policy", uniform=True)
+                disp, stor = idr["disp"], idr["storage"]
+                rt_dev = -fid["demand"] + idr["unresolved"]
+                # plant started in the intraday auction is online in real time; its starts are counted
+                for pid, v in idr["started"].items():
+                    self._online_pid[pid] = self._online_pid.get(pid, 0.0) + v
+                    starts[pid] = starts.get(pid, 0.0) + float(np.clip(np.diff(v, prepend=0.0), 0.0, None).sum())
+            else:                  # no intraday market: NESO balances the whole day-ahead error
+                idr, rt_dev = None, -e_dem + uns
+            bal = self._balance(year, plants, allb, disp, price, stor, resp, actual_avail, target,
+                                rt_dev, len(plant_blocks), len(ic_blocks), h2=h2)
+            bal["intraday"] = idr
+            disp, stor = bal["disp"], bal["storage"]
+            h2 = bal["h2"]                        # electrolysers after balancing
+            for b in allb:                        # wind and solar blocks: back to what was physically available
+                if b.key in actual_avail:
+                    b.avail = actual_avail[b.key]
+            uns = bal["unserved"]
+            export = x_max - disp[:, [j for j, b in enumerate(allb) if b.key <= -11]].sum(1)
+            net_st = sum(stor.values()) if stor else np.zeros(self.H)
+            d2 = base + heat + ev + h2 - net_st
         # demand = everything GB generation/imports serve (incl. exports, net storage), for the network
         # stage; demand_domestic = GB final consumption, the volume policy costs are recovered from
         return dict(price=price, disp=disp, unserved=uns, blocks=allb, demand=d2 + export, export=export,
-                    demand_domestic=base + heat + ev + h2,
+                    starts_mw=starts, forced_online=forced if self.inflexibility else {},
+                    demand_domestic=base + heat + ev + h2, balancing=bal, ic_nominations=ic_nom,
                     base=base, heat=heat, ev=ev, h2=h2, storage=stor, ic_cap=ic_cap)
+
+    def _ic_nominations(self, year, ic_blocks, x_blocks, gb_forecast):
+        """README item 61: each explicitly allocated link's trader (InterconnectorTrader) nominates, for every
+        hour, share x capacity towards the dearer market where its forecast spread exceeds its threshold
+        (its ic_nomination policy for the year). Forecasts: the GB day-ahead forecast *gb_forecast*, and
+        the neighbour's price with an error (config.FORECAST_ERROR foreign_price_sd). The nominated flows
+        enter the day-ahead auction as fixed volumes: an import offered at the floor price, an export as
+        demand that is never bought back; both keep their value at the neighbour's price for the system
+        cost. Returns the new blocks and {market: (import MW, export MW)}."""
+        H = self.H
+        names = sorted(self.data.interconnector_mw_by_market(year))
+        rng = np.random.default_rng([int(self._fe_seed), int(year), 61])
+        sd = float(FORECAST_ERROR.get("foreign_price_sd", 0.0))
+        rho = float(FORECAST_ERROR["autocorrelation"])
+        nom = {}
+        ic_blocks, x_blocks = list(ic_blocks), list(x_blocks)
+        for k, name in enumerate(names):
+            if name in IMPLICIT_IC_MARKETS:
+                continue
+            imp, exp = ic_blocks[k], x_blocks[k]
+            fp = np.broadcast_to(np.asarray(imp.price, dtype=float), (H,)) - IC_SPREAD
+            cap = np.broadcast_to(np.asarray(imp.avail, dtype=float), (H,))
+            e = rng.standard_normal(H)
+            err = np.empty(H)
+            err[0] = e[0]
+            for h in range(1, H):
+                err[h] = rho * err[h - 1] + np.sqrt(1 - rho ** 2) * e[h]
+            f_fc = fp * (1 + sd * err)
+            trader = self.traders.setdefault(name, InterconnectorTrader(
+                self, name, decider=self.scenario.get("trader_logic", "rules")))
+            pol = trader.ic_nomination(year, IC_SPREAD)
+            spread = gb_forecast - f_fc
+            thr, share = float(pol["threshold"]), float(pol["share"])
+            f_imp = np.where(spread > thr, share * cap, 0.0)
+            f_exp = np.where(-spread > thr, share * cap, 0.0)
+            nom[name] = (f_imp, f_exp)
+            ic_blocks[k] = Block(imp.key, np.full(H, -500.0), f_imp, value=fp + IC_SPREAD)   # exchange price floor
+            # nominated exports flow unless GB would otherwise lose load: NESO can curtail them in an
+            # emergency, so they are bought back only at the value of lost load
+            x_blocks[k] = Block(exp.key, np.full(H, self.policy.voll * 0.999), f_exp, demand_bid=True, value=fp - IC_SPREAD)
+        return ic_blocks, x_blocks, nom
+
+    def _balance(self, year, plants, allb, disp, price_da, stor_da, resp, actual_avail, offered, dem_dev,
+                 n_plant, n_import, policy_kind="bm_policy", uniform=False, h2=None):
+        """README item 58: real-time balancing by NESO after the day-ahead market.
+
+        The system is short by the demand above forecast plus the wind and solar output below what was
+        sold day-ahead. Upward flexibility (offers): committed thermal headroom and fast plant (OCGT) at
+        their offer + the owner's offer_markup; storage headroom at the day-ahead price + markup; imports
+        on the implicitly coupled links at their offer, or less export at its bid. Downward (bids): thermal output above minimum
+        stable at offer - bid_discount; wind and solar at their day-ahead offer (what curtailment costs
+        them); storage at the day-ahead price - discount; more exports on the coupled links at their
+        bid, or less import at its offer. balancing.balance clears it; accepted actions are paid as bid, imbalances at the imbalance
+        price. Returns the actual dispatch and storage, the imbalance price and settlement terms.
+
+        The same engine clears the intraday auction (README item 58) with *policy_kind* "intraday_policy"
+        and *uniform* pricing: every accepted volume at the clearing price; *actual_avail* is then the
+        wind and solar owners' traded target and *dem_dev* demand's traded change."""
+        H = self.H
+        pmap = {p.pid: p for p in plants}
+        names = sorted(self.data.interconnector_mw_by_market(year))
+        disp = disp.copy()
+        q_da = disp.copy()
+        offers, bids, o_ref, b_ref = [], [], [], []      # refs: ("plant", col) / ("storage", tech) / ("ic", col)
+        # wind and solar: output follows the weather unless curtailed day-ahead
+        out_pre = {}
+        dev_vre = np.zeros(H)
+        for j in range(n_plant):
+            pid = allb[j].key
+            if pid in actual_avail:
+                q = disp[:, j]
+                curtailed = q < offered[pid] - 1e-6
+                out_pre[j] = np.where(curtailed, np.minimum(q, actual_avail[pid]), actual_avail[pid])
+                dev_vre += out_pre[j] - q
+        imbalance = dem_dev - dev_vre
+        out_pre0 = {j: v.copy() for j, v in out_pre.items()}
+        online = getattr(self, "_online_pid", {})
+        ms_all = INFLEXIBILITY["min_stable"]
+        for j in range(n_plant):
+            b = allb[j]
+            p = pmap.get(b.key)
+            if p is None:
+                continue
+            pol = self._policy(p, policy_kind)
+            offer = np.broadcast_to(np.asarray(b.price, dtype=float), (H,))
+            q = disp[:, j]
+            if j in out_pre:                         # curtail wind and solar at their offer
+                bids.append(Block(len(bids), offer - float(pol["bid_discount"]), out_pre[j]))
+                b_ref.append(("plant", j))
+                continue
+            if p.tech in ("nuclear", "other"):
+                continue
+            avail = np.broadcast_to(np.asarray(b.avail, dtype=float), (H,))
+            on = online.get(p.pid)
+            if p.tech == "ocgt" or on is None:       # fast plant, or not committable
+                up_mw, down_mw = avail - q, q
+            else:
+                up_mw = np.clip(np.minimum(on, avail) - q, 0.0, None)
+                down_mw = np.clip(q - ms_all.get(p.tech, 0.0) * on, 0.0, None)
+            offers.append(Block(len(offers), offer + float(pol["offer_markup"]), np.clip(up_mw, 0.0, None)))
+            o_ref.append(("plant", j))
+            if policy_kind == "intraday_policy" and on is not None and p.tech != "ocgt":
+                # hours ahead, plant not committed day-ahead can still start: its offer carries a start
+                # recovered over the minimum run (commitment becomes final at the intraday stage)
+                extra = np.clip(avail - np.maximum(np.minimum(on, avail), q), 0.0, None)
+                if extra.any():
+                    premium = self.start_cost(p.tech) / max(INFLEXIBILITY["min_run_hours"], 1)
+                    offers.append(Block(len(offers), offer + float(pol["offer_markup"]) + premium, extra))
+                    o_ref.append(("start", j))
+            bids.append(Block(len(bids), offer - float(pol["bid_discount"]), np.clip(down_mw, 0.0, None)))
+            b_ref.append(("plant", j))
+        # storage values energy at the day's mean day-ahead price (what it buys back or sells at, see
+        # carry below), less or plus its round-trip losses, and adds its own margin
+        D = H // 24
+        pday = np.repeat(np.asarray(price_da, dtype=float)[:D * 24].reshape(D, 24).mean(1), 24)
+        pday = np.concatenate([pday, np.asarray(price_da, dtype=float)[D * 24:]])
+        for tech, net in stor_da.items():
+            sp = [p for p in plants if p.tech == tech]
+            mw = sum(p.mw for p in sp) - resp.get(tech, 0.0)
+            pol = self._policy(sp[0], policy_kind) if sp else {"offer_markup": 5.0, "bid_discount": 5.0}
+            e = np.sqrt(TECHS[tech].efficiency)
+            offers.append(Block(len(offers), pday / e + float(pol["offer_markup"]), np.clip(mw - net, 0.0, None)))
+            o_ref.append(("storage", tech))
+            bids.append(Block(len(bids), pday * e - float(pol["bid_discount"]), np.clip(mw + net, 0.0, None)))
+            b_ref.append(("storage", tech))
+        caps = self.data.interconnector_mw_by_market(year)
+        for k, name in enumerate(names):             # implicitly coupled links re-trade in real time
+            ji, jx = n_plant + k, n_plant + n_import + k
+            if name not in IMPLICIT_IC_MARKETS:
+                # explicitly allocated links: the traders' flows stand; NESO may trade across them (SO-to-SO),
+                # importing more or exporting more within the link, at the neighbour's price +/- a premium
+                imp, exp = allb[ji], allb[jx]
+                if imp.value is None:
+                    continue
+                cap = IC_AVAILABILITY * caps.get(name, 0.0) * self.scenario.get("ic_growth", 1.0) ** max(year - 2025, 0)
+                f_imp = np.broadcast_to(np.asarray(imp.avail, dtype=float), (H,))
+                f_exp = np.broadcast_to(np.asarray(exp.avail, dtype=float), (H,))
+                v_imp = np.broadcast_to(np.asarray(imp.value, dtype=float), (H,))
+                v_exp = np.broadcast_to(np.asarray(exp.value, dtype=float), (H,))
+                offers.append(Block(len(offers), v_imp + BM_INTERCONNECTOR_PREMIUM,
+                                    np.clip(cap - f_imp + f_exp, 0.0, None)))
+                o_ref.append(("xtrade", v_imp))
+                bids.append(Block(len(bids), v_exp - BM_INTERCONNECTOR_PREMIUM,
+                                  np.clip(cap - f_exp + f_imp, 0.0, None)))
+                b_ref.append(("xtrade", v_exp))
+                continue
+            imp, exp = allb[ji], allb[jx]
+            offers.append(Block(len(offers), np.broadcast_to(imp.price, (H,)),
+                                np.clip(np.broadcast_to(imp.avail, (H,)) - disp[:, ji], 0.0, None)))
+            o_ref.append(("ic", ji))
+            bids.append(Block(len(bids), np.broadcast_to(exp.price, (H,)), np.clip(disp[:, jx], 0.0, None)))
+            b_ref.append(("ic", jx))
+            # and cut flows already scheduled: exports when GB is short (more bought back, at the export's
+            # bid), imports when GB is long (at the import's offer)
+            offers.append(Block(len(offers), np.broadcast_to(exp.price, (H,)),
+                                np.clip(np.broadcast_to(exp.avail, (H,)) - disp[:, jx], 0.0, None)))
+            o_ref.append(("ic", jx))
+            bids.append(Block(len(bids), np.broadcast_to(imp.price, (H,)), np.clip(disp[:, ji], 0.0, None)))
+            b_ref.append(("ic", ji))
+        if h2 is not None and self.h2.capacity_mw(year) > 0:
+            # electrolysers: stop (an offer of less demand) at their willingness to pay when the system is
+            # short; run more, up to capacity, when it is long (a bid)
+            h2a = np.broadcast_to(np.asarray(h2, dtype=float), (H,))
+            wtp = np.full(H, self.h2.wtp())
+            offers.append(Block(len(offers), wtp, h2a.copy()))
+            o_ref.append(("h2", None))
+            bids.append(Block(len(bids), wtp, np.clip(self.h2.capacity_mw(year) - h2a, 0.0, None)))
+            b_ref.append(("h2", None))
+        price, up, down, unresolved = balance(imbalance, offers, bids, self.policy.voll)
+        # storage is energy-limited: balancing moves its state of charge away from the day-ahead plan, by at
+        # most half its energy capacity either way, carried from day to day (what it lends one day it must
+        # recover before lending more). Each day's first-pass volumes are cut back to stay in that band, as
+        # caps, and the system is balanced again (other units take the rest).
+        D = H // 24
+        st_o = [k for k, (kind, _) in enumerate(o_ref) if kind == "storage"]
+        st_b = [k for k, (kind, _) in enumerate(b_ref) if kind == "storage"]
+        if st_o and D > 0:
+            tail = np.ones(H - D * 24)
+            for ko, kb in zip(st_o, st_b):           # one offer and one bid per technology, same order
+                tech = o_ref[ko][1]
+                eff = TECHS[tech].efficiency
+                mw = sum(p.mw for p in plants if p.tech == tech) - resp.get(tech, 0.0)
+                band = 0.5 * max(mw, 0.0) * STORAGE_TECHS[tech]
+                u = up[:D * 24, ko].reshape(D, 24).sum(1)
+                d = down[:D * 24, kb].reshape(D, 24).sum(1)
+                fu, fd, s = np.ones(D), np.ones(D), 0.0
+                for k in range(D):
+                    if s + d[k] * eff - u[k] > band and d[k] > 0:     # too full: charge less
+                        fd[k] = float(np.clip((band - s + u[k]) / (d[k] * eff), 0.0, 1.0))
+                    elif s + d[k] * eff - u[k] < -band and u[k] > 0:  # too empty: discharge less
+                        fu[k] = float(np.clip((s + band + d[k] * eff) / u[k], 0.0, 1.0))
+                    s += d[k] * fd[k] * eff - u[k] * fu[k]
+                offers[ko] = Block(offers[ko].key, offers[ko].price,
+                                   up[:, ko] * np.concatenate([np.repeat(fu, 24), tail]))
+                bids[kb] = Block(bids[kb].key, bids[kb].price,
+                                 down[:, kb] * np.concatenate([np.repeat(fd, 24), tail]))
+            price, up, down, unresolved = balance(imbalance, offers, bids, self.policy.voll)
+        price = np.where(np.abs(imbalance) < 1e-6, price_da, price)
+        stor = {t: v.copy() for t, v in stor_da.items()}
+        bm = {}                                       # pid -> dict(up, up_pay, down, down_pay)
+        store_bm = {t: 0.0 for t in stor}
+        ic_pay = 0.0                                  # NESO's net payments to the coupled links
+        h2_after = None if h2 is None else np.broadcast_to(np.asarray(h2, dtype=float), (H,)).copy()
+        xtrade = 0.0                                  # value of NESO's cross-border trades on explicit links
+        started = {}                                  # pid -> MW started at the intraday stage, by hour
+        for k, (kind, ref) in enumerate(o_ref):
+            v = up[:, k]
+            pay = float((v * (price if uniform else np.broadcast_to(offers[k].price, (H,)))).sum())
+            if kind in ("plant", "start"):
+                disp[:, ref] += v
+                d = bm.setdefault(allb[ref].key, dict(up=0.0, up_pay=0.0, down=0.0, down_pay=0.0))
+                d["up"] += float(v.sum())
+                d["up_pay"] += pay
+                if kind == "start" and v.any():
+                    started[allb[ref].key] = v.copy()
+            elif kind == "storage":
+                stor[ref] = stor[ref] + v
+                store_bm[ref] += pay
+            elif kind == "xtrade":
+                xtrade += float((v * ref).sum())     # imports bought at the neighbour's price
+                ic_pay += pay
+            elif kind == "h2":
+                h2_after = h2_after - v              # electrolysers stopped
+                ic_pay += pay
+            else:
+                disp[:, ref] += v
+                ic_pay += pay
+        for k, (kind, ref) in enumerate(b_ref):
+            v = down[:, k]
+            pay = float((v * (price if uniform else np.broadcast_to(bids[k].price, (H,)))).sum())
+            if kind == "plant":
+                if ref in out_pre:
+                    out_pre[ref] = out_pre[ref] - v
+                else:
+                    disp[:, ref] -= v
+                d = bm.setdefault(allb[ref].key, dict(up=0.0, up_pay=0.0, down=0.0, down_pay=0.0))
+                d["down"] += float(v.sum())
+                d["down_pay"] += pay
+            elif kind == "storage":
+                stor[ref] = stor[ref] - v
+                store_bm[ref] -= pay
+            elif kind == "xtrade":
+                xtrade -= float((v * ref).sum())     # exports sold at the neighbour's price
+                ic_pay -= pay
+            elif kind == "h2":
+                h2_after = h2_after + v              # electrolysers run more
+                ic_pay -= pay
+            else:
+                disp[:, ref] -= v                    # export bid: less bought back = more exported
+                ic_pay -= pay
+        # wind and solar: their imbalance is output (before any curtailment NESO bought) minus the
+        # day-ahead position; curtailment is a balancing action, settled at their bid
+        imb = {}                                      # pid -> (MWh, GBP) of imbalance
+        for j, out in out_pre.items():
+            disp[:, j] = out
+            vol = out_pre0[j] - q_da[:, j]
+            imb[allb[j].key] = (float(vol.sum()), float((price * vol).sum()))
+        # what storage still owes (or holds) at the end of the year against its day-ahead plan, at the year's
+        # mean day-ahead price: energy discharged in balancing and not recovered is bought back
+        carry = {}
+        pmean = float(np.mean(price_da))
+        for tech in stor:
+            extra = stor[tech] - stor_da[tech]
+            s_end = float((np.clip(-extra, 0.0, None) * TECHS[tech].efficiency).sum() - np.clip(extra, 0.0, None).sum())
+            carry[tech] = -s_end * pmean
+        return dict(disp=disp, storage=stor, storage_da=stor_da, price_imbalance=price, imbalance=imbalance,
+                    bm=bm, carry=carry, ic_bm_pay=ic_pay, xtrade=xtrade, h2=h2_after,
+                    storage_bm=store_bm, vre_imbalance=imb, unserved=np.clip(unresolved, 0.0, None),
+                    unresolved=unresolved, uniform=uniform, started=started,
+                    q_da=q_da, demand_dev=dem_dev)
 
     # ------------------------------------------------------------ settlement
     def settle(self, year, plants, res):
         price = res["price"]
         anc = res.get("ancillary")
+        bal = res.get("balancing")
+        bm_paid = imb_paid = 0.0
+        ppa_flows = {}
+        rt_margin = {}
         pmap = {p.pid: p for p in plants}
         acc = []
-        cfd_cost = ro_cost = cm_cost = 0.0
+        cfd_cost = ro_cost = cm_cost = stability_cost = 0.0
         gen_by_tech, em = {}, 0.0
         gas_burn = 0.0
         for j, b in enumerate(res["blocks"]):
@@ -626,9 +1212,36 @@ class GBMarketModel(ModelBase):
             p = pmap[b.key]
             t = TECHS[p.tech]
             e = q.sum()
-            rev = float((price * q).sum())
-            var = self.plant_srmc(p, year) * e
+            if bal is None:
+                rev = float((price * q).sum())
+            else:      # README item 58: day-ahead position + balancing actions (paid as bid) + imbalance
+                rev = float((price * bal["q_da"][:, j]).sum())
+                d = bal["bm"].get(p.pid)
+                if d is not None:
+                    rev += d["up_pay"] - d["down_pay"]
+                    bm_paid += d["up_pay"] - d["down_pay"]
+                    if p.tech not in VRE_TECHS:   # margin on balancing actions over the energy they cost
+                        srmc_p = self.plant_srmc(p, year)
+                        rt_margin[p.tech] = rt_margin.get(p.tech, 0.0) + d["up_pay"] - d["down_pay"] \
+                            - srmc_p * (d["up"] - d["down"])
+                if p.pid in bal["vre_imbalance"]:
+                    rev += bal["vre_imbalance"][p.pid][1]
+                    imb_paid += bal["vre_imbalance"][p.pid][1]
+                idr = bal.get("intraday")
+                if idr is not None:   # intraday trades at the intraday price (README item 58)
+                    rev = rev - float((price * bal["q_da"][:, j]).sum()) + float((price * idr["q_da"][:, j]).sum())
+                    d = idr["bm"].get(p.pid)
+                    if d is not None:
+                        rev += d["up_pay"] - d["down_pay"]
+                    if p.pid in idr["vre_imbalance"]:
+                        rev += idr["vre_imbalance"][p.pid][1]
+            var = self.plant_srmc(p, year) * e + self.start_cost(p.tech) * res.get("starts_mw", {}).get(p.pid, 0.0)
             extra = 0.0
+            p.energy_mwh_last = float(e)
+            if p.ppa_end >= year and p.ppa_buyer:      # PPA (README item 59): a fixed price for the output
+                flow = float(((p.ppa_price - price) * q).sum())
+                extra += flow
+                ppa_flows[p.ppa_buyer] = ppa_flows.get(p.ppa_buyer, 0.0) - flow
             scheme = p.scheme(year)
             if scheme == "cfd":
                 paid = q if p.cfd_paid_negative else np.where(price < 0, 0.0, q)   # round 4 on: nothing at negative prices
@@ -639,6 +1252,12 @@ class GBMarketModel(ModelBase):
                 roc = self.policy.ro_value * RO_BANDS.get(p.tech, 1.0) * e
                 extra += roc
                 ro_cost += roc
+            forced = res.get("forced_online", {}).get(p.pid)
+            if forced is not None:    # kept on for inertia (item 57): NESO makes good the loss at minimum output
+                ms = INFLEXIBILITY["min_stable"].get(p.tech, 0.0)
+                mw = float((np.clip(self.plant_srmc(p, year) - price, 0.0, None) * ms * forced).sum())
+                extra += mw
+                stability_cost += mw
             if anc is not None and p.pid in anc["revenue"]:     # reserve held on headroom, net of its cost
                 extra += anc["revenue"][p.pid] - anc["cost"][p.pid]
             cm = p.cm_payment_price(year) * 1000 * p.mw * t.derating
@@ -655,11 +1274,23 @@ class GBMarketModel(ModelBase):
         for tech, net in res["storage"].items():
             sp = [p for p in plants if p.tech == tech]
             tot = sum(p.mw for p in sp)
-            rev = float((price * net).sum()) - TECHS[tech].vom * float(np.clip(net, 0, None).sum())
-            if anc is None:
+            net_da = net if bal is None else (bal["intraday"]["storage_da"][tech] if bal.get("intraday")
+                                              else bal["storage_da"][tech])    # day-ahead schedule
+            rev = float((price * net_da).sum()) - TECHS[tech].vom * float(np.clip(net, 0, None).sum())
+            if bal is not None:      # balancing modelled (item 58): its revenue, net of buying back
+                bm_t = bal["storage_bm"].get(tech, 0.0) - bal["carry"].get(tech, 0.0)
+                if bal.get("intraday"):
+                    bm_t += bal["intraday"]["storage_bm"].get(tech, 0.0) - bal["intraday"]["carry"].get(tech, 0.0)
+                rev += bm_t
+                bm_paid += bal["storage_bm"].get(tech, 0.0)
+                if tech == "battery":
+                    self.bm_net_battery = bm_t
+            if anc is None and bal is None:
                 svc = self.battery_services_per_mw(plants) if tech == "battery" else 0.0
-            else:          # trading pot (batteries) + this year's reserve and response market
+            elif bal is None:  # trading pot (batteries) + this year's reserve and response market
                 svc = self.battery_trading_per_mw(plants) if tech == "battery" else 0.0
+            else:              # balancing replaces the trading pot
+                svc = 0.0
             cm_t = anc_rev = anc_cost = 0.0
             for p in sp:
                 rev_p = rev * p.mw / tot + svc * p.mw
@@ -675,11 +1306,17 @@ class GBMarketModel(ModelBase):
             if tech == "battery" and tot > 0:
                 batt = dict(arbitrage=rev / tot, services=svc + anc_rev / tot, cm=cm_t / tot,
                             holding=anc_cost / tot)
+        if bal is not None:      # last year's real-time margin per MW of each technology (investment)
+            caps_t = {}
+            for p in plants:
+                caps_t[p.tech] = caps_t.get(p.tech, 0.0) + p.mw
+            self.rt_margin_per_mw = {t: v / caps_t[t] for t, v in rt_margin.items() if caps_t.get(t, 0) > 0}
         for p, profit, cm in acc:
             p.history.append((year, profit))
             p.energy_history.append((year, profit - cm))
             p.loss_years = p.loss_years + 1 if profit < 0 else 0
-        return dict(cfd_cost=cfd_cost, ro_cost=ro_cost, cm_cost=cm_cost, gen=gen_by_tech,
+        return dict(cfd_cost=cfd_cost, ro_cost=ro_cost, cm_cost=cm_cost, stability_cost=stability_cost,
+                    bm_paid=bm_paid, imbalance_paid=imb_paid, ppa_flows=ppa_flows, gen=gen_by_tech,
                     emissions_t=em, gas_burn_twh=gas_burn / 1e6, battery=batt)
 
     def system_cost(self, year, plants, res):
@@ -689,7 +1326,7 @@ class GBMarketModel(ModelBase):
         pmap = {p.pid: p for p in plants}
         for j, b in enumerate(res["blocks"]):
             q = res["disp"][:, j]
-            price = np.broadcast_to(b.price, q.shape)
+            price = np.broadcast_to(b.price if b.value is None else b.value, q.shape)
             if b.key > 0:
                 p = pmap[b.key]
                 for k, v in variable_cost(p.tech, p.efficiency, float(q.sum()), year, self.fuels, self.policy).items():
@@ -698,8 +1335,17 @@ class GBMarketModel(ModelBase):
                 c["trade"] += float((price * q).sum())
             else:                                               # export bid: exported = offered - bought back
                 c["trade"] -= float((price * (np.broadcast_to(b.avail, q.shape) - q)).sum())
+        for pid, mw in res.get("starts_mw", {}).items():      # start costs (README item 57)
+            c["fuel"] += self.start_cost(pmap[pid].tech) * mw
         for tech, net in res["storage"].items():
             c["fuel"] += TECHS[tech].vom * float(np.clip(net, 0, None).sum())
+        bal = res.get("balancing")
+        if bal is not None:    # storage's net balancing energy, bought back at the day-ahead price
+            c["fuel"] += sum(bal["carry"].values())
+            c["trade"] += bal.get("xtrade", 0.0)      # NESO's trades across the explicit links
+            if bal.get("intraday"):
+                c["fuel"] += sum(bal["intraday"]["carry"].values())
+                c["trade"] += bal["intraday"].get("xtrade", 0.0)
         c["unserved"] = float(res["unserved"].sum()) * self.policy.voll
         anc = res.get("ancillary")
         if anc is not None:    # as in the evaluator: holding cost with variable costs, shortfall as unserved
@@ -717,6 +1363,8 @@ class GBMarketModel(ModelBase):
         The fleet is floored at its 2025 size."""
         fleet = max(sum(p.mw for p in plants if p.tech == "battery") + extra_mw, BATTERY_FLEET_FLOOR_MW)
         anc = BATTERY_ANCILLARY_POT if self.ancillary_mode == "pot" else self.ancillary_net_battery
+        if self.balancing_on and self.bm_net_battery is not None:   # last year's balancing margin (item 58)
+            return (self.bm_net_battery + anc) / fleet
         return self.battery_trading_per_mw(plants, extra_mw) + anc / fleet
 
     @staticmethod
@@ -729,10 +1377,22 @@ class GBMarketModel(ModelBase):
         return BATTERY_TRADING_PER_MW_VRE * vre / max(fleet, BATTERY_FLEET_FLOOR_MW)
 
     # ------------------------------------------------ reserve and response market (README item 56)
-    def reserve_settings(self):
-        """config.RESERVE with the scenario's overrides (None when the requirement is switched off)."""
-        from .planner import reserve_settings
-        return reserve_settings(self)
+    def reserve_settings(self, year=None):
+        """NESO's reserve and response requirement for *year* (SystemOperator.reserve_requirement)."""
+        return self.operator.reserve_requirement(self.year if year is None else year)
+
+    def _policy(self, plant, kind, **kw):
+        """A plant owner's decision for this model year (README items 56-57), asked once per year and
+        cached: the market runs many times a year (forecasts) and the strategy is the year's."""
+        cache = self.__dict__.setdefault("_policy_cache", {})
+        by_tech = kind in ("commitment_policy", "da_position", "bm_policy", "intraday_policy")
+        key = (self.year, kind, id(plant.owner), plant.tech if by_tech else plant.pid)
+        if key not in cache:
+            if by_tech:
+                cache[key] = getattr(plant.owner, kind)(plant.tech, self.year)
+            else:
+                cache[key] = plant.owner.reserve_offer(plant, kw["holding_cost"], self.year)
+        return cache[key]
 
     def response_held(self, plants):
         """MW of each storage technology held for frequency response, which the energy market cannot use
@@ -745,8 +1405,9 @@ class GBMarketModel(ModelBase):
         sto = [p for p in plants if p.tech in s["storage"] and p.mw > 0]
         if not sto:
             return {}
+        offer = {p.pid: self._policy(p, "reserve_offer", holding_cost=holding_cost(s, p.tech)) for p in sto}
         _, held, _ = clear_holding(np.array([s["response_mw"]]),
-                                   [Block(p.pid, holding_cost(s, p.tech), p.mw) for p in sto], s["shortfall_cost"])
+                                   [Block(p.pid, offer[p.pid], p.mw) for p in sto], s["shortfall_cost"])
         out = {}
         for k, p in enumerate(sto):
             out[p.tech] = out.get(p.tech, 0.0) + float(held[0, k])
@@ -775,15 +1436,22 @@ class GBMarketModel(ModelBase):
             tech = pmap[b.key].tech
             avail = np.broadcast_to(b.avail, (H,))
             if tech in s["generators"]:
-                gen_head[b.key] = np.clip(avail - res["disp"][:, j], 0.0, None)
+                # committable plant holds reserve only on capacity it has committed (it cannot start in
+                # time otherwise); fast plant (OCGT) and the rest on all of it (README items 57-58)
+                on = getattr(self, "_online_pid", {}).get(b.key) if self.inflexibility and tech != "ocgt" else None
+                cap = avail if on is None else np.minimum(avail, on)
+                gen_head[b.key] = np.clip(cap - res["disp"][:, j], 0.0, None)
             elif tech in VRE_TECHS:
                 vre = vre + avail
         sto = [p for p in plants if p.tech in s["storage"] and p.mw > 0]
         hc = {pid: holding_cost(s, pmap[pid].tech) for pid in list(gen_head) + [p.pid for p in sto]}
+        # each owner offers its plant's headroom (README item 56; rules: at the holding cost, which stays
+        # the resource cost whatever the offer)
+        bid = {pid: self._policy(pmap[pid], "reserve_offer", holding_cost=c) for pid, c in hc.items()}
         # response, held before the energy market on storage ratings (the same clearing as response_held)
         ids_f = [p.pid for p in sto]
         pf, held_f, short_f = clear_holding(np.full(H, s["response_mw"]),
-                                            [Block(p.pid, hc[p.pid], p.mw) for p in sto], s["shortfall_cost"])
+                                            [Block(p.pid, bid[p.pid], p.mw) for p in sto], s["shortfall_cost"])
         # reserve: thermal headroom, and storage headroom left after response and the energy market.
         # The energy market dispatched each technology's rating minus response held, pro rata by plant.
         left = {}
@@ -797,7 +1465,7 @@ class GBMarketModel(ModelBase):
         ids_r = list(head_r)
         load = res["base"] + res["heat"] + res["ev"]
         req_r = s["vre_share"] * vre + s["load_share"] * load
-        pr, held_r, short_r = clear_holding(req_r, [Block(i, hc[i], head_r[i]) for i in ids_r],
+        pr, held_r, short_r = clear_holding(req_r, [Block(i, bid[i], head_r[i]) for i in ids_r],
                                             s["shortfall_cost"])
         revenue = {i: 0.0 for i in ids_r}
         cost = {i: 0.0 for i in ids_r}
@@ -824,7 +1492,7 @@ class GBMarketModel(ModelBase):
     # ------------------------------------------------------------- forecasts
     def forecast(self, target_year, extra=()):
         plants = [p for p in self.plants if p.active(target_year)] + list(extra)
-        return self.run_market(target_year, plants)["price"]
+        return self.run_market(target_year, plants, expected=True)["price"]
 
     # ------------------------------------------------------- observations (roadmap item 34)
     def _market_info(self, genco):
@@ -897,7 +1565,7 @@ class GBMarketModel(ModelBase):
             if short > 0:
                 extra.append(Plant(-1 - len(extra), self.gencos[0], "ocgt", "GB", short / TECHS["ocgt"].derating,
                                    self.year, h + 50))
-            out[h] = self.run_market(h, base + extra)["price"]
+            out[h] = self.run_market(h, base + extra, expected=True)["price"]
         self._horizon_cache = (key, out)
         return out
 
@@ -925,6 +1593,9 @@ class GBMarketModel(ModelBase):
         else:
             srmc = self.srmc(tech, py, agent.expected_carbon(py))
             m = float(np.clip(price - srmc, 0, None).sum()) * t.availability
+            # what the technology earned per MW in balancing last year (adaptive; the expected market
+            # has no forecast error, so the real-time value of flexibility comes from experience)
+            m += getattr(self, "rt_margin_per_mw", {}).get(tech, 0.0)
         if include_cm and self.policy.cm_enabled and tech not in VRE_TECHS:
             m += self.cm_clearing * 1000 * t.derating
         return m
@@ -988,6 +1659,125 @@ class GBMarketModel(ModelBase):
         budgets = [pot.budget_gbp for pot in pots.values() if pot.budget_gbp is not None]
         self.cfd_last = dict(awarded_mw=sum(mw.values()), budget_gbp=sum(budgets) if budgets else np.nan)
         return built
+
+    def bsuos(self, res, st, constraint_cost_bn):
+        """NESO's costs in the year (GBP), recovered from GB demand as BSUoS (README item 58): reserve and
+        response payments (item 56), payments to plant kept on for inertia (item 57), net balancing spend
+        (accepted actions, payments to wind and solar for their imbalance, the coupled links, less what
+        demand pays for its own forecast error at the imbalance price) and constraint costs (the network
+        stage; the last year it ran)."""
+        cost = float(constraint_cost_bn) * 1e9 + st.get("stability_cost", 0.0)
+        anc = res.get("ancillary")
+        if anc is not None:
+            cost += sum(anc["revenue"].values())
+        bal = res.get("balancing")
+        if bal is not None:
+            cost += st.get("bm_paid", 0.0) + st.get("imbalance_paid", 0.0) + bal.get("ic_bm_pay", 0.0)
+            cost -= float((bal["price_imbalance"] * bal["demand_dev"]).sum())
+        return cost
+
+    # ------------------------------------------------- suppliers, forwards and PPAs (README item 59)
+    def _ensure_suppliers(self):
+        if not self.suppliers:
+            logic = self.scenario.get("supplier_logic", "rules")
+            self.suppliers = [Supplier(self, s["name"], s["share"], s["risk_aversion"], decider=logic)
+                              for s in SUPPLIERS]
+
+    def _supplier_policy(self, s, year):
+        cache = self.__dict__.setdefault("_policy_cache", {})
+        key = (year, "hedge_policy", id(s))
+        if key not in cache:
+            cache[key] = s.hedge_policy(year)
+        return cache[key]
+
+    def ppa_terms(self, year):
+        """The PPA market this year: (discount, MWh a year still wanted, buyer). Each supplier wants PPAs up
+        to its ppa_share of its demand, less what it holds; a seller takes the lowest discount asked by a
+        supplier with room. None if no supplier wants more."""
+        self._ensure_suppliers()
+        dem = float(self.demand(year)[0].sum())
+        held = {}
+        for p in self.plants:
+            if p.ppa_end >= year and p.ppa_buyer:
+                held[p.ppa_buyer] = held.get(p.ppa_buyer, 0.0) + p.mw * self.capacity_factor(p.tech) * self.H
+        asks = []
+        for s in self.suppliers:
+            pol = self._supplier_policy(s, year)
+            room = float(pol["ppa_share"]) * s.share * dem - held.get(s.name, 0.0)
+            if room > 0:
+                asks.append((float(pol["ppa_discount"]), room, s.name))
+        if not asks:
+            return None
+        return min(asks)
+
+    def sign_ppa(self, g, tech, mw, y, price_fc, terms):
+        """A new wind or solar plant on a PPA with the supplier of *terms*: a fixed price per MWh of output,
+        the t+3 capture price less the supplier's discount, for HEDGING["ppa_years"] from online."""
+        t = TECHS[tech]
+        cf = self.cf_profile(tech, y + t.lead_time)
+        capture = float((price_fc * cf).sum() / max(cf.sum(), 1e-9)) if cf is not None else float(np.mean(price_fc))
+        disc, _, buyer = terms
+        on = y + t.lead_time
+        return self.new_plant(g, tech, self.choose_zone(tech), mw, on, route="ppa",
+                              ppa_price=capture * (1 - disc), ppa_buyer=buyer, ppa_end=on + HEDGING["ppa_years"] - 1)
+
+    def forward_trade(self, y):
+        """At the end of year *y*, the year-ahead baseload forward for y + 1: suppliers buy forward_share of
+        their expected demand, GenCos sell sell_share of their expected unsupported output (last year's),
+        the price is the expected day-ahead average x (1 + slope x imbalance), the volume the smaller side,
+        shared pro rata. Recorded in forward_book for settlement in y + 1."""
+        self._ensure_suppliers()
+        dy = y + 1
+        expected = float(np.mean(self.forecast(dy)))
+        dem_mw = float(np.mean(self.demand(dy)[0]))
+        buy = {s.name: float(self._supplier_policy(s, y)["forward_share"]) * s.share * dem_mw for s in self.suppliers}
+        sell = {}
+        for g in self.gencos:
+            # plant exposed to the wholesale price: merchant and RO plant (a CfD already hedges its plant)
+            out = sum(p.energy_mwh_last for p in self.plants if p.owner is g and p.scheme(dy) != "cfd"
+                      and not (p.ppa_end >= dy and p.ppa_buyer)
+                      and p.retire >= dy and getattr(p, "energy_mwh_last", 0.0)) / self.H
+            if out > 0:
+                sell[g.name] = float(g.forward_policy(y)["sell_share"]) * out
+        D, S = sum(buy.values()), sum(sell.values())
+        if D <= 0 or S <= 0:
+            return None
+        F = expected * (1 + HEDGING["forward_premium_slope"] * (D - S) / max(D, S))
+        V = min(D, S)
+        book = [(n, v * V / D, F) for n, v in buy.items()] + [(n, -v * V / S, F) for n, v in sell.items()]
+        self.forward_book[dy] = book
+        return dict(price=F, expected=expected, mw=V, demand_mw=D, supply_mw=S)
+
+    def settle_hedges(self, y, price):
+        """Forwards for *y* and this year's PPA flows, settled against the realised day-ahead price (both are
+        financial). Returns {party: GBP}: buyers of a forward gain (average price - F) x MWh, sellers the
+        reverse; a PPA buyer pays (PPA price - price) on the plant's output (the generator's side is in
+        settle())."""
+        pnl = {}
+        avg = float(np.mean(price))
+        for party, mw, F in self.forward_book.get(y, []):
+            pnl[party] = pnl.get(party, 0.0) + mw * self.H * (avg - F)
+        return pnl
+
+    def _trader_profits(self, year, res):
+        """Realised profit of each interconnector trader (README item 61): the day-ahead spread on its
+        nominated flows less the cost of trading (IC_SPREAD); fed to its decision maker."""
+        nom = res.get("ic_nominations") or {}
+        price = res["price"]
+        names = sorted(self.data.interconnector_mw_by_market(year))
+        imp_blocks = {b.key: b for b in res["blocks"] if -10 < b.key < 0}
+        out = {}
+        for k, name in enumerate(names):
+            if name not in nom or (-1 - k) not in imp_blocks:
+                continue
+            fp = np.broadcast_to(imp_blocks[-1 - k].value, price.shape) - IC_SPREAD
+            f_imp, f_exp = nom[name]
+            pr = float((f_imp * (price - fp - IC_SPREAD)).sum() + (f_exp * (fp - price - IC_SPREAD)).sum())
+            out[name] = pr
+            tr = self.traders[name]
+            tr.profit_history.append((year, pr))
+            tr.decider.learn(Outcome(year=year, profit=pr, by_plant={}))
+        return out
 
     def _learn(self, year, plants):
         """Give each firm's decision maker its realised profit this year (the reward for learning agents)."""
@@ -1186,15 +1976,19 @@ class GBMarketModel(ModelBase):
         y = self.year
         plants = self.active(y)
         n_before = len(self.plants)
-        res = self.run_market(y, plants)
-        res["ancillary"] = self.ancillary_market(y, plants, res)
-        st = self.settle(y, plants, res)
+        with self.realised():          # README item 35: this year's prices as drawn
+            res = self.run_market(y, plants)
+            res["ancillary"] = self.ancillary_market(y, plants, res)
+            st = self.settle(y, plants, res)
+            trader_profit = self._trader_profits(y, res)
+            hedge = self.settle_hedges(y, res["price"])
         anc = res["ancillary"]
         if anc is not None:
             self.ancillary_net_battery = sum(anc["revenue"][p.pid] - anc["cost"][p.pid]
                                              for p in plants if p.tech == "battery" and p.pid in anc["revenue"])
         self._learn(y, plants)
-        sc = self.system_cost(y, plants, res)
+        with self.realised():
+            sc = self.system_cost(y, plants, res)
         price = res["price"]
         self.last_price = price
         dem_d = res["demand_domestic"]
@@ -1205,13 +1999,20 @@ class GBMarketModel(ModelBase):
         # network stage
         net = {}
         if self.network_every and (y - self.start) % self.network_every == 0:
-            net = self.network_stage(y, plants, res)
+            with self.realised():
+                net = self.network_stage(y, plants, res)
         constraint_cost = net.get("constraint_cost_bn", np.nan)
+        if np.isfinite(constraint_cost):
+            self.last_constraint_cost_bn = constraint_cost
+        bsuos = self.bsuos(res, st, getattr(self, "last_constraint_cost_bn", 0.0)) / dem
         # multi-energy feedbacks
         twavg = float((price * dem_d).sum() / dem)
         hp_price = float((price * self.heat.heat_shape(self.prof)).sum())
         reb = self.policy.gas_levy_rebalancing
-        elec_retail = hp_price + 70 + self.levy + 25 - reb
+        if self.balancing_on:      # README item 58: BSUoS modelled, the rest of network charges fixed
+            elec_retail = hp_price + RETAIL_NETWORK_EXCL_BSUOS + bsuos + self.levy + 25 - reb
+        else:
+            elec_retail = hp_price + 70 + self.levy + 25 - reb
         gasr = self.gas.update(y, self.heat.gas_homes, float(np.mean(self.heat.heat_mwh)), st["gas_burn_twh"])
         gas_retail = self.fuels.price("gas", y) + gasr["gas_network_tariff"] + 12 + reb * 0.35
         hr = self.heat.update(y, elec_retail, gas_retail, self.policy.hp_grant)
@@ -1225,6 +2026,15 @@ class GBMarketModel(ModelBase):
                 retired += p.mw
         # investment
         invested = self.invest(y)
+        fwd = self.forward_trade(y)            # next year's forward (README item 59)
+        # hedging profit and loss: suppliers (forwards + PPAs) and GenCos (forwards)
+        self._ensure_suppliers()
+        for s in self.suppliers:
+            s.pnl[y] = hedge.get(s.name, 0.0) + st["ppa_flows"].get(s.name, 0.0)
+            s.decider.learn(Outcome(year=y, profit=s.pnl[y], by_plant={}))
+        for g in self.gencos:
+            g.hedge_pnl = getattr(g, "hedge_pnl", {})
+            g.hedge_pnl[y] = hedge.get(g.name, 0.0)
         gen = st["gen"]
         rec = dict(year=y, price_twa=twavg, price_mean=float(price.mean()), price_max=float(price.max()),
                    hours_negative=int((price < 0).sum()), unserved_gwh=float(res["unserved"].sum() / 1e3),
@@ -1235,8 +2045,9 @@ class GBMarketModel(ModelBase):
                    intensity_g_kwh=st["emissions_t"] / max(sum(gen.values()), 1) * 1e3,
                    intensity_neso_g_kwh=self.neso_basis_ci(gen, st),
                    cfd_cost_bn=st["cfd_cost"] / 1e9, ro_cost_bn=st["ro_cost"] / 1e9, cm_cost_bn=st["cm_cost"] / 1e9,
-                   levy_gbp_mwh=self.levy, cm_clearing=self.cm_clearing, constraint_cost_bn=constraint_cost,
-                   carbon_price=self.policy.carbon_price(y), gas_price=self.fuels.price("gas", y),
+                   levy_gbp_mwh=self.levy, bsuos_gbp_mwh=bsuos, cm_clearing=self.cm_clearing,
+                   constraint_cost_bn=constraint_cost,
+                   carbon_price=self._realised_price("carbon", y), gas_price=self._realised_price("gas", y),
                    elec_retail=elec_retail, gas_retail=gas_retail, gas_network_tariff=gasr["gas_network_tariff"],
                    gas_throughput_twh=gasr["gas_throughput_twh"], power_gas_twh=st["gas_burn_twh"],
                    hp_homes_m=hr["hp_homes"] / 1e6, ev_stock_m=self.ev.stock(y) / 1e6,
@@ -1249,6 +2060,49 @@ class GBMarketModel(ModelBase):
             rec[f"battery_{k}_k_per_mw"] = v / 1e3
         # services paid to batteries (not yet passed to retail prices or the levy)
         rec["battery_services_bn"] = st["battery"]["services"] * sum(p.mw for p in plants if p.tech == "battery") / 1e9
+        # suppliers, forwards and PPAs (README item 59)
+        rec["forward_price_next"] = fwd["price"] if fwd else np.nan
+        rec["forward_premium_next"] = (fwd["price"] / fwd["expected"] - 1) if fwd else np.nan
+        rec["forward_volume_next_twh"] = fwd["mw"] * self.H / 1e6 if fwd else np.nan
+        rec["supplier_hedge_pnl_bn"] = sum(s.pnl.get(y, 0.0) for s in self.suppliers) / 1e9
+        rec["ppa_mw"] = sum(p.mw for p in plants if p.ppa_end >= y and p.ppa_buyer) / 1e3
+        gen_p = {p.pid: getattr(p, "energy_mwh_last", 0.0) for p in plants}
+        rec["vol_forward_twh"] = sum(mw for _, mw, _ in self.forward_book.get(y, []) if mw > 0) * self.H / 1e6
+        rec["vol_ppa_twh"] = sum(gen_p[p.pid] for p in plants if p.ppa_end >= y and p.ppa_buyer) / 1e6
+        # route to market: output of CfD and RO plant, sold bilaterally to suppliers at an index price
+        rec["vol_route_to_market_twh"] = sum(gen_p[p.pid] for p in plants if p.scheme(y) in ("cfd", "ro")) / 1e6
+        if res.get("ic_nominations"):   # explicit interconnector allocation (README item 61)
+            rec["ic_trader_profit_bn"] = sum(trader_profit.values()) / 1e9
+            nomv = res["ic_nominations"].values()
+            rec["ic_explicit_import_twh"] = sum(float(a.sum()) for a, _ in nomv) / 1e6
+            rec["ic_explicit_export_twh"] = sum(float(b.sum()) for _, b in nomv) / 1e6
+        bal = res.get("balancing")
+        if bal is not None:      # forecast error and balancing (README item 58)
+            ip = bal["price_imbalance"]
+            rec["imbalance_sd_gw"] = float(np.std(bal["imbalance"])) / 1e3
+            rec["imbalance_price_mean"] = float(np.mean(ip))
+            rec["imbalance_price_p95"] = float(np.percentile(ip, 95))
+            rec["imbalance_price_negative_hours"] = int((ip < 0).sum())
+            rec["bm_payments_bn"] = st["bm_paid"] / 1e9
+            rec["vre_imbalance_paid_bn"] = st["imbalance_paid"] / 1e9
+            nb = sum(p.mw for p in plants if p.tech == "battery")
+            rec["battery_bm_k_per_mw"] = (self.bm_net_battery or 0.0) / max(nb, 1.0) / 1e3
+            idr = bal.get("intraday")
+            if idr is not None:
+                rec["intraday_price_mean"] = float(np.mean(idr["price_imbalance"]))
+            # volume by venue (TWh): what was contracted ahead and what was traded near delivery
+            rec["vol_intraday_twh"] = (sum(d["up"] + d["down"] for d in idr["bm"].values())
+                                       + sum(abs(v[0]) for v in idr["vre_imbalance"].values())) / 1e6 if idr else 0.0
+            rec["vol_balancing_twh"] = sum(d["up"] + d["down"] for d in bal["bm"].values()) / 1e6
+        if self.inflexibility:   # plant inflexibility and inertia (README item 57)
+            fo = res.get("forced_online", {})
+            tot = sum(fo.values()) if fo else np.zeros(self.H)
+            rec["inertia_forced_gw_mean"] = float(np.mean(tot)) / 1e3
+            rec["inertia_forced_hours"] = int((tot > 1.0).sum())
+            rec["starts_gw"] = sum(res.get("starts_mw", {}).values()) / 1e3
+            tech_of = {p.pid: p.tech for p in plants}
+            rec["start_cost_bn"] = sum(self.start_cost(tech_of[k]) * v for k, v in res.get("starts_mw", {}).items()) / 1e9
+            rec["stability_payments_bn"] = st["stability_cost"] / 1e9
         anc = res["ancillary"]
         if anc is not None:   # reserve and response market (README item 56)
             rec["response_price_mean"] = float(anc["price_response"].mean())
@@ -1306,6 +2160,7 @@ class GBMarketModel(ModelBase):
         total and by technology), MW closed, and MW committed that year by route."""
         df = self.datacollector.get_agent_vars_dataframe().reset_index()
         names = {g.unique_id: g.name for g in self.gencos}
+        df = df[df["AgentID"].isin(names)]          # firms only (interconnector traders are agents too)
         df.insert(0, "firm", df["AgentID"].map(names))
         df["year"] = df["year"].astype(int)
         return df.drop(columns=[c for c in ("Step", "AgentID") if c in df]).sort_values(["year", "firm"]).reset_index(drop=True)
@@ -1342,13 +2197,17 @@ class GBMarketModel(ModelBase):
             for i in order:
                 g = self.gencos[i]
                 g.budget_left = budgets[g.name]
-                d = g.decide_investment(price_fc)
+                terms = self.ppa_terms(y)
+                d = g.decide_investment(price_fc, ppa=terms[:2] if terms else None)
                 if d and budgets[g.name] > 0:
-                    tech, mw, npv = d
+                    tech, mw, npv = d[:3]
                     t = TECHS[tech]
                     if self.build_room(tech, y + t.lead_time) < mw:
                         continue                    # nothing more of it can be built for that year
-                    self.new_plant(g, tech, self.choose_zone(tech), mw, y + t.lead_time, route="merchant")
+                    if len(d) > 3 and d[3] == "ppa" and terms:
+                        self.sign_ppa(g, tech, mw, y, price_fc, terms)
+                    else:
+                        self.new_plant(g, tech, self.choose_zone(tech), mw, y + t.lead_time, route="merchant")
                     budgets[g.name] -= capex_kw(tech, y + t.lead_time) * 1000 * mw
                     done = True
                     break

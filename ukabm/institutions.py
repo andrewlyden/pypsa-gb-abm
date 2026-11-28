@@ -274,6 +274,21 @@ class SystemOperator:
         self.t1 = self.mode == "standard" and self.params["t1_holdback"] > 0
         self.log: list[dict] = []
 
+    # ---- reserve, response and inertia (README items 9, 56, 57): NESO's requirements for the year.
+    # Rules: config.RESERVE with the scenario's ``reserve`` overrides, and config.INERTIA. A different
+    # system operator (a learning or LLM agent) overrides these; the agents' markets and the optimum's
+    # evaluator both read them here, so they always face the same requirement.
+    def reserve_requirement(self, year):
+        """Reserve and response settings (config.RESERVE format) for *year*, or None (switched off)."""
+        from .planner import reserve_settings
+        return reserve_settings(self.model)
+
+    def inertia_requirement(self, year):
+        """(minimum system inertia, inertia from NESO's contracted providers), MVA.s, for *year*."""
+        from .config import INERTIA, inertia_level
+        return (inertia_level(INERTIA["requirement_gva_s"], year) * 1e3,
+                inertia_level(INERTIA["contracted_gva_s"], year) * 1e3)
+
     def load(self, dy):
         b, heat, ev, _ = self.model.demand(dy)
         return b + heat + ev
