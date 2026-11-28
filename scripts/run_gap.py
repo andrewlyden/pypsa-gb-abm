@@ -26,7 +26,9 @@ LEVERS = ["no_cfd", "no_capacity_market", "heat_push", "high_carbon", "high_gas"
 # (51 GW and 101 GW in 2050: planning and land limits the model does not have), as build rates for the
 # planner and the firms alike: (50.7 - 14.8 - 5.0 contracted) / 25 years and (101.0 - 20.3 - 8.2) / 25.
 SENSITIVITIES = [("pathway limits", {"build_limits": {"wind_onshore": 1240, "solar": 2900}}),
-                 ("reserve off", {"reserve": {"scale": 0}}), ("reserve x2", {"reserve": {"scale": 2}})]
+                 ("reserve off", {"reserve": {"scale": 0}}), ("reserve x2", {"reserve": {"scale": 2}}),
+                 # the decision rules that were the defaults before November 2026, on today's model
+                 ("previous rules", {"decision_logic": "rules", "government": "fixed", "system_operator": "formula"})]
 
 
 def main():

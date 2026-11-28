@@ -126,6 +126,17 @@ def test_support_that_has_ended_no_longer_keeps_a_plant_out_of_the_cm():
     assert [p.scheme(y) for y in (2026, 2027, 2030, 2031)] == ["ro", "cfd", "cfd", None]
 
 
+def test_merchant_options_leave_out_technologies_without_build_room():
+    """A firm whose best technology has reached its build-rate limit for the online year takes its
+    next-best option instead of building nothing."""
+    from ukabm.config import TECHS
+    m = GBMarketModel({"build_limits": {"wind_onshore": 0}}, end=2025, network_every=0)
+    g = next(g for g in m.gencos if "wind_onshore" in g.tech_preference)
+    obs = m.observation(g, "merchant_investment")
+    assert "wind_onshore" not in obs.options
+    assert all(m.build_room(t, 2025 + TECHS[t].lead_time) >= TECHS[t].chunk_mw for t in obs.options)
+
+
 def test_biomass_output_is_limited_under_the_follow_on_cfd():
     """2027-2030: the conversions are outside the Capacity Market and run about a quarter of the year."""
     from ukabm.config import CFD_MAX_LOAD_FACTOR

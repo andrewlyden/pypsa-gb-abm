@@ -741,10 +741,13 @@ class GBMarketModel(ModelBase):
                         if p.owner is genco and p.retire >= self.year)
         if kind == "merchant_investment":
             banned = self.scenario.get("banned_techs", [])
+            # options: what the firm may build, can afford, and can still get built for its online year
+            # (the build-rate limit less what is already due then: public, like a connection queue)
             fields["options"] = tuple(
                 t for t in genco.tech_preference
                 if TECHS[t].investable and t not in banned and t != "nuclear"
-                and capex_kw(t, self.year + TECHS[t].lead_time) * 1000 * TECHS[t].chunk_mw <= left)
+                and capex_kw(t, self.year + TECHS[t].lead_time) * 1000 * TECHS[t].chunk_mw <= left
+                and self.build_room(t, self.year + TECHS[t].lead_time) >= TECHS[t].chunk_mw)
         return Observation(kind=kind, traits=traits, market=self._market_info(genco), own=own, **fields)
 
     def forecast_horizons(self, offsets=(8, 13)):
