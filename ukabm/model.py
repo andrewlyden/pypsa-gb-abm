@@ -12,6 +12,7 @@ Yearly sequence (each step = one delivery year):
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import logging
 
@@ -22,7 +23,7 @@ from .agents import GenCo, InterconnectorTrader, Plant
 from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
                      BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER,
-                     FORECAST_ERROR, IMPLICIT_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS)
+                     FORECAST_ERROR, IMPLICIT_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS, FUTURE_SHOCKS)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
@@ -36,6 +37,25 @@ from . import network as netmod
 from .balancing import balance, forecast_errors
 
 log = logging.getLogger(__name__)
+
+
+class _Realised:
+    """A view of config.Fuels or config.Policy whose gas or carbon price carries the model's drawn future
+    (README item 35) while the model is in its realised context (GBMarketModel.realised); otherwise the
+    central path, which is what agents expect. Everything else is the wrapped object's."""
+
+    def __init__(self, base, model, kind):
+        self._base, self._model, self._kind = base, model, kind
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+    def price(self, fuel, year):                       # Fuels
+        p = self._base.price(fuel, year)
+        return p * self._model.shock("gas", year) if fuel == "gas" else p
+
+    def carbon_price(self, year):                      # Policy
+        return self._base.carbon_price(year) * self._model.shock("carbon", year)
 
 import mesa
 
@@ -153,8 +173,12 @@ class GBMarketModel(ModelBase):
         self._new_build_cf = dict(nb) if nb else {}
         self._cf_cache = {}
         self.drivers = fes_drivers.make(self.scenario)      # exogenous drivers of a FES pathway, or None
-        self.policy = Policy(**self.scenario.get("policy", {}))
-        self.fuels = Fuels(**self.scenario.get("fuels", {}))
+        self.policy = _Realised(Policy(**self.scenario.get("policy", {})), self, "carbon")
+        self.fuels = _Realised(Fuels(**self.scenario.get("fuels", {})), self, "gas")
+        # README item 35: the future this seed draws (gas and carbon multipliers by year), applied only in
+        # the realised context; agents' expectations and forecasts use the central paths
+        self._realised = False
+        self.future = self._draw_future(seed) if self.scenario.get("uncertain_future", True) else {}
         self.start, self.end, self.year = start, end, start
         self.network_every, self.network_hours = network_every, network_hours
         firms = self.data.firms_table() if self.scenario.get("firms", "real") == "real" else None
@@ -625,6 +649,41 @@ class GBMarketModel(ModelBase):
                 online_pid[pid] = (on + forced.get(g, 0.0)) * s
         self._online_pid = online_pid          # committed MW by plant and hour (balancing, item 58)
         return out, owner, starts, forced_pid
+
+    def _draw_future(self, seed):
+        """{"gas": {year: multiplier}, "carbon": {...}}: log-normal AR(1) multipliers from FUTURE_SHOCKS["start"]
+        to 2070, from a generator of their own (seed, 35) so other random draws are unchanged."""
+        f = FUTURE_SHOCKS
+        rng = np.random.default_rng([int(seed), 35])
+        out = {}
+        for kind in ("gas", "carbon"):
+            sd, rho = f[f"{kind}_sd"], f[f"{kind}_rho"]
+            x, path = 0.0, {}
+            for y in range(int(f["start"]), 2071):
+                x = rho * x + np.sqrt(1 - rho ** 2) * sd * rng.standard_normal()
+                path[y] = float(np.exp(x - 0.5 * sd ** 2))        # mean 1
+            out[kind] = path
+        return out
+
+    def _realised_price(self, kind, year):
+        with self.realised():
+            return self.policy.carbon_price(year) if kind == "carbon" else self.fuels.price("gas", year)
+
+    def shock(self, kind, year):
+        """Multiplier on the central *kind* price in *year*: the drawn future in the realised context, else 1."""
+        if not self._realised or not self.future:
+            return 1.0
+        return self.future[kind].get(int(year), 1.0)
+
+    @contextlib.contextmanager
+    def realised(self):
+        """Prices as they turn out (the drawn future): the model year's market, settlement and system
+        cost, and the optimum's plan and evaluation (perfect foresight of the drawn future)."""
+        prev, self._realised = self._realised, True
+        try:
+            yield self
+        finally:
+            self._realised = prev
 
     def _forecast_errors(self, year):
         """Day-ahead forecast errors of *year* (balancing.forecast_errors), drawn from a generator of their
@@ -1619,16 +1678,18 @@ class GBMarketModel(ModelBase):
         y = self.year
         plants = self.active(y)
         n_before = len(self.plants)
-        res = self.run_market(y, plants)
-        res["ancillary"] = self.ancillary_market(y, plants, res)
-        st = self.settle(y, plants, res)
-        trader_profit = self._trader_profits(y, res)
+        with self.realised():          # README item 35: this year's prices as drawn
+            res = self.run_market(y, plants)
+            res["ancillary"] = self.ancillary_market(y, plants, res)
+            st = self.settle(y, plants, res)
+            trader_profit = self._trader_profits(y, res)
         anc = res["ancillary"]
         if anc is not None:
             self.ancillary_net_battery = sum(anc["revenue"][p.pid] - anc["cost"][p.pid]
                                              for p in plants if p.tech == "battery" and p.pid in anc["revenue"])
         self._learn(y, plants)
-        sc = self.system_cost(y, plants, res)
+        with self.realised():
+            sc = self.system_cost(y, plants, res)
         price = res["price"]
         self.last_price = price
         dem_d = res["demand_domestic"]
@@ -1639,7 +1700,8 @@ class GBMarketModel(ModelBase):
         # network stage
         net = {}
         if self.network_every and (y - self.start) % self.network_every == 0:
-            net = self.network_stage(y, plants, res)
+            with self.realised():
+                net = self.network_stage(y, plants, res)
         constraint_cost = net.get("constraint_cost_bn", np.nan)
         if np.isfinite(constraint_cost):
             self.last_constraint_cost_bn = constraint_cost
@@ -1677,7 +1739,7 @@ class GBMarketModel(ModelBase):
                    cfd_cost_bn=st["cfd_cost"] / 1e9, ro_cost_bn=st["ro_cost"] / 1e9, cm_cost_bn=st["cm_cost"] / 1e9,
                    levy_gbp_mwh=self.levy, bsuos_gbp_mwh=bsuos, cm_clearing=self.cm_clearing,
                    constraint_cost_bn=constraint_cost,
-                   carbon_price=self.policy.carbon_price(y), gas_price=self.fuels.price("gas", y),
+                   carbon_price=self._realised_price("carbon", y), gas_price=self._realised_price("gas", y),
                    elec_retail=elec_retail, gas_retail=gas_retail, gas_network_tariff=gasr["gas_network_tariff"],
                    gas_throughput_twh=gasr["gas_throughput_twh"], power_gas_twh=st["gas_burn_twh"],
                    hp_homes_m=hr["hp_homes"] / 1e6, ev_stock_m=self.ev.stock(y) / 1e6,

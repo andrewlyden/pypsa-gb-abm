@@ -42,6 +42,7 @@ SCENARIO_KEYS = {
     "ic_growth": "annual growth factor of interconnector capacity (default 1.0)",
     "locational_signal": "site new plant on zonal prices of the network stage (default false)",
     "reserve": "overrides of config.RESERVE; `scale` multiplies the requirement (0 = off)",
+    "uncertain_future": "draw gas and carbon price shocks the agents do not foresee (default true; item 35)",
     "interconnector_allocation": "explicit (default: capacity auctions on FR/BE/NL/DK/DE links, flows nominated by traders on forecasts; item 61) | coupled",
     "trader_logic": "decision maker of the interconnector traders (default rules)",
     "balancing": "day-ahead on forecasts, NESO balancing in real time, imbalance settlement (default true; item 58)",
