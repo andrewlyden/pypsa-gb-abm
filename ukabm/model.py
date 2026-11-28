@@ -894,6 +894,25 @@ class GBMarketModel(ModelBase):
             bids.append(Block(len(bids), np.broadcast_to(exp.price, (H,)), np.clip(disp[:, jx], 0.0, None)))
             b_ref.append(("ic", jx))
         price, up, down, unresolved = balance(imbalance, offers, bids, self.policy.voll)
+        # storage is energy-limited: over a day its balancing must be energy-neutral (what it discharges it
+        # has charged, less losses). Each day's storage volumes from this first pass are cut back to the
+        # side that balances, as caps, and the system is balanced again (other units take the rest).
+        D = H // 24
+        st_o = [k for k, (kind, _) in enumerate(o_ref) if kind == "storage"]
+        st_b = [k for k, (kind, _) in enumerate(b_ref) if kind == "storage"]
+        if st_o and D > 0:
+            tail = np.ones(H - D * 24)
+            for ko, kb in zip(st_o, st_b):           # one offer and one bid per technology, same order
+                eff = TECHS[o_ref[ko][1]].efficiency
+                u = up[:D * 24, ko].reshape(D, 24).sum(1)
+                d = down[:D * 24, kb].reshape(D, 24).sum(1)
+                fu = np.where(u > d * eff, np.divide(d * eff, u, out=np.zeros_like(u), where=u > 0), 1.0)
+                fd = np.where(d * eff > u, np.divide(u / eff, d, out=np.zeros_like(d), where=d > 0), 1.0)
+                offers[ko] = Block(offers[ko].key, offers[ko].price,
+                                   up[:, ko] * np.concatenate([np.repeat(fu, 24), tail]))
+                bids[kb] = Block(bids[kb].key, bids[kb].price,
+                                 down[:, kb] * np.concatenate([np.repeat(fd, 24), tail]))
+            price, up, down, unresolved = balance(imbalance, offers, bids, self.policy.voll)
         price = np.where(np.abs(imbalance) < 1e-6, price_da, price)
         stor = {t: v.copy() for t, v in stor_da.items()}
         bm = {}                                       # pid -> dict(up, up_pay, down, down_pay)
