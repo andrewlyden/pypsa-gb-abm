@@ -119,6 +119,25 @@ INERTIA = dict(
 )
 
 
+# Day-ahead forecast error (README item 58): standard deviations of forecast minus actual, AR(1) with
+# the hourly autocorrelation given. NESO's reported day-ahead errors (monthly performance reports
+# 2024-2026): wind ~3.5-5 % of capacity and national demand ~600 MW, as mean absolute errors; for a
+# normal error the standard deviation is 1.25 x the mean absolute error. Solar and the
+# autocorrelation are ASSUMPTIONS. Wind errors apply to onshore and offshore alike (one GB error).
+FORECAST_ERROR = dict(demand_sd_mw=750.0, wind_sd_cf=0.06, solar_sd_cf=0.03, autocorrelation=0.9,
+                      foreign_price_sd=0.10)   # neighbours' day-ahead price, share of price (ASSUMPTION)
+# Retail electricity price (GBP/MWh): wholesale + network + BSUoS + levies + supplier. The fixed network
+# charge was GBP 70 including balancing (BSUoS); since README item 58 BSUoS is modelled (NESO's
+# reserve, stability, balancing and constraint costs over GB demand), so the fixed part excludes an
+# ASSUMED 2025 BSUoS of GBP 12/MWh (NESO's fixed BSUoS tariff was of that order in 2025/26).
+RETAIL_NETWORK_EXCL_BSUOS = 70.0 - 12.0
+# NESO's cross-border balancing trades (SO-to-SO) on explicitly allocated links: GBP/MWh above the
+# neighbour's price it pays to import more, or below it accepts to export more (ASSUMPTION).
+BM_INTERCONNECTOR_PREMIUM = 20.0
+# implicitly coupled interconnector markets (the rest are explicitly allocated since 2021, item 61)
+IMPLICIT_IC_MARKETS = ("NO2", "SEM")
+
+
 def inertia_level(path: dict, year: int) -> float:
     """Value of a {year: value} path in *year* (linear between points, flat outside)."""
     ys = sorted(path)

@@ -74,6 +74,14 @@ design and its history.
    and made whole in settlement (`stability_payments_bn`). Starts are costed (`config.INFLEXIBILITY`).
    The evaluator uses PyPSA linearised unit commitment with the same parameters and inertia
    constraint; the planner's investment LP has neither.
+   Forecast error and balancing (item 58, `run_market`, `_balance`, `ukabm/balancing.py`): in the model
+   year (not in investment forecasts) the day-ahead market clears on forecast demand, wind and solar,
+   wind and solar offered at the owner's `da_position`; on explicitly allocated links (item 61) the
+   `InterconnectorTrader` agents' nominated flows enter as fixed volumes. In real time NESO balances
+   the actual values (`balancing.balance`): offers and bids from the owners' `bm_policy`; paid as bid;
+   one imbalance price, at which wind and solar settle their imbalance. BSUoS (`bsuos`) recovers
+   NESO's costs in the retail price. The evaluator commits on the forecasts, then dispatches the
+   actual values (two stages).
 5. Every *k* years: network stage (`network_stage`). 96 hours stratified by wind CF. Each plant's market
    schedule can be turned down at its BM bid (`bm_bids`: thermal SRMC, −ROC, −CfD top-up, nuclear −£300)
    and its headroom turned up at its offer, on the 20-zone network with year-dependent boundary

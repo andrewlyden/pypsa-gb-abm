@@ -179,6 +179,15 @@ ACTIONS = {
     # stable output at offer - min_stable_discount x start cost / (min stable x gap hours)
     "reserve_offer": Continuous(0.0, 1e4),
     "commitment_policy": Policy((("bridge_factor", 0.0, 10.0), ("min_stable_discount", 0.0, 1.0))),
+    # README item 58: how much of its forecast output a wind or solar owner sells day-ahead (position =
+    # forecast x (1 + bias)), and how a firm offers its flexibility to NESO in the Balancing Mechanism
+    # (offer = its day-ahead offer + offer_markup; bid = day-ahead offer - bid_discount; storage around
+    # the day-ahead price)
+    "da_position": Policy((("bias", -0.5, 0.5),)),
+    "bm_policy": Policy((("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4))),
+    # README item 61: an interconnector trader's strategy on an explicitly allocated link: hold and
+    # nominate share x capacity towards the dearer market when the forecast spread exceeds threshold
+    "ic_nomination": Policy((("threshold", 0.0, 500.0), ("share", 0.0, 1.0))),
 }
 
 

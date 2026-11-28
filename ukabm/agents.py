@@ -99,6 +99,30 @@ class Plant:
             self.cm_years[year] = ((p0 * s0 + price * (s - s0)) / s, s)
 
 
+class InterconnectorTrader(AgentBase):
+    """Holds capacity on one explicitly allocated interconnector (README item 61) and nominates flows
+    before the day-ahead auction on its forecast of the spread. Decisions go through a DecisionMaker
+    (``ic_nomination``); its profit is the realised spread on its flows less the cost of trading."""
+
+    def __init__(self, model, market: str, decider=None):
+        super().__init__(model)
+        self.name = f"trader_{market}"
+        self.market = market
+        # traits the shared Observation carries (a trader holds no plant and builds nothing)
+        self.wacc, self.expectation, self.markup, self.risk_aversion = 0.08, "adaptive", 0.0, 0.0
+        self.budget, self.tech_preference, self.hurdle, self.merchant_uplift = 0.0, [], {}, 0.0
+        self.decider = decisions.make(decider or "rules")
+        self.profit_history = []
+        self.panel = {}        # not a firm: no row in the firm panel
+
+    def ic_nomination(self, year: int, trading_cost: float) -> dict:
+        obs = self.model.observation(self, "ic_nomination", tech=self.market, year=year, srmc=trading_cost)
+        return validate("ic_nomination", self.decider.ic_nomination(obs), obs)
+
+    def step(self):
+        pass
+
+
 class GenCo(AgentBase):
     """A generation company.
 
@@ -151,6 +175,12 @@ class GenCo(AgentBase):
 
     def commitment_policy(self, tech: str, year: int) -> dict:
         return self._decide("commitment_policy", tech=tech, year=year)
+
+    def da_position(self, tech: str, year: int) -> dict:
+        return self._decide("da_position", tech=tech, year=year)
+
+    def bm_policy(self, tech: str, year: int) -> dict:
+        return self._decide("bm_policy", tech=tech, year=year)
 
     def cm_bid(self, plant_or_tech, expected_margin_per_kw: float, new: bool) -> float:
         if new:

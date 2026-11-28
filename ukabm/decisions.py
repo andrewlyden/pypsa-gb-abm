@@ -77,6 +77,21 @@ class DecisionMaker:
         ``{"bridge_factor": ..., "min_stable_discount": ...}`` (observations.ACTIONS)."""
         raise NotImplementedError
 
+    def da_position(self, obs: "Observation") -> dict:
+        """Day-ahead position of the firm's ``obs.tech`` (wind or solar) for ``obs.year``: ``{"bias": b}``,
+        selling forecast x (1 + b) (README item 58)."""
+        raise NotImplementedError
+
+    def bm_policy(self, obs: "Observation") -> dict:
+        """Balancing Mechanism strategy of the firm's ``obs.tech`` for ``obs.year``:
+        ``{"offer_markup": ..., "bid_discount": ...}`` (README item 58)."""
+        raise NotImplementedError
+
+    def ic_nomination(self, obs: "Observation") -> dict:
+        """An interconnector trader's strategy on link ``obs.tech`` for ``obs.year``: ``{"threshold": GBP/MWh,
+        "share": 0-1}`` (README item 61)."""
+        raise NotImplementedError
+
     def learn(self, outcome: "Outcome") -> None:
         """Called once a year after settlement with the firm's realised profit. Default: nothing."""
 
@@ -106,6 +121,19 @@ class RuleBased(DecisionMaker):
 
     def reserve_offer(self, obs):
         return obs.holding_cost                # competitive: offer at the cost of holding
+
+    def ic_nomination(self, obs):
+        # flow towards the dearer market at full capacity when the forecast spread covers the cost of
+        # trading across the link (losses and fees, config IC_SPREAD)
+        return {"threshold": obs.srmc if obs.srmc is not None else 12.0, "share": 1.0}
+
+    def da_position(self, obs):
+        return {"bias": 0.0}                   # sell the forecast
+
+    def bm_policy(self, obs):
+        if obs.tech in STORAGE_TECHS:          # storage: a margin over the day-ahead price for cycling
+            return {"offer_markup": 5.0, "bid_discount": 5.0}
+        return {"offer_markup": 0.0, "bid_discount": 0.0}   # cost-reflective
 
     def commitment_policy(self, obs):
         # bridge a gap when that costs less than a new start; bid minimum stable output down to the

@@ -19,6 +19,7 @@ class Block:
     price: np.ndarray | float  # GBP/MWh offer price, scalar or hourly array
     avail: np.ndarray | float  # MW available, scalar or hourly array
     demand_bid: bool = False   # buy-back block standing for a price-responsive bid (e.g. exports)
+    value: np.ndarray | float | None = None   # GBP/MWh the volume is worth in system cost, if not *price*
 
 
 def merit_order(blocks: list[Block], H: int):

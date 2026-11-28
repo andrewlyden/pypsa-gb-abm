@@ -180,11 +180,19 @@ def test_storage_tranches_keep_fleet_arbitrage_positive(monkeypatch):
 
 
 def test_2025_battery_revenue_stack_and_investment_signal():
-    m = GBMarketModel(end=2025, network_every=0)
+    # Modo ME BESS GB 2-hour index: ~GBP 73k/MW/yr over the 12 months to April 2026 (incl. CM). The
+    # trading pot was calibrated to it; with balancing modelled (item 58) the pot is replaced by
+    # balancing revenue, which is lower until Balancing Mechanism premiums are calibrated (the final
+    # calibration step), so the band is checked without balancing.
+    m = GBMarketModel({"balancing": False}, end=2025, network_every=0)
     r = m.run().loc[2025]
     total = r.battery_arbitrage_k_per_mw + r.battery_services_k_per_mw + r.battery_cm_k_per_mw
-    # Modo ME BESS GB 2-hour index: ~GBP 73k/MW/yr over the 12 months to April 2026 (incl. CM)
     assert 50 < total < 80
+    mb = GBMarketModel(end=2025, network_every=0)
+    rb = mb.run().loc[2025]
+    assert rb.battery_bm_k_per_mw > 0             # batteries earn in balancing
+    stack = rb.battery_arbitrage_k_per_mw + rb.battery_services_k_per_mw + rb.battery_cm_k_per_mw + rb.battery_bm_k_per_mw
+    assert 25 < stack < 80                         # below Modo's index without BM premiums (known)
     # expected margin of a new battery falls as more batteries are in the pipeline (saturation)
     price = m.hourly[2025].price.values
     g = m.gencos[0]
