@@ -30,7 +30,10 @@ SENSITIVITIES = [("pathway limits", {"build_limits": {"wind_onshore": 1240, "sol
                  # the decision rules that were the defaults before November 2026, on today's model
                  ("previous rules", {"decision_logic": "rules", "government": "fixed", "system_operator": "formula"}),
                  # the agents paid a fixed ancillary pot instead of the reserve and response market (item 56)
-                 ("ancillary pot", {"ancillary": "pot"})]
+                 ("ancillary pot", {"ancillary": "pot"}),
+                 # holding cost of reserve on thermal plant (an assumption, GBP 4/MW/h): halved and doubled
+                 ("thermal reserve 2", {"reserve": {"holding_cost": {"battery": 3.0, "pumped_hydro": 3.0, "default": 2.0}}}),
+                 ("thermal reserve 8", {"reserve": {"holding_cost": {"battery": 3.0, "pumped_hydro": 3.0, "default": 8.0}}})]
 
 
 def main():
