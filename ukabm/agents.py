@@ -36,6 +36,10 @@ class Plant:
     cm_end: int = 0
     ro_end: int = 0              # last year of Renewables Obligation support
     cm_legacy: dict = field(default_factory=dict)        # {delivery year: GBP/kW} agreements pre-dating the model
+    # one-year agreements won in the model's auctions: {delivery year: (GBP/kW, share of the plant)}.
+    # Kept by delivery year because a plant holds up to four at once (T-4 auctions for the next four
+    # years); cm_price/cm_start/cm_end hold the single multi-year agreement of a new-build plant.
+    cm_years: dict = field(default_factory=dict)
     loss_years: int = 0
     history: list = field(default_factory=list)          # (year, profit incl. support and CM)
     energy_history: list = field(default_factory=list)   # (year, profit excl. CM payments)
@@ -47,15 +51,38 @@ class Plant:
     def active(self, year):
         return self.online <= year <= self.retire
 
+    def supported(self, year):
+        """True while a CfD or the Renewables Obligation still pays the plant in *year*."""
+        return ((self.support == "cfd" and year <= self.cfd_end)
+                or (self.support == "ro" and year <= self.ro_end))
+
+    def cm_share(self, year):
+        """Share of the plant under a Capacity Market agreement for delivery *year* (0 to 1)."""
+        if year in self.cm_legacy or (self.cm_start <= year <= self.cm_end and self.cm_end > 0):
+            return 1.0
+        return self.cm_years.get(year, (0.0, 0.0))[1]
+
     def cm_held(self, year):
-        """True if a Capacity Market agreement covers delivery *year*."""
-        return year in self.cm_legacy or (self.cm_start <= year <= self.cm_end and self.cm_end > 0)
+        """True if a Capacity Market agreement covers delivery *year*, for all or part of the plant."""
+        return self.cm_share(year) > 0
 
     def cm_payment_price(self, year):
-        """GBP/kW de-rated paid for delivery *year* (0 without an agreement)."""
+        """GBP per de-rated kW of the whole plant paid for delivery *year*: the agreement price times
+        the share of the plant that holds it (0 without an agreement)."""
         if year in self.cm_legacy:
             return self.cm_legacy[year]
-        return self.cm_price if self.cm_held(year) else 0.0
+        if self.cm_start <= year <= self.cm_end and self.cm_end > 0:
+            return self.cm_price
+        price, share = self.cm_years.get(year, (0.0, 0.0))
+        return price * share
+
+    def cm_award(self, year, price, share):
+        """Record a one-year agreement for *share* of the plant at *price* for delivery *year*, added
+        to any share it already holds for that year (a T-4 agreement topped up in the T-1)."""
+        p0, s0 = self.cm_years.get(year, (0.0, 0.0))
+        s = min(s0 + share, 1.0)
+        if s > 0:
+            self.cm_years[year] = ((p0 * s0 + price * (s - s0)) / s, s)
 
 
 class GenCo(AgentBase):

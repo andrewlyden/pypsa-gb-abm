@@ -6,6 +6,7 @@ import numpy as np
 
 from ukabm import GBMarketModel, get_scenario
 from ukabm.config import TECHS
+from ukabm.model import PANEL_ROUTES
 
 warnings.filterwarnings("ignore")
 logging.disable(logging.INFO)
@@ -27,8 +28,9 @@ def test_firm_panel_adds_up_to_the_fleet():
             assert np.isclose(rows[f"cap_{tech}_mw"].sum() / 1e3, df.loc[y, f"cap_{tech}"])
         assert np.isclose(rows.capacity_mw.sum(), rows[[f"cap_{t}_mw" for t in TECHS]].sum().sum())
     # capacity committed in the panel = plants created by a decision during the run
-    added = panel[["added_cfd_mw", "added_cm_mw", "added_merchant_mw"]].sum().sum()
-    assert np.isclose(added, sum(p.mw for p in m.plants if p.route in ("cfd", "cm", "merchant")))
+    # (routes: CfD and Capacity Market awards, government tenders for gas CCS and hydrogen, merchant)
+    added = panel[[f"added_{r}_mw" for r in PANEL_ROUTES]].sum().sum()
+    assert np.isclose(added, sum(p.mw for p in m.plants if p.route in PANEL_ROUTES))
     assert np.isclose(added, df.invested_mw.sum())
 
 

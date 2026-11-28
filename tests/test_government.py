@@ -26,13 +26,22 @@ def targets_run():
     return m, r, pd.DataFrame(m.government.log)
 
 
-def test_fixed_is_the_default_and_identical_to_explicit_fixed():
-    m0 = model(end=2026)
-    assert isinstance(m0.government, FixedRules)
+def test_targets_is_the_default_and_identical_to_explicit_targets():
+    m0 = model(end=2025)
+    assert isinstance(m0.government, TargetTracking) and type(m0.government) is TargetTracking
     r0 = m0.run()
-    r1 = model(end=2026, government="fixed").run()
+    r1 = model(end=2025, government="targets").run()
     pd.testing.assert_frame_equal(r0, r1)
-    assert (r0.cfd_awarded_mw <= 6000 + max(TECHS[t].chunk_mw for t in CFD_TECHS)).all()
+
+
+def test_fixed_rule_buys_a_fixed_volume():
+    # the original rule (6 GW a year, 60/20/20): pinned to the earlier configuration (legacy_rules)
+    sc = get_scenario("legacy_rules")
+    m = GBMarketModel(sc, seed=3, end=2026, network_every=0)
+    assert isinstance(m.government, FixedRules)
+    r = m.run()
+    assert (r.cfd_awarded_mw <= 6000 + max(TECHS[t].chunk_mw for t in CFD_TECHS)).all()
+    assert r.cfd_awarded_mw.sum() > 0 and r.cfd_budget_bn.isna().all()            # no GBP budget
 
 
 def test_targets_buy_what_is_missing_within_budget(targets_run):
@@ -61,9 +70,15 @@ def test_round_without_bids_under_the_cap_raises_the_cap():
     m = GBMarketModel(sc, seed=3, end=2026, network_every=0)
     r = m.run()
     assert r.loc[2025, "cfd_awarded_mw"] == 0
+    cfd = m.auctions().query("auction == 'cfd'")
     for t in CFD_TECHS:
-        assert m.government.cap[t] == pytest.approx(20.0 * 1.15 ** 2)    # raised after each failed round
+        # raised after each round that wanted capacity (a volume limit above zero once the build-rate
+        # limit is applied) and failed for lack of bids under the cap
+        rounds = cfd[cfd.tech == t]
+        failed = int(((rounds.limit_mw > 0) & (rounds.accepted_mw == 0) & (rounds.bids_over_cap > 0)).sum())
+        assert m.government.cap[t] == pytest.approx(20.0 * 1.15 ** failed)
         assert m.government.cap[t] <= 20.0 * m.government.params["cap_ceiling"]
+    assert max(m.government.cap.values()) == pytest.approx(20.0 * 1.15 ** 2)
 
 
 def test_levy_above_threshold_cuts_budgets():

@@ -314,7 +314,8 @@ def sample_days(model, loads: dict, every: int = 7, extreme: int | None = None):
       net load and the *extreme* days with the highest daily mean (``reference_net_load``). They are
       the days that set firm capacity and the cost of unserved energy; each stands for itself.
     * ordinary days: one day in every *every* of the rest, the position within each block rotating so
-      that every weekday is sampled equally often; they share the weight of all non-extreme days.
+      that the weekdays are sampled about equally often (exactly so before the extreme days are
+      taken out); they share the weight of all non-extreme days.
 
     A plain one-in-seven sample holds few or none of the scarcity days, so a plan made on it is short
     of firm capacity on the full year (foundations review F3)."""
@@ -399,6 +400,10 @@ def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: d
             n.add("Generator", name, bus="GB", carrier=tech, p_nom=mw, build_year=by, lifetime=life,
                   p_max_pu=per_period(lambda p: _avail(model, u, hours, w)),
                   marginal_cost=per_period(lambda p: model.srmc(tech, p, efficiency=eff)))
+    due = {}                                  # contracted pipeline: MW by (tech, online year)
+    for u in model.initial_fleet:
+        if u.online > start:
+            due[(u.tech, u.online)] = due.get((u.tech, u.online), 0.0) + u.mw
     # new build: one extendable asset per technology and period
     for p in periods:
         for tech in NEW_TECHS:
@@ -406,7 +411,10 @@ def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: d
             # years of decisions that can be online by period p: decisions from the start year onwards,
             # online after the lead time, within this period's step (offshore: only 2025 decisions reach 2030)
             years = min(step, p - start - t.lead_time + 1)
-            cap = limits.get(tech, 0) * years
+            # the limit of each of those years less the contracted pipeline due online in it, as for
+            # the firms (GBMarketModel.build_room)
+            cap = sum(max(limits.get(tech, 0) - due.get((tech, y), 0.0), 0.0)
+                      for y in range(p - max(years, 0) + 1, p + 1))
             if p == start or p < start + t.lead_time or cap <= 0 or not t.investable:
                 continue
             if tech in model.scenario.get("banned_techs", []):

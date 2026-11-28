@@ -878,8 +878,14 @@ class GBMarketModel(ModelBase):
 
     def cm_auction(self, year, price_fc=None, ahead=4):
         """T-4 (ahead=4) or T-1 (ahead=1) Capacity Market auction. The system operator
-        (ukabm.institutions.SystemOperator) sets the target; supported (CfD/RO) plant is outside the CM
-        but counts towards security of supply."""
+        (ukabm.institutions.SystemOperator) sets the target; plant still paid by a CfD or the RO in the
+        delivery year is outside the CM but counts towards security of supply.
+
+        Clearing: offers are taken in price order up to the quantity the demand curve buys at their
+        price, so the clearing price is where supply crosses the curve. Existing plant is divisible:
+        offers tied at the clearing price share what is left pro rata (GB's auction takes whole units
+        and settles ties by rule; pro rata is the neutral equivalent here). New-build blocks are taken
+        whole or not at all. Every accepted offer is paid the clearing price."""
         if not self.policy.cm_enabled:
             return []
         dy = year + ahead
@@ -889,14 +895,15 @@ class GBMarketModel(ModelBase):
             _, _, ic_cap, _ = self.interconnector_blocks(dy)
             offers.append((0.0, 0.45 * ic_cap, None))
         for p in self.plants:
-            if p.active(dy) and p.support not in ("cfd", "ro"):
+            if p.active(dy) and not p.supported(dy):
                 if p.tech in VRE_TECHS:
                     continue
-                if p.cm_held(dy):                      # already holds an agreement covering dy
+                free = 1.0 - p.cm_share(dy)            # the part without an agreement covering dy
+                if free <= 1e-9:
                     continue
                 t = TECHS[p.tech]
                 bid = p.owner.cm_bid(p, self.existing_gross_margin_kw(p, price_fc), new=False)
-                offers.append((min(bid, self.policy.cm_price_cap), p.mw * t.derating, p))
+                offers.append((min(bid, self.policy.cm_price_cap), p.mw * t.derating * free, p))
         # new-build bids are priced on the investment forecast (t+3, known fuel and carbon paths) when
         # given, not on the latest outturn year, which mis-prices plant delivered 4 years later after a
         # fuel-price spike
@@ -937,23 +944,44 @@ class GBMarketModel(ModelBase):
 
         def demand_price(q):  # linear sloping demand curve (PyPSA-GB parameters style)
             return float(np.clip(cap * (hi - q) / (hi - lo), 0, cap))
-        q, clearing, accepted = 0.0, 0.0, []
-        for pr, mw, who in offers:
-            # stop at the first offer above the demand curve, and at the end of the curve: zero-priced
-            # offers are not accepted beyond the quantity at which the demand curve reaches zero
-            if pr > demand_price(q + mw) or q + mw > hi:
-                clearing = max(pr, demand_price(q)) if not accepted else max(clearing, min(demand_price(q), pr))
+        def demanded(pr):     # MW the curve buys at price pr
+            return hi - pr * (hi - lo) / cap
+        q, clearing, accepted, i = 0.0, None, [], 0      # accepted: (who, share of the offer taken)
+        while i < len(offers):
+            pr = offers[i][0]
+            j = i
+            while j < len(offers) and offers[j][0] - pr < 1e-9:       # offers tied at this price
+                j += 1
+            room = demanded(pr) - q
+            if room <= 1e-6:                    # the curve crosses between two offers
+                clearing = demand_price(q)
                 break
-            q += mw
-            accepted.append(who)
-            clearing = max(clearing, pr)
-        else:
-            clearing = max(clearing, demand_price(q))
-        clearing = float(np.clip(max(clearing, demand_price(q)), 0, cap))
+            tied = offers[i:j]
+            total = sum(mw for _, mw, _ in tied)
+            if total <= room + 1e-6:            # all of them fit under the curve
+                accepted += [(who, 1.0) for _, _, who in tied]
+                q += total
+                i = j
+                continue
+            # the curve crosses within this price: existing plant shares the room pro rata, then
+            # new-build blocks are taken whole while they fit
+            existing_mw = sum(mw for _, mw, who in tied if not isinstance(who, tuple))
+            share = min(room / existing_mw, 1.0) if existing_mw > 0 else 0.0
+            accepted += [(who, share) for _, _, who in tied if not isinstance(who, tuple)]
+            q += share * existing_mw
+            for _, mw, who in tied:
+                if isinstance(who, tuple) and q + mw <= demanded(pr) + 1e-6:
+                    accepted.append((who, 1.0))
+                    q += mw
+            clearing = pr
+            break
+        if clearing is None:                    # every offer accepted: the price is the curve's
+            clearing = demand_price(q)
+        clearing = float(np.clip(clearing, 0, cap))
         new, batt_svc = [], None
-        for who in accepted:
-            if isinstance(who, Plant):
-                who.cm_price, who.cm_start, who.cm_end = clearing, dy, dy      # one-year agreement
+        for who, share in accepted:
+            if isinstance(who, Plant):          # one-year agreement for the share taken
+                who.cm_award(dy, clearing, share * (1.0 - who.cm_share(dy)))
             elif isinstance(who, tuple):
                 g, tech = who[:2]
                 if tech == "battery":

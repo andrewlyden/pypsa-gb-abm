@@ -25,8 +25,11 @@ def standard_run():
     return m
 
 
-def test_formula_is_the_default_without_t1():
-    m = model(end=2026)
+def test_standard_is_the_default_and_formula_has_no_t1():
+    op = model().operator
+    assert op.mode == "standard" and op.t1
+    # the original rule (margin formula, T-4 only): pinned to the earlier configuration
+    m = model(end=2026, system_operator="formula")
     assert m.operator.mode == "formula" and not m.operator.t1
     m.run()
     assert all(a["ahead"] == 4 for a in m.cm_log)
@@ -39,7 +42,7 @@ def test_reliability_standard_matches_the_published_t4_target():
     full, _ = m.operator.full_target(2029)
     t4 = full * (1 - m.operator.params["t1_holdback"])       # the published 39.4 GW is the T-4 target after holdback
     assert abs(t4 / 1e3 - 39.4) / 39.4 < 0.05
-    assert m.operator.full_target(2029)[0] < model().operator.full_target(2029)[0]
+    assert m.operator.full_target(2029)[0] < model(system_operator="formula").operator.full_target(2029)[0]
 
 
 def test_holdback_goes_to_t1_auctions(standard_run):
@@ -52,7 +55,9 @@ def test_holdback_goes_to_t1_auctions(standard_run):
     t1 = log[log.ahead == 1]
     assert (t1.target_mw <= t1.full_mw).all()
     cm = pd.DataFrame(m.cm_log)
-    assert (cm.ahead == 1).sum() == len(t4)                         # one T-1 per year
+    assert len(t1) == len(t4)                                       # a T-1 target every year ...
+    assert (cm.ahead == 1).sum() == (t1.target_mw > 0).sum()        # ... and an auction when it is above zero
+    # (to 2028 the existing fleet holds the T-4 agreements made before 2025, so nothing is missing)
     biggest = max(t.chunk_mw * t.derating for t in TECHS.values())
     assert (cm.procured_mw <= cm.target_mw + 1500 + biggest).all()
 

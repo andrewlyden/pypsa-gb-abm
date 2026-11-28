@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 from ukabm import GBMarketModel, get_scenario
-from ukabm.config import TECHS
-from ukabm.decisions import ExpectationBids, RuleBased
+from ukabm.config import TECHS, capex_kw, fom_kw
+from ukabm.decisions import ExpectationBids, RuleBased, npv_per_mw
 
 warnings.filterwarnings("ignore")
 logging.disable(logging.INFO)
@@ -35,7 +35,10 @@ def test_flat_path_npv_matches_the_rules():
         flat = ExpectationBids.path_npv(tech, {2030: margin, 2040: margin}, 2030, 0.08, 0.1)
         t = TECHS[tech]
         annuity = (1 - 1.08 ** -t.life) / 0.08
-        assert flat == pytest.approx((margin * 0.9 - t.fom * 1000) * annuity - t.capex * 1000)
+        # costs of a plant online in 2030 (cost paths), capital financed over the build lag at the rate
+        want = (margin * 0.9 - fom_kw(tech, 2030) * 1000) * annuity - capex_kw(tech, 2030, 0.08) * 1000
+        assert flat == pytest.approx(want)
+        assert flat == pytest.approx(npv_per_mw(tech, margin * 0.9, 0.08, 2030))
 
 
 def test_declining_margins_lower_the_npv_and_favour_a_ppa():
@@ -57,11 +60,12 @@ def test_wind_and_solar_are_merchant_candidates_alongside_cfds(setup):
     assert RuleBased().merchant_investment(obs) is None          # the rules leave wind to the CfD
     path = e.margin_path(obs, "wind_onshore")
     online = m.year + TECHS["wind_onshore"].lead_time
-    merchant = e.path_npv("wind_onshore", path, online, g.wacc, g.risk_aversion)
-    ppa = e.path_npv("wind_onshore", path, online, g.wacc, g.risk_aversion,
-                     first=(e.PPA_YEARS, path[m.year + 3] * (1 - e.PPA_DISCOUNT), max(g.wacc - e.PPA_RATE_CUT, 0.03)))
+    rate = obs.traits.rate("wind_onshore")                  # technology hurdle rate + merchant uplift
+    merchant = e.path_npv("wind_onshore", path, online, rate, g.risk_aversion)
+    ppa = e.path_npv("wind_onshore", path, online, rate, g.risk_aversion,
+                     first=(e.PPA_YEARS, path[m.year + 3] * (1 - e.PPA_DISCOUNT), max(rate - e.PPA_RATE_CUT, 0.03)))
     decision = e.merchant_investment(obs)
-    if max(merchant, ppa) > 0 and TECHS["wind_onshore"].capex * 1000 * TECHS["wind_onshore"].chunk_mw <= g.budget:
+    if max(merchant, ppa) > 0 and "wind_onshore" in obs.options:      # options: investable and affordable
         assert decision is not None and decision[0] == "wind_onshore"
     else:
         assert decision is None

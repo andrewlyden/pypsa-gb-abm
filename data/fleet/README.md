@@ -33,7 +33,9 @@ GB station list, MW by commissioning period (thermal plant and hydro) and yearly
 | solar | 0 | 0 | 5,466 | 7,545 | 8,507 |
 
 Support in the 2025 fleet (share of capacity): offshore wind 67 % CfD, 32 % RO; onshore wind 81 % RO, 10 % CfD;
-solar 55 % RO or feed-in tariff, CfD and merchant the rest; biomass RO.
+solar 55 % RO or feed-in tariff, CfD and merchant the rest; biomass RO to the end of 2026 (support for
+the conversions ends on 31 March 2027; Lynemouth and one Drax unit hold CfDs to the same date, not
+certificates, and are entered as RO because they run in the same way).
 
 Contracted pipeline: 19.1 GW of offshore wind (2026–2031), 5.0 GW of onshore wind (2026–2028) and 8.2 GW of solar
 (2027–2028).

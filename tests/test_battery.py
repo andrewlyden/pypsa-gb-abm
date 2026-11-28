@@ -3,6 +3,7 @@ import warnings
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 import ukabm.model as model_mod
 from ukabm import GBMarketModel
@@ -32,7 +33,10 @@ def test_cm_battery_entry_expects_realised_services():
     # Batteries in one T-4 auction share the service pots, so each chunk's bid counts the battery MW
     # ranked ahead of it: the marginal accepted chunk expects the per-MW services the delivery-year
     # fleet actually shares, and bids rise along the battery supply curve.
-    m = GBMarketModel(end=2025, network_every=0)
+    # The CM target from the margin formula: under the reliability standard (the default) the real 2025
+    # fleet covers the 2029 target and no new build clears (see the xfail test below), so the battery
+    # supply curve is exercised with the formula's larger target.
+    m = GBMarketModel({"system_operator": "formula"}, end=2025, network_every=0)
     m.last_price = m.run_market(2025, m.active(2025))["price"]
     m.cm_auction(2025)
     last = m.cm_last
@@ -45,6 +49,78 @@ def test_cm_battery_entry_expects_realised_services():
     assert prices == sorted(prices)
     svc = [o[2][2] for o in curve]
     assert all(a >= b for a, b in zip(svc, svc[1:]))
+
+
+def _auction_with_offers(m, year=2025):
+    """Run the T-4 auction of *year* and return the offers it saw: (price, de-rated MW, who)."""
+    seen = []
+    bid = type(m.gencos[0]).cm_bid
+
+    def spy(g, plant_or_tech, margin, new):
+        out = bid(g, plant_or_tech, margin, new)
+        seen.append((out, plant_or_tech, new))
+        return out
+    for g in m.gencos:
+        g.cm_bid = spy.__get__(g)
+    m.cm_auction(year)
+    return seen
+
+
+def test_cm_clears_where_supply_crosses_the_demand_curve():
+    """Every existing plant that offers below the clearing price holds a full agreement, none that
+    offers above it holds one, and the quantity bought is on the demand curve at the clearing price."""
+    m = GBMarketModel(end=2025, network_every=0)
+    m.last_price = m.run_market(2025, m.active(2025))["price"]
+    offers = _auction_with_offers(m)
+    last, log = m.cm_last, m.cm_log[-1]
+    clearing, cap = last["clearing"], m.policy.cm_price_cap
+    existing = [(pr, p) for pr, p, new in offers if not new]
+    assert existing
+    for pr, p in existing:
+        if pr < clearing - 1e-6:
+            assert np.isclose(p.cm_share(2029), 1.0)
+        elif pr > clearing + 1e-6:
+            assert p.cm_share(2029) == 0.0
+        if p.cm_held(2029):
+            assert np.isclose(p.cm_years[2029][0], clearing)       # pay-as-clear
+    hi = log["target_mw"] + 1500
+    bought_at = hi - clearing * 3000 / cap                         # MW the curve buys at the clearing price
+    assert log["procured_mw"] <= bought_at + 1e-3
+    if log["offered"] > hi:                                        # more offered than the curve's end
+        assert log["procured_mw"] <= hi + 1e-3
+
+
+def test_cm_agreements_are_kept_by_delivery_year():
+    """A plant that wins the T-4 auctions of two successive years holds both agreements, and is paid
+    the price of each in its own delivery year."""
+    m = GBMarketModel(end=2026, network_every=0)
+    m.last_price = m.run_market(2025, m.active(2025))["price"]
+    m.cm_auction(2025)
+    first = {p.pid: p.cm_years[2029] for p in m.plants if 2029 in p.cm_years}
+    assert first
+    m.cm_auction(2026)
+    for p in m.plants:
+        if p.pid in first:
+            assert p.cm_years[2029] == first[p.pid]                # not overwritten by the next auction
+            assert np.isclose(p.cm_payment_price(2029), first[p.pid][0] * first[p.pid][1])
+    assert any(2030 in p.cm_years and p.pid in first for p in m.plants)
+
+
+def test_cm_award_adds_shares_at_the_weighted_price():
+    from ukabm.agents import Plant
+    p = Plant(1, None, "ccgt", "Z1", 100.0, 2000, 2040)
+    p.cm_award(2030, 20.0, 0.5)
+    p.cm_award(2030, 60.0, 0.25)
+    price, share = p.cm_years[2030]
+    assert np.isclose(share, 0.75) and np.isclose(price, (20 * 0.5 + 60 * 0.25) / 0.75)
+    assert np.isclose(p.cm_payment_price(2030), 20 * 0.5 + 60 * 0.25)
+    assert p.cm_held(2030) and not p.cm_held(2031)
+
+
+def test_support_that_has_ended_no_longer_keeps_a_plant_out_of_the_cm():
+    from ukabm.agents import Plant
+    p = Plant(1, None, "biomass", "Z1", 100.0, 2013, 2040, support="ro", ro_end=2026)
+    assert p.supported(2026) and not p.supported(2027)
 
 
 def test_clear_with_reused_merit_order_is_identical():

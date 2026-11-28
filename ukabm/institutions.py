@@ -285,7 +285,7 @@ class SystemOperator:
         peak = float(load.max())
         # outside the CM but counting towards security of supply: supported (CfD/RO) plant and all wind
         # and solar, whatever its route to market (merchant and PPA renewables do not take part in the CM)
-        supported = [p for p in m.plants if p.active(dy) and (p.support in ("cfd", "ro") or p.tech in VRE_TECHS)]
+        supported = [p for p in m.plants if p.active(dy) and (p.supported(dy) or p.tech in VRE_TECHS)]
         if self.mode == "formula":
             target = peak * (1 + m.policy.cm_reliability_margin)
             target -= sum(p.mw * TECHS[p.tech].derating for p in supported)
@@ -304,7 +304,7 @@ class SystemOperator:
         full = target
         m = self.model
         # capacity already holding an agreement for dy (multi-year new-build agreements, earlier T-4)
-        held = sum(p.mw * TECHS[p.tech].derating for p in m.plants if p.active(dy) and p.cm_held(dy))
+        held = sum(p.mw * TECHS[p.tech].derating * p.cm_share(dy) for p in m.plants if p.active(dy))
         if ahead == 4:
             if self.t1:
                 target *= 1 - self.params["t1_holdback"]

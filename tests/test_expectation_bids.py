@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from ukabm import GBMarketModel, get_scenario
+from ukabm.config import hurdle_rate
 from ukabm.decisions import ExpectationBids, make
 
 warnings.filterwarnings("ignore")
@@ -39,9 +40,12 @@ def test_dearer_capital_and_risk_aversion_raise_the_bid(setup):
     m, fc = setup
     g = copy.copy(next(g for g in m.gencos if g.expectation == "adaptive"))
     base = bid(m, g, "wind_offshore", fc)
-    g.wacc += 0.02
+    # firms bid at their technology hurdle rates (GenCo.hurdle, set from the WACC when the firm is built)
+    hurdle = g.hurdle
+    g.hurdle = {t: hurdle_rate(t, g.wacc + 0.02) for t in hurdle}     # a new dict: the copy shares the old
     assert bid(m, g, "wind_offshore", fc) > base
-    g.wacc -= 0.02
+    g.hurdle = hurdle
+    assert bid(m, g, "wind_offshore", fc) == pytest.approx(base)
     g.risk_aversion += 0.2
     assert bid(m, g, "wind_offshore", fc) > base
 
