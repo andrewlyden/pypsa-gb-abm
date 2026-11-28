@@ -61,6 +61,14 @@ adopt far fewer heat pumps than the pathways assume.
 ## Known inconsistencies (found while writing the parameter register, 28 Nov 2026)
 Left as they are in this release because changing them changes results; to be settled together.
 
+* **New gas plant and the Capacity Market price cap.** At DESNZ's 2025 costs and the firms' hurdle
+  rates a new OCGT needs £85–125 per de-rated kW a year before any energy margin, and a new CCGT
+  more, against a price cap of £75. In the auctions held in 2023 and 2024 new CCGT and gas engines
+  cleared at £63–65. The model has no gas engines, no demand-side response and no refurbishment of
+  existing CCGT, and it annuitises a new plant over the 15 years of its agreement. From the
+  mid-2030s the model's auction therefore clears at the cap and buys less than its target, with
+  batteries the only new entrant; no load is lost in the dispatch, because interconnectors and
+  batteries deliver more in the weather year modelled than their de-rating factors credit.
 * **Interconnector de-rating.** The Capacity Market auction, its T-1 target and the long-horizon
   forecast count interconnectors at 0.45 of capacity (hard-coded); the scarcity mark-up uses
   `config.INTERCONNECTOR_DERATING` = 0.6 (NESO's median for 2030-31).

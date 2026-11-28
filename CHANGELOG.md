@@ -123,6 +123,21 @@ earlier decision rules, firms and fleet, but on today's data, so it does not rep
 
 ### Fixed
 
+* **Capacity Market clearing.** `cm_auction` stopped at the first offer that did not fit under the
+  demand curve and priced from the curve at that point, so cheaper offers behind a large block were
+  rejected and the price was too high whenever more was offered at zero than the curve buys. It now
+  clears where supply crosses the curve; existing plant tied at the clearing price shares what is
+  left pro rata. (Also on `main`.)
+* **Capacity Market agreements of existing plant** were overwritten by the next year's T-4 before
+  their delivery year, so from 2029 existing plant was not paid for agreements it had won and the
+  T-1 bought the capacity again. Agreements are kept by delivery year (`Plant.cm_years`,
+  `cm_share`, `cm_award`). (Also on `main`.)
+* **Plant whose CfD or RO has ended** is eligible for the Capacity Market and is no longer counted as
+  supported (`Plant.scheme`, `Plant.supported`).
+* **The planner's build limits** are net of the contracted pipeline, year by year, as the firms' are.
+* **Biomass conversions**: RO to 2026 (was 2032–36), then the low-carbon dispatchable CfDs of
+  2027–2030 with output limited to a load factor of 0.27 (`config.BIOMASS_CFD`).
+
 * `market.clear` no longer floors every hourly price at zero; prices can be negative where negative
   offers are marginal.
 * The first firm drawn in a year no longer takes every merchant project until its NPV or budget runs

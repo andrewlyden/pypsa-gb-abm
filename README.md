@@ -29,7 +29,7 @@ for the zonal network and for market rules and data, and has **multi-energy coup
 ## Quick start
 ```bash
 pip install -e .            # Python >= 3.11; numpy pandas scipy matplotlib mesa pypsa highspy
-pytest -q                   # TEST_COUNT
+pytest -q                   # 124 tests, about 14 minutes (they include planner solves)
 python scripts/run_scenarios.py baseline --end 2030      # ~1 min
 python scripts/run_scenarios.py                          # all 6 scenarios 2025-2050 (~3 min each)
 python scripts/run_backcast.py                           # 2021-2025 against GB outturn -> results/backcast.md
@@ -513,4 +513,9 @@ Q-learning and LLM agents are both built and compared (items 24–25), the LLM a
 models first, with Claude as an optional comparison.
 
 ## Credits
-Data extracts from PyPSA-GB (MIT), which in turn uses ESPENI, DUKES, NESO and LCCC data. Framework: Mesa, PyPSA, HiGHS.
+Data: NESO and Elexon open data (hourly demand, wind and solar; prices; balancing), DESNZ (DUKES station
+list and capacity, Electricity Generation Costs, CfD and Capacity Market parameters), NESO Future Energy
+Scenarios 2025, the LCCC CfD register, Ofgem, Energy-Charts (neighbour prices), and extracts and market rules
+from PyPSA-GB (MIT). Every dataset, its licence and what is still to confirm: [docs/data.md](docs/data.md);
+what is taken from which model: [docs/research/what_we_take.md](docs/research/what_we_take.md).
+Framework: Mesa, PyPSA, HiGHS.

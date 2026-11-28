@@ -170,7 +170,7 @@ The rules, with their basis:
 
 | Decision | Rule (default `ExpectationBids`, which inherits from `RuleBased`) | Follows | Authors' assumption |
 |---|---|---|---|
-| Day-ahead offer of each plant | RO wind, solar, hydro: minus the certificate value (banding × £65/ROC). CfD of rounds 1–3: minus the strike. CfD from round 4: £0. Merchant renewables: £0.5/MWh. Nuclear and "other": −£50/MWh (must run). Fuelled RO plant (biomass): SRMC less the certificate value. Thermal plant: short-run marginal cost (fuel and carbon / efficiency + VOM) × (1 + mark-up) | Support contract terms (as coded in PyPSA-GB); Ofgem bandings and buy-out price; marginal-cost bidding in a competitive market | the mark-ups (0–8 % by firm type), the must-run offer, the merchant renewable offer; no start-up costs or unit commitment |
+| Day-ahead offer of each plant | RO wind, solar, hydro: minus the certificate value (banding × £65/ROC). CfD of rounds 1–3: minus the strike. CfD from round 4: £0. Merchant renewables: £0.5/MWh. Nuclear and "other": −£50/MWh (must run). Fuelled RO plant (biomass, to 2026): SRMC less the certificate value. Biomass on its 2027–2030 CfD: its output is limited to a load factor of 0.27, sold in the dearest hours of the year (its offer is raised to the price exceeded in that share of hours of a first clearing pass). Thermal plant: short-run marginal cost (fuel and carbon / efficiency + VOM) × (1 + mark-up) | Support contract terms (as coded in PyPSA-GB); Ofgem bandings and buy-out price; marginal-cost bidding in a competitive market | the mark-ups (0–8 % by firm type), the must-run offer, the merchant renewable offer; no start-up costs or unit commitment |
 | Expected carbon price for year *t* | adaptive: the published path; myopic: today's price; carbon optimist: 1.3 × the path | – | the three types and the factor 1.3 |
 | CfD strike bid (one 500–1,000 MW block, two per firm and technology per round) | Lowest strike *s* at which capital cost = PV of (s × output × (1 − 2 %) − fixed cost) over a 20-year contract at the contracted hurdle rate + PV of (tail capture price − VOM) × output − fixed cost over the rest of the asset's life at the merchant rate; divided by (1 − 0.5 × risk aversion); ± 2 % normal noise. Tail capture price: myopic firms use last year's prices; adaptive firms the *t*+3 forecast less 15 %; carbon optimists the forecast without the haircut. Capacity factors are measured (new build per `NEW_BUILD_CF`) | Levelised-cost logic of DESNZ EGC; CEPA hurdle rates; measured capacity factors; 20-year CfD terms of recent rounds | the 2 % basis, the 15 % haircut, the tail-view rules, the noise, two blocks per firm |
 | Merchant investment (one block, per call) | Among the technologies the firm invests in that are investable, not banned, not nuclear and affordable within the year's remaining budget: NPV at the merchant rate of margins forecast for *t*+3, *t*+8 and *t*+13 (linear between, flat after), less fixed cost, over the asset life; wind and solar may instead take a 15-year PPA at 90 % of the *t*+3 capture value at the rate without the merchant uplift. The highest positive NPV is built; none if all are negative. The model then checks the build-rate limit for the online year | NPV rule; CEPA hurdle rates and merchant uplift | the forecast horizons and method (see II.v), PPA terms, one block per decision, annual budgets by firm type |
@@ -421,13 +421,16 @@ observes the result.
 **Government tender** (`dpa_round`): see II.ii.
 
 **Capacity Market auction** (`cm_auction`). Offers: interconnectors at £0 (0.45 × capacity, T-4
-only); existing plant without an agreement and without CfD or RO support; new build (II.ii). New-build
-offers beyond the year's build-rate room are dropped. The demand curve falls linearly from the price
-cap (£75/kW/yr) at target − 1.5 GW to zero at target + 1.5 GW. Offers are accepted in price order
-until the next offer is above the curve or the end of the curve is reached; the clearing price is set
-by the curve or the marginal offer. Existing plant receives a one-year agreement, new build a 15-year
-agreement, at the clearing price. The T-1 auction is held only when the system operator's T-1 target
-is positive.
+only); existing plant, for the part of it without an agreement for the delivery year, unless a CfD or
+the RO still pays it in that year; new build (II.ii). New-build offers beyond the year's build-rate
+room are dropped. The demand curve falls linearly from the price cap (£75/kW/yr) at target − 1.5 GW
+to zero at target + 1.5 GW. Offers are taken in price order up to the quantity the curve buys at
+their price, so the auction clears where supply crosses the curve. Existing plant is divisible:
+offers tied at the clearing price share what is left pro rata (GB's auction takes whole units and
+settles ties by rule). New-build blocks are taken whole or not at all. Existing plant receives a
+one-year agreement for the share taken, new build a 15-year agreement, at the clearing price; a
+plant's agreements are kept by delivery year. The T-1 auction is held only when the system
+operator's T-1 target is positive.
 
 **Merchant investment** (`invest`). Up to `max_merchant_decisions` (6) rounds per year. In each,
 the *t*+3 forecast is recomputed, the order of firms is drawn at random, and firms are asked in turn
