@@ -90,6 +90,17 @@ MUST_RUN_OFFER = -50.0       # GBP/MWh offer of plant that runs whatever the pri
 #   no difference payment in hours with a negative price.
 # * Merchant wind, solar and hydro offer at a small variable cost and give way first.
 RO_BANDS = {"wind_onshore": 0.9, "wind_offshore": 2.0, "solar": 1.2, "hydro": 1.0, "biomass": 1.0}
+
+# The biomass conversions after their first support ends on 31 March 2027: low-carbon dispatchable CfDs
+# from 1 April 2027 to 31 March 2031. Drax (all four units; signed 5 November 2025): strike GBP 109.90/MWh
+# in 2012 prices, generation limited to about 6 TWh a year, a load factor of 0.27 on 2.6 GW (Drax Group,
+# "Low-carbon dispatchable CfD contract agreement", 5 Nov 2025). Lynemouth (signed 8 July 2026): the same
+# period, "capped to run less than half as often as it does now" (DESNZ summary of the contract); its
+# strike is not published and is taken as Drax's. Entered as calendar years 2027-2030.
+BIOMASS_CFD = {"end": 2030, "strike_2012": 109.90}
+# Output-limited CfDs: the most the plant may generate under the contract, as a load factor. The plant
+# sells that output in the dearest hours of the year (GBMarketModel.run_market).
+CFD_MAX_LOAD_FACTOR = {"biomass": 0.27}
 MERCHANT_RENEWABLE_OFFER = 0.5      # GBP/MWh
 CFD_FROM_AR4_OFFER = 0.0            # GBP/MWh
 

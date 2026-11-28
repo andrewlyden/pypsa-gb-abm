@@ -119,8 +119,27 @@ def test_cm_award_adds_shares_at_the_weighted_price():
 
 def test_support_that_has_ended_no_longer_keeps_a_plant_out_of_the_cm():
     from ukabm.agents import Plant
-    p = Plant(1, None, "biomass", "Z1", 100.0, 2013, 2040, support="ro", ro_end=2026)
+    p = Plant(1, None, "ccgt", "Z1", 100.0, 2013, 2040, support="ro", ro_end=2026)
     assert p.supported(2026) and not p.supported(2027)
+    # a plant on the RO with a follow-on CfD moves to it when the certificates end
+    p = Plant(1, None, "biomass", "Z1", 100.0, 2013, 2040, support="ro", ro_end=2026, strike=150.0, cfd_end=2030)
+    assert [p.scheme(y) for y in (2026, 2027, 2030, 2031)] == ["ro", "cfd", "cfd", None]
+
+
+def test_biomass_output_is_limited_under_the_follow_on_cfd():
+    """2027-2030: the conversions are outside the Capacity Market and run about a quarter of the year."""
+    from ukabm.config import CFD_MAX_LOAD_FACTOR
+    m = GBMarketModel(end=2025, network_every=0)
+    bio = [p for p in m.plants if p.tech == "biomass"]
+    assert bio and all(p.scheme(2026) == "ro" and p.scheme(2028) == "cfd" and p.scheme(2031) is None for p in bio)
+    out = {}
+    for y in (2026, 2028):
+        plants = m.active(y)
+        res = m.run_market(y, plants, record=False)
+        cols = [j for j, b in enumerate(res["blocks"]) if b.key in {p.pid for p in bio}]
+        out[y] = res["disp"][:, cols].sum() / (sum(p.mw for p in bio) * m.H)
+    assert out[2026] > 0.5                                           # on certificates: runs most of the year
+    assert out[2028] < CFD_MAX_LOAD_FACTOR["biomass"] + 0.1          # under the limit, about
 
 
 def test_clear_with_reused_merit_order_is_identical():

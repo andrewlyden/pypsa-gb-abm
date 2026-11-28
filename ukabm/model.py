@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from .agents import GenCo, Plant
-from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
+from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
                      BATTERY_FLEET_FLOOR_MW)
 from .data import PyPSAGBData
@@ -237,6 +237,9 @@ class GBMarketModel(ModelBase):
                               cfd_paid_negative=bool(getattr(r, "paid_negative", 0)))
                 elif r.support == "ro":
                     kw = dict(support="ro", ro_end=int(r.support_end))
+                    if tech == "biomass":           # then the low-carbon dispatchable CfD
+                        kw.update(strike=BIOMASS_CFD["strike_2012"] * CPI_2012_TO_2024, cfd_end=BIOMASS_CFD["end"],
+                                  cfd_paid_negative=False)
                 if tech in ("hydro", "pumped_hydro"):
                     retire = 2100
                 else:
@@ -541,6 +544,19 @@ class GBMarketModel(ModelBase):
                 kw["adder"] = scarcity_markup(firm - (d - x_max), SCARCITY_STEPS)
             return _clear(d, *a, **kw)
         p1, _, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+        # output-limited CfDs: the plant may generate only a share of the year, and sells it in the
+        # dearest hours. Those are found from this first pass: its offer is raised to the price that
+        # is exceeded in that share of hours.
+        limited = {p.pid: min(CFD_MAX_LOAD_FACTOR[p.tech] / (p.availability or TECHS[p.tech].availability), 1.0)
+                   for p in plants if p.tech in CFD_MAX_LOAD_FACTOR and p.scheme(year) == "cfd"}   # share of hours
+        if limited:
+            for b in plant_blocks:
+                if b.key in limited:
+                    b.price = np.maximum(b.price, float(np.quantile(p1, 1.0 - limited[b.key])))
+            blocks, members = self._merge_blocks(plants, plant_blocks)
+            allb = blocks + ic_blocks + x_blocks
+            curve = merit_order(allb, self.H)
+            p1, _, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
         # flexibility reacts to pass-1 prices
         vre = sum(np.broadcast_to(b.avail, (self.H,)) for b in plant_blocks
                   if self._tech_of.get(b.key) in VRE_TECHS)
@@ -605,12 +621,13 @@ class GBMarketModel(ModelBase):
             rev = float((price * q).sum())
             var = self.plant_srmc(p, year) * e
             extra = 0.0
-            if p.support == "cfd" and year <= p.cfd_end:
+            scheme = p.scheme(year)
+            if scheme == "cfd":
                 paid = q if p.cfd_paid_negative else np.where(price < 0, 0.0, q)   # round 4 on: nothing at negative prices
                 diff = float(((p.strike - price) * paid).sum())
                 extra += diff
                 cfd_cost += diff
-            elif p.support == "ro" and year <= p.ro_end:
+            elif scheme == "ro":
                 roc = self.policy.ro_value * RO_BANDS.get(p.tech, 1.0) * e
                 extra += roc
                 ro_cost += roc
@@ -1254,9 +1271,9 @@ class GBMarketModel(ModelBase):
             if p.tech == "nuclear":
                 bids[:, j] = NUCLEAR_BM_BID
             elif p.tech in VRE_TECHS or p.tech == "hydro":
-                if p.support == "ro" and year <= p.ro_end:
+                if p.scheme(year) == "ro":
                     bids[:, j] = -self.policy.ro_value * RO_BANDS.get(p.tech, 1.0)
-                elif p.support == "cfd" and year <= p.cfd_end:
+                elif p.scheme(year) == "cfd":
                     bids[:, j] = -(p.strike - price)     # > 0 above the strike: turn-down saves the payback
             else:
                 bids[:, j] = self.plant_srmc(p, year)

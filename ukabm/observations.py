@@ -76,6 +76,11 @@ class PlantView:
     energy_history: tuple = ()
     cfd_paid_negative: bool = False
 
+    def scheme(self, year):
+        """The support that pays the plant in *year*: "ro", "cfd" or None (as Plant.scheme)."""
+        from .agents import support_scheme
+        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year)
+
     @classmethod
     def of(cls, p, with_history: bool = True) -> "PlantView":
         return cls(p.pid, p.tech, p.zone, p.mw, p.online, p.retire, p.support, p.strike, p.cfd_end,

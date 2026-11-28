@@ -87,9 +87,10 @@ BATTERY_OWNERS = {"Independents": 0.5, "InfrastructureFunds": 0.5}
 BAND = {"wind_onshore": 4, "wind_offshore": 4, "solar": 4}      # years per vintage band; others 5
 RO_LAST = {"wind_onshore": 2018, "wind_offshore": 2018, "solar": 2016, "biomass": 2018}
 RO_YEARS, RO_SCHEME_END, CFD_YEARS = 20, 2037, 15
-# The biomass conversions (Drax, Lynemouth) are supported until 31 March 2027: Renewables Obligation
-# support for converted coal units ends then, and so do the CfDs of Lynemouth and one Drax unit. All
-# of it is entered as RO to the end of 2026 (a CfD unit runs baseload in the same way).
+# The biomass conversions (Drax, Lynemouth): Renewables Obligation support for converted coal units
+# ends on 31 March 2027, and so do the first CfDs of Lynemouth and one Drax unit. All of it is entered
+# as RO to the end of 2026 (a CfD unit runs baseload in the same way). What follows, the low-carbon
+# dispatchable CfDs to March 2031, is in ukabm.config.BIOMASS_CFD.
 SUPPORT_END = {"biomass": 2026}
 ROUND_ORDER = ["Investment Contract", "AR1", "AR2", "AR3", "AR4", "AR5", "AR6", "AR7", "AR7a"]
 REGISTER_TECH = {"offshore": "wind_offshore", "offshore_scotland": "wind_offshore",

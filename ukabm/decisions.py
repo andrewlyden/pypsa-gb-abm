@@ -77,16 +77,19 @@ class RuleBased(DecisionMaker):
     def offer_price(self, obs):
         p, plant, srmc, year = obs.market.policy, obs.plant, obs.srmc, obs.year
         roc = p.ro_value * RO_BANDS.get(plant.tech, 1.0)       # GBP/MWh of certificates
+        scheme = plant.scheme(year)
         if plant.tech in VRE_TECHS or plant.tech == "hydro":   # by the terms of the support (config.RO_BANDS)
-            if plant.support == "ro" and year <= plant.ro_end:
+            if scheme == "ro":
                 return -roc
-            if plant.support == "cfd" and year <= plant.cfd_end:
+            if scheme == "cfd":
                 return -plant.strike if plant.cfd_paid_negative else CFD_FROM_AR4_OFFER
             return MERCHANT_RENEWABLE_OFFER
         if plant.tech in ("other", "nuclear"):
             return MUST_RUN_OFFER           # waste, CHP and nuclear plant runs whatever the price
-        if plant.support == "ro" and year <= plant.ro_end:
+        if scheme == "ro":
             return srmc - roc               # fuelled RO plant (biomass): runs down to cost less the ROC value
+        # a fuelled plant on a CfD offers at cost: its contract limits its output (config.CFD_MAX_LOAD_FACTOR),
+        # which the market stage applies
         return srmc * (1.0 + obs.traits.markup)
 
     def expected_carbon(self, obs):

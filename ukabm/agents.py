@@ -19,6 +19,15 @@ from .observations import PlantView, validate
 AgentBase = mesa.Agent
 
 
+def support_scheme(support, strike, cfd_end, ro_end, year):
+    """See Plant.scheme."""
+    if support == "ro" and year <= ro_end:
+        return "ro"
+    if year <= cfd_end and (support == "cfd" or (support == "ro" and strike > 0)):
+        return "cfd"
+    return None
+
+
 @dataclass
 class Plant:
     pid: int
@@ -51,10 +60,15 @@ class Plant:
     def active(self, year):
         return self.online <= year <= self.retire
 
+    def scheme(self, year):
+        """The support that pays the plant in *year*: "ro", "cfd" or None. A plant on the Renewables
+        Obligation that also has a strike and a CfD end year moves to that CfD when its certificates
+        end (the biomass conversions; config.BIOMASS_CFD)."""
+        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year)
+
     def supported(self, year):
         """True while a CfD or the Renewables Obligation still pays the plant in *year*."""
-        return ((self.support == "cfd" and year <= self.cfd_end)
-                or (self.support == "ro" and year <= self.ro_end))
+        return self.scheme(year) is not None
 
     def cm_share(self, year):
         """Share of the plant under a Capacity Market agreement for delivery *year* (0 to 1)."""
