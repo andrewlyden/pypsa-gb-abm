@@ -571,13 +571,21 @@ reserve; stochastic or rolling dispatch for forecast error).
     before), p05 near outturn in 2023–2025, wholesale gas within 3 % in 2025; but net imports now 8–12
     TWh low in 2023–2025 and gas after redispatch 7–13 % high. A lower requirement (demand-side
     inertia) trades negative hours for better flows; nothing is fitted ([docs/calibration.md](docs/calibration.md)).
-58. **Forecast error, intraday, Balancing Mechanism and imbalance settlement.** Day-ahead forecasts of
-    wind, solar and demand (NESO forecast and outturn data) against which the day-ahead market
-    clears (moved from item 57). Re-clear on updated forecasts
-    (intraday), then NESO balances the residual and network constraints in the BM (the network stage,
-    settled instead of reported); a single imbalance price from the marginal BM actions; parties pay
-    or receive it on their imbalance; BM and reserve costs recovered through BSUoS in retail tariffs.
-    Replaces the battery trading pot. Representative days, to keep run time.
+58. ✅ (coarse) **Forecast error, balancing and imbalance settlement.** Done as a first version
+    (`ukabm/balancing.py`): AR(1) day-ahead forecast errors of demand, wind and solar sized to NESO's
+    reported day-ahead errors (`config.FORECAST_ERROR`, synthetic and seeded; NESO's forecast archive
+    is for the final calibration); the day-ahead market clears on the forecasts, wind and solar
+    offered at each owner's day-ahead position (GenCo decision `da_position`). In real time NESO
+    balances the actual values with the remaining flexibility: committed thermal headroom and OCGT,
+    curtailment, storage (valued at the day's mean price), the implicitly coupled links; offers and
+    bids from the GenCo decision `bm_policy` (rules: cost-reflective); accepted actions paid as bid;
+    one imbalance price, at which wind and solar settle their imbalance. Balancing revenue replaces the
+    battery trading pot. BSUoS (reserve, stability, net balancing spend, constraints) goes into the
+    retail price. The evaluator commits plant on the same forecasts, then dispatches the actual
+    values, so forecast error costs the optimum too. Intraday trading is folded into the one
+    real-time stage. Not yet: intraday as its own market, the network stage settled through the
+    Balancing Mechanism, Balancing Mechanism premiums (rules offer at cost, so imbalance prices are
+    too tame and battery trading revenue low: 2025 stack ~GBP 46k/MW against Modo's 73k).
 59. **Suppliers, forwards and futures, and an emergent PPA market** (reworks item 39; needs items 35
     and 37). Supplier agents with retail books hedge 12–18 months ahead in baseload and peak forward
     products (season, quarter, month), settled financially against day-ahead, and sign PPAs;
@@ -587,7 +595,14 @@ reserve; stochastic or rolling dispatch for forecast error).
 60. **Half-hourly resolution** (optional). GB settles in 30-minute periods; the market, storage
     dispatch and forecasts at half-hourly resolution, if items 57–58 show the hourly step matters.
 
-61. **Interconnector capacity markets.** Since 2021 Great Britain is outside EU day-ahead market
+61. ✅ (coarse) **Interconnector capacity markets.** Built as a first version: one
+    `InterconnectorTrader` agent per explicitly allocated link (FR, BE, NL, DK1, DE) with the decision
+    `ic_nomination` (threshold, share; rules: full capacity when the forecast spread beats the £12
+    trading cost), flows fixed before the day-ahead auction; NO2 and SEM coupled; scenario
+    `interconnector_allocation: coupled` recouples every link. 2025: negative-price hours 75 → 182
+    (outturn 244), imports 37 → 41.5 TWh (44); decoupling costs ~£0.12bn/yr. Not yet: long-term
+    capacity products, capacity prices and cap-and-floor rents, neighbours' prices responding.
+    Original scope: Since 2021 Great Britain is outside EU day-ahead market
     coupling. Capacity on the links to France, Belgium, the Netherlands and Denmark is sold in explicit
     auctions (long-term, and day-ahead auctions that close before the power auctions), so traders fix
     flows on a forecast of the price spread; the Norwegian and Irish links stay implicitly coupled.
