@@ -193,6 +193,9 @@ def fom_kw(tech: str, online: int | None = None) -> float:
 # November 2026: the 2025 fleet is 6.4 GW (DUKES 2026 Table 5.16), not 5 GW, and wind and solar 51.5 GW,
 # not 48.5 GW; the pots are re-based so that revenue per MW on the 2025 fleet is unchanged
 # (GBP 20k/MW ancillary: 128m on 6.4 GW; GBP 38.4k/MW trading top-up: 246m on 51.5 GW of VRE).
+# README item 56: by default the ancillary pot is replaced by the reserve and response market
+# (scenario key `ancillary`: "market", the default, or "pot" for this fixed pot). The trading pot
+# stays until intraday and the Balancing Mechanism are modelled (item 58).
 BATTERY_ANCILLARY_POT = 128e6            # GBP/yr
 BATTERY_TRADING_PER_MW_VRE = 4780.0      # GBP/yr per MW of wind + solar capacity
 BATTERY_FLEET_FLOOR_MW = 6400.0          # 2025 fleet in INITIAL_FLEET_MW
@@ -209,6 +212,15 @@ BATTERY_FLEET_FLOOR_MW = 6400.0          # 2025 fleet in INITIAL_FLEET_MW
 # Storage needs `hours` of stored energy behind each MW it holds. Reserve not held costs
 # `shortfall_cost` per MWh, so a fleet that cannot meet it is costed rather than infeasible.
 # A scenario can override any key with `reserve: {...}`; `scale` multiplies the three sizes (0 = off).
+# Holding cost (GBP per MW held per hour, README item 56): the resource cost of keeping a MW of headroom
+# available (cycling degradation of storage; part-load efficiency loss and readiness of thermal plant).
+# It is charged on both sides of the gap: in the optimum and the evaluator on every MW held, and in
+# the agents' reserve and response market, where it is each provider's offer price. Storage: GBP 3,
+# the low end of Dynamic Containment clearing prices once batteries saturated the service (~GBP 3-5/MW/h,
+# Modo Energy, 2023), which also include the arbitrage the battery forgoes; that opportunity cost is
+# not part of the holding cost here, because the agents' market holds reserve on headroom left after
+# the energy market. Thermal plant: GBP 4 (assumption; NESO publishes no comparable clearing price
+# for reserve on part-loaded plant). A technology not listed holds at the "default" cost.
 RESERVE = dict(
     response_mw=1800.0,
     vre_share=0.10,
@@ -217,7 +229,14 @@ RESERVE = dict(
     shortfall_cost=1000.0,
     generators=("ccgt", "ocgt", "gas_ccs", "h2_turbine", "biomass", "hydro"),
     storage=("battery", "pumped_hydro"),
+    holding_cost={"battery": 3.0, "pumped_hydro": 3.0, "default": 4.0},
 )
+
+
+def holding_cost(settings: dict, tech: str) -> float:
+    """Cost (GBP/MW/h) of holding a MW of reserve or response on *tech*, from RESERVE-style settings."""
+    hc = settings.get("holding_cost", {}) or {}
+    return float(hc.get(tech, hc.get("default", 0.0)))
 VRE_TECHS = {"wind_onshore", "wind_offshore", "solar"}
 # Column of the hourly profile table that gives each technology's capacity-factor shape.
 VRE_PROFILE = {"wind_onshore": "wind_onshore_cf", "wind_offshore": "wind_offshore_cf", "solar": "solar_cf"}

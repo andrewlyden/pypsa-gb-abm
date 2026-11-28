@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from .config import (capex_kw, fom_kw, CFD_TARGET_GW, PLANNER_EXTREME_DAYS, TECHS, STORAGE_TECHS, VRE_TECHS, SOCIAL_DISCOUNT_RATE,
-                     PLANNER_BUILD_MW_PER_YEAR, RESERVE)
+                     PLANNER_BUILD_MW_PER_YEAR, RESERVE, holding_cost)
 from .costs import COMPONENTS, Unit, crf, fixed_costs, variable_cost
 
 log = logging.getLogger(__name__)
@@ -134,6 +134,19 @@ def _add_reserve(n, s):
     ns = len(n.snapshots)
     load = n.loads_t.p_set.sum(axis=1).values if len(n.loads) else np.zeros(ns)
 
+    w = n.snapshot_weightings.objective.values.astype(float)
+    if len(n.investment_periods):
+        w = w * n.investment_period_weightings.objective.reindex(n.snapshots.get_level_values(0)).values
+    cost = 0
+
+    def hold(var, names):
+        """Holding cost (README item 56) of reserve variable *var* over *names*, weighted to the objective."""
+        c = np.array([holding_cost(s, n.generators.carrier.get(x, None) or n.storage_units.carrier.get(x, None))
+                      for x in names])
+        if not c.any():
+            return 0
+        return (var * var.lower.copy(data=w[:, None] * c[None, :])).sum()
+
     held = 0
     held_storage_response = 0
     if len(gens):
@@ -151,6 +164,7 @@ def _add_reserve(n, s):
             m.add_constraints(r.sel(name=ex) + p.sel(name=ex) - f * m["Generator-p_nom"].sel(name=ex) <= 0,
                               name="Generator-reserve-headroom-ext")
         held = r.sum("name")
+        cost = cost + hold(r, list(gens))
     if len(stor):
         pdis = m["StorageUnit-p_dispatch"].sel(name=list(stor))
         psto = m["StorageUnit-p_store"].sel(name=list(stor))
@@ -172,12 +186,9 @@ def _add_reserve(n, s):
         m.add_constraints(s["hours"] * (rf + rr) - soc <= 0, name="StorageUnit-reserve-energy")
         held = held + rr.sum("name")
         held_storage_response = rf.sum("name")
+        cost = cost + hold(rf, list(stor)) + hold(rr, list(stor))
 
     # requirements, each with a penalised shortfall
-    w = n.snapshot_weightings.objective.values.astype(float)
-    if len(n.investment_periods):
-        w = w * n.investment_period_weightings.objective.reindex(n.snapshots.get_level_values(0)).values
-    cost = 0
     if s["response_mw"] > 0:
         short = m.add_variables(lower=_zeros(snap), name="Reserve-response-shortfall")
         m.add_constraints(held_storage_response + short >= snap.copy(data=np.full(ns, s["response_mw"])),
@@ -196,6 +207,18 @@ def _add_reserve(n, s):
         m.add_constraints(lhs + short >= snap.copy(data=req), name="Reserve-reserve")
         cost = cost + (short * snap.copy(data=w * s["shortfall_cost"])).sum()
     m.add_objective(m.objective.expression + cost, overwrite=True)
+
+
+def _holding_cost(n, s, weights) -> float:
+    """Cost of the reserve and response held over the solved snapshots, GBP (weighted to the year)."""
+    tot = 0.0
+    for k, comp in (("Generator-reserve", n.generators), ("StorageUnit-response", n.storage_units),
+                    ("StorageUnit-reserve", n.storage_units)):
+        if k in n.model.variables:
+            sol = n.model[k].solution
+            c = np.array([holding_cost(s, comp.carrier[x]) for x in sol.coords["name"].values])
+            tot += float((sol.values * c[None, :] * np.asarray(weights).reshape(-1, 1)).sum())
+    return tot
 
 
 def _shortfall_mwh(n, weights) -> float:
@@ -280,6 +303,7 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     shed = float(gp["shed"].sum()) * w
     # reserve not held is costed with unserved energy (it is a reliability shortfall)
     c["unserved"] = shed * model.policy.voll + (short * rs["shortfall_cost"] if rs else 0.0)
+    c["fuel"] += _holding_cost(n, rs, w) if rs else 0.0     # holding reserve, as in the agents' market
     return {"costs": c, "gen": gen, "unserved_mwh": shed, "emissions_t": em, "reserve_shortfall_mwh": short}
 
 

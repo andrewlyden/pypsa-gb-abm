@@ -19,7 +19,8 @@ def _fleet(batt_mw, vre_mw):
 
 
 def test_battery_services_saturate_with_fleet_and_grow_with_vre():
-    f = GBMarketModel.battery_services_per_mw
+    # the fixed ancillary pot (scenario ancillary "pot"; the default is the reserve and response market)
+    f = GBMarketModel({"ancillary": "pot"}, end=2025, network_every=0).battery_services_per_mw
     s10, s20 = f(_fleet(10e3, 50e3)), f(_fleet(20e3, 50e3))
     assert np.isclose(s10, 2 * s20)                         # pots shared: per-MW halves when fleet doubles
     assert f(_fleet(10e3, 100e3)) > s10                     # trading pot grows with wind + solar

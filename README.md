@@ -542,6 +542,51 @@ last only to keep the numbering stable.*
     limited foresight and imitation, behind the item 1 interface, as the baseline that Q-learning and
     LLM agents are compared with. Before items 24 and 25.
 
+*G. Short-run markets (the GB trading sequence)*
+
+GB trades electricity in a sequence of markets: long-term contracts (CfD, CM, RO, bilateral PPAs),
+forwards and futures (OTC and exchange, months to ~3 years ahead), day-ahead auctions (EPEX hourly and
+half-hourly, N2EX), intraday auctions and continuous trading to gate closure, the Balancing Mechanism
+with imbalance settlement (single cash-out price per half hour), and NESO's response and reserve
+services (Dynamic Containment, Moderation and Regulation; Balancing, Quick and Slow Reserve). The model
+has the long-term contracts and one hourly day-ahead clearing with perfect foresight; the rest is
+stood in for by battery revenue pots. Each market changes the gap only through what is built or how
+it runs, so the items below add what makes them matter (a real requirement, forecast error,
+inflexibility, hedging demand) along with the market. Run 1 must face the same conditions (item 9 for
+reserve; stochastic or rolling dispatch for forecast error).
+
+56. ✅ **Reserve and response market.** Done: hourly holding auctions for the item 9 requirement in the
+    agents' world (`GBMarketModel.ancillary_market`, `market.clear_holding`). Response (1.8 GW) is
+    auctioned before the energy market on storage ratings, and that capacity does not arbitrage;
+    reserve (10 % of available wind and solar) after it, on thermal and storage headroom. Providers
+    offer at their holding cost (`config.RESERVE["holding_cost"]`: storage £3/MW/h, the low end of
+    Dynamic Containment prices after saturation; thermal £4), the price is the marginal offer, and a
+    shortfall clears at £1,000/MWh and is costed with unserved energy. The holding cost is a resource
+    cost on both sides of the gap (the optimum and the evaluator pay it too). Replaces the fixed
+    £128m/yr ancillary pot (scenario `ancillary: "pot"` keeps it); firms expect last year's net
+    margin in the market, which is near zero while the storage fleet exceeds the requirement, so
+    response and reserve no longer drive battery investment unless they are scarce. The trading pot
+    (intraday/BM) stays until item 58.
+57. **Forecast error and plant inflexibility.** Day-ahead forecasts of wind, solar and demand
+    (NESO forecast and outturn data) against which the day-ahead market clears; minimum stable
+    generation and start-up costs for thermal plant (a unit-commitment heuristic or a small MILP on
+    representative days); must-run behaviour that produces negative prices (the back-cast has none
+    against 33–248 hours a year in outturn, `results/backcast.md`). Needed before item 58 means
+    anything: without error and inflexibility, intraday and balancing collapse into day-ahead.
+58. **Intraday, Balancing Mechanism and imbalance settlement.** Re-clear on updated forecasts
+    (intraday), then NESO balances the residual and network constraints in the BM (the network stage,
+    settled instead of reported); a single imbalance price from the marginal BM actions; parties pay
+    or receive it on their imbalance; BM and reserve costs recovered through BSUoS in retail tariffs.
+    Replaces the battery trading pot. Representative days, to keep run time.
+59. **Suppliers, forwards and futures, and an emergent PPA market** (reworks item 39; needs items 35
+    and 37). Supplier agents with retail books hedge 12–18 months ahead in baseload and peak forward
+    products (season, quarter, month), settled financially against day-ahead, and sign PPAs;
+    generators sell forward and take PPAs to lower their cost of capital. Forward prices = expected
+    spot plus a risk premium that clears hedging demand and supply. The PPA price and volume emerge,
+    replacing the assumed 10 % discount and fixing review finding B2 (PPA revenue settled).
+60. **Half-hourly resolution** (optional). GB settles in 30-minute periods; the market, storage
+    dispatch and forecasts at half-hourly resolution, if items 57–58 show the hourly step matters.
+
 *Decided by the maintainer (26 Nov 2026)*: the government agent gets several objectives, compared as
 levers (items 2, 6); the optimum becomes multi-energy with heat and hydrogen (items 14–15); validation
 extends to auction back-casts and weather years (items 16–17), not yet to 2020–24 operation back-casts;

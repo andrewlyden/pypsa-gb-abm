@@ -58,7 +58,11 @@ design and its history.
    are curtailed exactly when the GB price is above the bid). Foreign prices = existing-CCGT SRMC ×
    market level × the observed 2024 hourly price shape of that neighbour.
 4. Settlement per plant: energy, CfD difference (strike – price), RO, CM; emissions; gas burn. Batteries
-   also earn `battery_services_per_mw`: ancillary and intraday/BM trading pots shared across the fleet.
+   also earn `battery_trading_per_mw`: an intraday/BM trading pot shared across the fleet.
+   Reserve and response market (item 56, `ancillary_market`): response is auctioned before the energy
+   market on storage ratings (`response_held`; that capacity does not arbitrage), reserve after it on
+   the headroom left; uniform price, offers at holding cost, shortfall at £1,000/MWh. Payments go to
+   each plant's profit net of its holding cost; holding cost and shortfall enter the system cost.
    The same function enters battery investment NPVs and CM bids, at the expected fleet size.
 5. Every *k* years: network stage (`network_stage`). 96 hours stratified by wind CF. Each plant's market
    schedule can be turned down at its BM bid (`bm_bids`: thermal SRMC, −ROC, −CfD top-up, nuclear −£300)
@@ -227,7 +231,8 @@ Full run (3 seeds, to 2050) pending; slow test `tests/test_convergence.py` (`UKA
   `StorageUnit-reserve` variables (assets picked by `carrier`), headroom constraints (reserve plus
   output within available capacity, inactive assets masked per investment period with
   `n.get_active_assets`), an hour of stored energy behind storage response, and two hourly balance
-  constraints, `Reserve-response` and `Reserve-reserve`, each with a shortfall variable costed in the
+  constraints, `Reserve-response` and `Reserve-reserve`, each with a shortfall variable, and a holding
+  cost per MW held (`config.RESERVE["holding_cost"]`, item 56); shortfall and holding are costed in the
   objective at the snapshot × period weights. Settings: `planner.reserve_settings(model)`, from
   `config.RESERVE` and the scenario key `reserve`.
 * `GBMarketModel.system_cost` records the realised cost every year (`syscost_*_bn` columns).

@@ -21,14 +21,14 @@ import pandas as pd
 from .agents import GenCo, Plant
 from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
-                     BATTERY_FLEET_FLOOR_MW)
+                     BATTERY_FLEET_FLOOR_MW, holding_cost)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
 from . import drivers as fes_drivers
 from .institutions import CFD_TECHS, SystemOperator, make_government
 from .observations import MarketInfo, Observation, Outcome, PlantView, Traits
-from .market import Block, clear as _clear, merit_order, scarcity_markup, storage_arbitrage
+from .market import Block, clear as _clear, clear_holding, merit_order, scarcity_markup, storage_arbitrage
 from .scenarios import IDEAL_TRAITS, validate as validate_scenario
 from .multienergy import HeatModule, GasNetworkModule, EVModule, HydrogenModule
 from . import network as netmod
@@ -168,6 +168,12 @@ class GBMarketModel(ModelBase):
         # scarcity mark-up in market clearing: True = the empirical stepped curve (config.SCARCITY_STEPS),
         # "ordc" = the earlier VoLL x LoLP formula, False = none
         self.scarcity_mode = self.scenario.get("scarcity_adder", True)
+        self.ancillary_mode = self.scenario.get("ancillary", "market")   # README item 56
+        if self.ancillary_mode not in ("market", "pot"):
+            raise ValueError(f"scenario ancillary must be 'market' or 'pot', not {self.ancillary_mode!r}")
+        # the battery fleet's net margin (GBP/yr) in the reserve and response market last year, which
+        # firms expect to share again (adaptive); none before the first market year
+        self.ancillary_net_battery = 0.0
         self.scarcity_on = bool(self.scarcity_mode)
         self.cfd_last = dict(awarded_mw=0.0, budget_gbp=np.nan)
         self.plants: list[Plant] = []
@@ -567,8 +573,9 @@ class GBMarketModel(ModelBase):
         stor = {}
         net_st = np.zeros(self.H)
         flex = base + heat + ev + h2 + x_max
+        resp = self.response_held(plants)       # MW of each storage technology held for response (item 56)
         for tech, hrs in STORAGE_TECHS.items():
-            mw = sum(p.mw for p in plants if p.tech == tech)
+            mw = sum(p.mw for p in plants if p.tech == tech) - resp.get(tech, 0.0)
             k = STORAGE_TRANCHES.get(tech, 1)
             for _ in range(k if mw > 0 else 0):
                 pk, _, _ = clear(flex - net_st, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
@@ -604,6 +611,7 @@ class GBMarketModel(ModelBase):
     # ------------------------------------------------------------ settlement
     def settle(self, year, plants, res):
         price = res["price"]
+        anc = res.get("ancillary")
         pmap = {p.pid: p for p in plants}
         acc = []
         cfd_cost = ro_cost = cm_cost = 0.0
@@ -631,6 +639,8 @@ class GBMarketModel(ModelBase):
                 roc = self.policy.ro_value * RO_BANDS.get(p.tech, 1.0) * e
                 extra += roc
                 ro_cost += roc
+            if anc is not None and p.pid in anc["revenue"]:     # reserve held on headroom, net of its cost
+                extra += anc["revenue"][p.pid] - anc["cost"][p.pid]
             cm = p.cm_payment_price(year) * 1000 * p.mw * t.derating
             cm_cost += cm
             profit = rev + extra + cm - var - fom_kw(p.tech, p.online) * 1000 * p.mw
@@ -641,22 +651,30 @@ class GBMarketModel(ModelBase):
                 em += fuel_mwh * t.co2_t_per_mwh_fuel
                 if t.fuel == "gas":
                     gas_burn += fuel_mwh
-        batt = dict(arbitrage=0.0, services=0.0, cm=0.0)   # GBP/MW/yr, battery fleet average
+        batt = dict(arbitrage=0.0, services=0.0, cm=0.0, holding=0.0)   # GBP/MW/yr, battery fleet average
         for tech, net in res["storage"].items():
             sp = [p for p in plants if p.tech == tech]
             tot = sum(p.mw for p in sp)
             rev = float((price * net).sum()) - TECHS[tech].vom * float(np.clip(net, 0, None).sum())
-            svc = self.battery_services_per_mw(plants) if tech == "battery" else 0.0
-            cm_t = 0.0
+            if anc is None:
+                svc = self.battery_services_per_mw(plants) if tech == "battery" else 0.0
+            else:          # trading pot (batteries) + this year's reserve and response market
+                svc = self.battery_trading_per_mw(plants) if tech == "battery" else 0.0
+            cm_t = anc_rev = anc_cost = 0.0
             for p in sp:
                 rev_p = rev * p.mw / tot + svc * p.mw
+                if anc is not None:
+                    rev_p += anc["revenue"].get(p.pid, 0.0) - anc["cost"].get(p.pid, 0.0)
+                    anc_rev += anc["revenue"].get(p.pid, 0.0)
+                    anc_cost += anc["cost"].get(p.pid, 0.0)
                 cm = p.cm_payment_price(year) * 1000 * p.mw * TECHS[tech].derating
                 cm_cost += cm
                 cm_t += cm
                 acc.append((p, rev_p + cm - fom_kw(tech, p.online) * 1000 * p.mw, cm))
             gen_by_tech[tech] = float(np.clip(net, 0, None).sum())
             if tech == "battery" and tot > 0:
-                batt = dict(arbitrage=rev / tot, services=svc, cm=cm_t / tot)
+                batt = dict(arbitrage=rev / tot, services=svc + anc_rev / tot, cm=cm_t / tot,
+                            holding=anc_cost / tot)
         for p, profit, cm in acc:
             p.history.append((year, profit))
             p.energy_history.append((year, profit - cm))
@@ -683,18 +701,116 @@ class GBMarketModel(ModelBase):
         for tech, net in res["storage"].items():
             c["fuel"] += TECHS[tech].vom * float(np.clip(net, 0, None).sum())
         c["unserved"] = float(res["unserved"].sum()) * self.policy.voll
+        anc = res.get("ancillary")
+        if anc is not None:    # as in the evaluator: holding cost with variable costs, shortfall as unserved
+            c["fuel"] += sum(anc["cost"].values())
+            c["unserved"] += anc["short_mwh"] * anc["shortfall_cost"]
         c["h2_value"] = -float(np.sum(res["h2"])) * self.h2.wtp()
         return c
 
+    def battery_services_per_mw(self, plants, extra_mw=0.0):
+        """Battery revenue (GBP/MW/yr) beyond the hourly day-ahead arbitrage, as firms expect it for the
+        battery fleet of *plants* plus *extra_mw* (a candidate project): the intraday/BM trading pot
+        (battery_trading_per_mw) plus ancillary services. Ancillary: with the reserve and response
+        market (scenario ancillary "market", the default) the fleet's net margin in that market last
+        year, shared over the expected fleet; with ancillary "pot" the fixed pot (config.BATTERY_*).
+        The fleet is floored at its 2025 size."""
+        fleet = max(sum(p.mw for p in plants if p.tech == "battery") + extra_mw, BATTERY_FLEET_FLOOR_MW)
+        anc = BATTERY_ANCILLARY_POT if self.ancillary_mode == "pot" else self.ancillary_net_battery
+        return self.battery_trading_per_mw(plants, extra_mw) + anc / fleet
+
     @staticmethod
-    def battery_services_per_mw(plants, extra_mw=0.0):
-        """Battery revenue (GBP/MW/yr) from ancillary services and intraday/BM trading that the hourly
-        day-ahead clearing does not capture: two pots (config.BATTERY_*) shared across the battery fleet
-        of *plants* plus *extra_mw* (a candidate project). The fleet is floored at its 2025 size."""
+    def battery_trading_per_mw(plants, extra_mw=0.0):
+        """Intraday and Balancing Mechanism trading revenue (GBP/MW/yr) the hourly day-ahead clearing
+        does not see: a pot proportional to wind and solar capacity (config.BATTERY_TRADING_PER_MW_VRE),
+        shared across the battery fleet of *plants* plus *extra_mw*, floored at its 2025 size."""
         fleet = sum(p.mw for p in plants if p.tech == "battery") + extra_mw
         vre = sum(p.mw for p in plants if p.tech in VRE_TECHS)
-        pot = BATTERY_ANCILLARY_POT + BATTERY_TRADING_PER_MW_VRE * vre
-        return pot / max(fleet, BATTERY_FLEET_FLOOR_MW)
+        return BATTERY_TRADING_PER_MW_VRE * vre / max(fleet, BATTERY_FLEET_FLOOR_MW)
+
+    # ------------------------------------------------ reserve and response market (README item 56)
+    def reserve_settings(self):
+        """config.RESERVE with the scenario's overrides (None when the requirement is switched off)."""
+        from .planner import reserve_settings
+        return reserve_settings(self)
+
+    def response_held(self, plants):
+        """MW of each storage technology held for frequency response, which the energy market cannot use
+        (README item 56). Response is auctioned before the energy market, as NESO's response auctions
+        run day-ahead; storage offers its full rating at its holding cost, so the cheapest storage
+        holds it, sharing pro rata at equal cost. Empty when the market is off."""
+        s = self.reserve_settings() if self.ancillary_mode == "market" else None
+        if s is None or s["response_mw"] <= 0:
+            return {}
+        sto = [p for p in plants if p.tech in s["storage"] and p.mw > 0]
+        if not sto:
+            return {}
+        _, held, _ = clear_holding(np.array([s["response_mw"]]),
+                                   [Block(p.pid, holding_cost(s, p.tech), p.mw) for p in sto], s["shortfall_cost"])
+        out = {}
+        for k, p in enumerate(sto):
+            out[p.tech] = out.get(p.tech, 0.0) + float(held[0, k])
+        return out
+
+    def ancillary_market(self, year, plants, res):
+        """Hourly reserve and response holding auctions, cleared after the energy market on the headroom
+        it leaves. The requirement is the optimum's (config.RESERVE, README item 9): response on storage,
+        reserve on flexible thermal plant and on the storage headroom left after response. Each
+        provider offers at its holding cost (config.RESERVE['holding_cost']); the price is the marginal
+        offer, or the shortfall cost where the offers run out (uniform price, so a provider earns a
+        margin only when a dearer one, or a shortfall, sets the price). Response is held before the
+        energy market on storage power ratings (response_held; that capacity does not arbitrage);
+        reserve after it, on the headroom left: thermal availability minus output, storage rating minus
+        response held minus net discharge. Storage state of charge is not tracked.
+        Returns None with scenario ancillary "pot" or no requirement."""
+        s = self.reserve_settings() if self.ancillary_mode == "market" else None
+        if s is None:
+            return None
+        H = self.H
+        pmap = {p.pid: p for p in plants}
+        gen_head, vre = {}, np.zeros(H)
+        for j, b in enumerate(res["blocks"]):
+            if b.key <= 0 or b.key not in pmap:
+                continue
+            tech = pmap[b.key].tech
+            avail = np.broadcast_to(b.avail, (H,))
+            if tech in s["generators"]:
+                gen_head[b.key] = np.clip(avail - res["disp"][:, j], 0.0, None)
+            elif tech in VRE_TECHS:
+                vre = vre + avail
+        sto = [p for p in plants if p.tech in s["storage"] and p.mw > 0]
+        hc = {pid: holding_cost(s, pmap[pid].tech) for pid in list(gen_head) + [p.pid for p in sto]}
+        # response, held before the energy market on storage ratings (the same clearing as response_held)
+        ids_f = [p.pid for p in sto]
+        pf, held_f, short_f = clear_holding(np.full(H, s["response_mw"]),
+                                            [Block(p.pid, hc[p.pid], p.mw) for p in sto], s["shortfall_cost"])
+        # reserve: thermal headroom, and storage headroom left after response and the energy market.
+        # The energy market dispatched each technology's rating minus response held, pro rata by plant.
+        left = {}
+        for tech in s["storage"]:
+            sp = [(k, p) for k, p in enumerate(sto) if p.tech == tech]
+            tot = sum(p.mw for _, p in sp)
+            net = res["storage"].get(tech, np.zeros(H))
+            for k, p in sp:   # discharging uses headroom; charging can stop, which adds to it
+                left[p.pid] = np.clip(p.mw - held_f[:, k] - net * p.mw / tot, 0.0, None)
+        head_r = {**gen_head, **left}
+        ids_r = list(head_r)
+        load = res["base"] + res["heat"] + res["ev"]
+        req_r = s["vre_share"] * vre + s["load_share"] * load
+        pr, held_r, short_r = clear_holding(req_r, [Block(i, hc[i], head_r[i]) for i in ids_r],
+                                            s["shortfall_cost"])
+        revenue = {i: 0.0 for i in ids_r}
+        cost = {i: 0.0 for i in ids_r}
+        held_tech = {}
+        for price, held, ids in ((pf, held_f, ids_f), (pr, held_r, ids_r)):
+            for k, i in enumerate(ids):
+                mwh = float(held[:, k].sum())
+                revenue[i] += float(price @ held[:, k])
+                cost[i] += hc[i] * mwh
+                held_tech[pmap[i].tech] = held_tech.get(pmap[i].tech, 0.0) + mwh
+        return dict(price_response=pf, price_reserve=pr, short_response=short_f, short_reserve=short_r,
+                    short_mwh=float(short_f.sum() + short_r.sum()), shortfall_cost=s["shortfall_cost"],
+                    requirement_reserve=req_r, revenue=revenue, cost=cost, held_mwh_by_tech=held_tech)
 
     def neso_basis_ci(self, gen, st):
         """Carbon intensity (g/kWh) on NESO's accounting basis: NESO factors for CCGT/OCGT/biomass/
@@ -1071,7 +1187,12 @@ class GBMarketModel(ModelBase):
         plants = self.active(y)
         n_before = len(self.plants)
         res = self.run_market(y, plants)
+        res["ancillary"] = self.ancillary_market(y, plants, res)
         st = self.settle(y, plants, res)
+        anc = res["ancillary"]
+        if anc is not None:
+            self.ancillary_net_battery = sum(anc["revenue"][p.pid] - anc["cost"][p.pid]
+                                             for p in plants if p.tech == "battery" and p.pid in anc["revenue"])
         self._learn(y, plants)
         sc = self.system_cost(y, plants, res)
         price = res["price"]
@@ -1126,8 +1247,17 @@ class GBMarketModel(ModelBase):
         rec["syscost_bn"] = sum(sc.values()) / 1e9
         for k, v in st["battery"].items():   # battery revenue stack, kGBP/MW/yr (fleet average)
             rec[f"battery_{k}_k_per_mw"] = v / 1e3
-        # services pots paid to batteries (system cost; not yet passed to retail prices or the levy)
+        # services paid to batteries (not yet passed to retail prices or the levy)
         rec["battery_services_bn"] = st["battery"]["services"] * sum(p.mw for p in plants if p.tech == "battery") / 1e9
+        anc = res["ancillary"]
+        if anc is not None:   # reserve and response market (README item 56)
+            rec["response_price_mean"] = float(anc["price_response"].mean())
+            rec["reserve_price_mean"] = float(anc["price_reserve"].mean())
+            rec["reserve_short_gwh"] = anc["short_mwh"] / 1e3
+            rec["ancillary_payments_bn"] = sum(anc["revenue"].values()) / 1e9
+            rec["ancillary_holding_cost_bn"] = sum(anc["cost"].values()) / 1e9
+            for tech, v in anc["held_mwh_by_tech"].items():
+                rec[f"ancillary_held_{tech}_gw"] = v / self.H / 1e3     # mean GW held
         for tech in TECHS:
             rec[f"cap_{tech}"] = sum(p.mw for p in plants if p.tech == tech) / 1e3
             rec[f"gen_{tech}"] = gen.get(tech, 0.0) / 1e6
