@@ -296,6 +296,25 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     w = model.H / len(hours)
     units = [u for u in units if u.active(year)]
     flex = bool(getattr(model, "inflexibility", False))      # unit commitment and inertia (README item 57)
+    # README item 58: with forecast error the plant is committed on the day-ahead forecasts the agents
+    # see, then dispatched on the actual values with that commitment (two stages, below)
+    fe = model._forecast_errors(year) if (flex and getattr(model, "balancing_on", False)) else None
+    if fe is None:
+        return _evaluate_stage(model, year, units, load, hours, w, flex)
+    vre_err = {"wind_onshore": fe["wind"][hours], "wind_offshore": fe["wind"][hours], "solar": fe["solar"][hours]}
+    load_fc = np.asarray(load, dtype=float).copy()
+    load_fc[hours] = load_fc[hours] + fe["demand"][hours]
+    day_ahead = _evaluate_stage(model, year, units, load_fc, hours, w, flex, vre_err=vre_err)
+    out = _evaluate_stage(model, year, units, load, hours, w, flex, status=day_ahead["status"])
+    out["costs"]["fuel"] += day_ahead["start_cost"]         # starts are decided day-ahead
+    return out
+
+
+def _evaluate_stage(model, year, units, load, hours, w, flex, vre_err=None, status=None) -> dict:
+    """One least-cost dispatch for evaluate(). *vre_err*: forecast errors added to wind and solar
+    availability (the day-ahead stage). *status*: committed share of each committable generator by hour,
+    fixed (the real-time stage: no unit commitment or inertia constraint, which the commitment met)."""
+    import pypsa
     n = pypsa.Network()
     n.set_snapshots(pd.RangeIndex(len(hours)))
     # objective and generator energy scale with the sampling weight; storage steps one hour per snapshot
@@ -315,11 +334,19 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
             u = Unit(tech, mw, online, year, eff, av)
             mc = model.srmc(tech, year, efficiency=eff)
             uc = {}
-            if flex and (tech in INFLEXIBILITY["min_stable"] or tech in INFLEXIBILITY["start_cost"]):
+            pmax = _avail(model, u, hours)
+            if vre_err is not None and tech in vre_err:
+                pmax = np.clip(pmax + vre_err[tech], 0.0, 1.0)
+            committable = flex and (tech in INFLEXIBILITY["min_stable"] or tech in INFLEXIBILITY["start_cost"])
+            if committable and status is None:
                 # README item 57: the same minimum stable output and start costs as the agents' market
                 uc = dict(committable=True, p_min_pu=INFLEXIBILITY["min_stable"].get(tech, 0.0),
                           start_up_cost=INFLEXIBILITY["start_cost"].get(tech, 0.0) * mw)
-            n.add("Generator", name, bus="GB", carrier=tech, p_nom=mw, p_max_pu=_avail(model, u, hours),
+            elif committable and name in status and tech != "ocgt":   # committed day-ahead (OCGT is fast)
+                on = np.clip(status[name], 0.0, 1.0)
+                uc = dict(p_min_pu=INFLEXIBILITY["min_stable"].get(tech, 0.0) * on)
+                pmax = np.minimum(pmax, on)
+            n.add("Generator", name, bus="GB", carrier=tech, p_nom=mw, p_max_pu=pmax,
                   marginal_cost=mc, **uc)
         info[name] = (tech, eff)
     trade = {}
@@ -336,13 +363,14 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
         def extra(n_, s_):
             if rs:
                 _add_reserve(n_, rs)
-            if flex:
+            if uc_stage:
                 _add_inertia(n_, model, year)
-        status, cond = n.optimize(solver_name="highs", solver_options=HIGHS_OPTIONS, progress=False,
-                                  extra_functionality=extra if (rs or flex) else None,
-                                  linearized_unit_commitment=flex)
-    if status != "ok":
-        raise RuntimeError(f"evaluator dispatch failed in {year}: {status} {cond}")
+        uc_stage = flex and status is None
+        ok, cond = n.optimize(solver_name="highs", solver_options=HIGHS_OPTIONS, progress=False,
+                              extra_functionality=extra if (rs or uc_stage) else None,
+                              linearized_unit_commitment=uc_stage)
+    if ok != "ok":
+        raise RuntimeError(f"evaluator dispatch failed in {year}: {ok} {cond}")
     short = _shortfall_mwh(n, w) if rs else 0.0
     gp, sp = n.generators_t.p, n.storage_units_t.p
     c = dict.fromkeys(COMPONENTS, 0.0)
@@ -373,8 +401,15 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     # reserve not held is costed with unserved energy (it is a reliability shortfall)
     c["unserved"] = shed * model.policy.voll + (short * rs["shortfall_cost"] if rs else 0.0)
     c["fuel"] += _holding_cost(n, rs, w) if rs else 0.0     # holding reserve, as in the agents' market
-    c["fuel"] += _start_cost(n, w) if flex else 0.0         # starts (README item 57)
-    return {"costs": c, "gen": gen, "unserved_mwh": shed, "emissions_t": em, "reserve_shortfall_mwh": short}
+    starts = _start_cost(n, w) if uc_stage else 0.0         # starts (README item 57)
+    committed = {}
+    if uc_stage and "Generator-status" in n.model.variables:
+        sol = n.model["Generator-status"].solution
+        committed = {g: sol.sel(name=g).values for g in sol.coords["name"].values}
+    if vre_err is None:          # a real-time or single-stage dispatch counts its own starts, if any
+        c["fuel"] += starts
+    return {"costs": c, "gen": gen, "unserved_mwh": shed, "emissions_t": em, "reserve_shortfall_mwh": short,
+            "status": committed, "start_cost": starts}
 
 
 # ----------------------------------------------------------------------------------------- planner

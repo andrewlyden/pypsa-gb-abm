@@ -1165,7 +1165,11 @@ class GBMarketModel(ModelBase):
             tech = pmap[b.key].tech
             avail = np.broadcast_to(b.avail, (H,))
             if tech in s["generators"]:
-                gen_head[b.key] = np.clip(avail - res["disp"][:, j], 0.0, None)
+                # committable plant holds reserve only on capacity it has committed (it cannot start in
+                # time otherwise); fast plant (OCGT) and the rest on all of it (README items 57-58)
+                on = getattr(self, "_online_pid", {}).get(b.key) if self.inflexibility and tech != "ocgt" else None
+                cap = avail if on is None else np.minimum(avail, on)
+                gen_head[b.key] = np.clip(cap - res["disp"][:, j], 0.0, None)
             elif tech in VRE_TECHS:
                 vre = vre + avail
         sto = [p for p in plants if p.tech in s["storage"] and p.mw > 0]

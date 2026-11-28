@@ -137,3 +137,15 @@ def test_bsuos_recovers_neso_costs_in_the_retail_price():
     assert cost > 0.5e9
     from ukabm.config import RETAIL_NETWORK_EXCL_BSUOS
     assert RETAIL_NETWORK_EXCL_BSUOS == 58.0       # GBP 70 network less the assumed 2025 BSUoS of 12
+
+
+def test_evaluator_commits_on_the_forecast_then_dispatches_the_actual():
+    from ukabm.planner import evaluate
+    hours = np.arange(24 * 7)
+    two = GBMarketModel(end=2025, network_every=0)
+    one = GBMarketModel({"balancing": False}, end=2025, network_every=0)
+    load = two.demand(2025)[0][: two.H]
+    e2 = evaluate(two, 2025, two.active(2025), load, hours=hours)
+    e1 = evaluate(one, 2025, one.active(2025), load, hours=hours)
+    total = lambda e: sum(e["costs"].values())
+    assert total(e2) >= total(e1) - 1.0         # committing on a forecast cannot be cheaper than on the actual
