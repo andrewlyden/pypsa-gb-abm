@@ -152,6 +152,12 @@ class GenCo(AgentBase):
     def commitment_policy(self, tech: str, year: int) -> dict:
         return self._decide("commitment_policy", tech=tech, year=year)
 
+    def da_position(self, tech: str, year: int) -> dict:
+        return self._decide("da_position", tech=tech, year=year)
+
+    def bm_policy(self, tech: str, year: int) -> dict:
+        return self._decide("bm_policy", tech=tech, year=year)
+
     def cm_bid(self, plant_or_tech, expected_margin_per_kw: float, new: bool) -> float:
         if new:
             return self._decide("cm_bid", tech=plant_or_tech, margin_per_kw=expected_margin_per_kw, new=True)

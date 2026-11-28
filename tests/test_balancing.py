@@ -1,0 +1,84 @@
+"""Forecast error, NESO balancing and imbalance settlement (README roadmap item 58)."""
+import logging
+import warnings
+
+import numpy as np
+import pytest
+
+from ukabm import GBMarketModel, decisions
+from ukabm.balancing import balance, forecast_errors
+from ukabm.config import FORECAST_ERROR
+from ukabm.market import Block
+
+warnings.filterwarnings("ignore")
+logging.disable(logging.INFO)
+
+
+def test_balance_takes_cheapest_offers_when_short_and_highest_bids_when_long():
+    imb = np.array([0.0, 150.0, -150.0, 500.0])
+    offers = [Block(0, 50.0, 100.0), Block(1, 80.0, 100.0)]
+    bids = [Block(0, 40.0, 100.0), Block(1, -20.0, 100.0)]
+    price, up, down, left = balance(imb, offers, bids, cap=6000.0)
+    assert price[1] == 80.0 and np.allclose(up[1], [100, 50])        # the marginal offer sets the price
+    assert price[2] == -20.0 and np.allclose(down[2], [100, 50])     # highest bid first; marginal bid
+    assert price[3] == 6000.0 and left[3] == pytest.approx(300.0)    # flexibility exhausted
+    assert np.allclose(up[0], 0) and np.allclose(down[0], 0)
+
+
+def test_forecast_errors_have_the_set_size_and_persistence():
+    rng = np.random.default_rng(0)
+    solar = np.tile(np.r_[np.zeros(6), np.ones(12), np.zeros(6)], 365)
+    fe = forecast_errors(8760, rng, solar, FORECAST_ERROR)
+    assert fe["demand"].std() == pytest.approx(FORECAST_ERROR["demand_sd_mw"], rel=0.2)
+    assert fe["wind"].std() == pytest.approx(FORECAST_ERROR["wind_sd_cf"], rel=0.2)
+    assert np.corrcoef(fe["wind"][:-1], fe["wind"][1:])[0, 1] == pytest.approx(FORECAST_ERROR["autocorrelation"], abs=0.05)
+    assert (fe["solar"][solar == 0] == 0).all()
+
+
+@pytest.fixture(scope="module")
+def year2025():
+    m = GBMarketModel(end=2025, network_every=0)
+    plants = m.active(2025)
+    return m, plants, m.run_market(2025, plants)
+
+
+def test_real_time_balances_and_settles_imbalances(year2025):
+    m, plants, res = year2025
+    bal = res["balancing"]
+    assert bal is not None and bal["unserved"].sum() < 1e3
+    # wind and solar pay or receive the imbalance price on output minus their day-ahead position
+    vre = [p for p in plants if p.tech in ("wind_onshore", "wind_offshore", "solar")]
+    assert all(p.pid in bal["vre_imbalance"] for p in vre)
+    # the forecast market an investor sees has no forecast error and no balancing stage
+    exp = m.run_market(2025, plants, expected=True)
+    assert exp["balancing"] is None
+    off = GBMarketModel({"balancing": False}, end=2025, network_every=0)
+    assert np.allclose(exp["price"], off.run_market(2025, off.active(2025))["price"])
+
+
+def test_storage_earns_in_balancing(year2025):
+    m, plants, res = year2025
+    st = m.settle(2025, plants, res)
+    assert m.bm_net_battery > 0          # buys low and sells high against the day's value
+
+
+class ShortPositions(decisions.ExpectationBids):
+    """Wind and solar owners who sell 20 % below their forecast day-ahead."""
+    name = "short_positions"
+
+    def da_position(self, obs):
+        return {"bias": -0.2}
+
+
+decisions.register("short_positions", ShortPositions)
+
+
+def test_a_firms_day_ahead_position_is_its_decision(year2025):
+    _, _, res = year2025
+    m = GBMarketModel({"decision_logic": "short_positions"}, end=2025, network_every=0)
+    pl = m.active(2025)
+    r2 = m.run_market(2025, pl)
+    # selling less day-ahead leaves the system long in real time on average
+    assert r2["balancing"]["imbalance"].mean() < res["balancing"]["imbalance"].mean()
+    vol = sum(v[0] for v in r2["balancing"]["vre_imbalance"].values())
+    assert vol > 0                        # wind and solar long against their positions
