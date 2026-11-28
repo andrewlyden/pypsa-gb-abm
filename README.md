@@ -357,7 +357,12 @@ their priority)*
     instead of the model; answers are checked against declared action spaces; `learn(outcome)` gives
     each firm its realised profit once a year. Rules and `expectations` reproduce earlier results
     exactly (`tests/test_observations.py`). Q-learning (24) and LLM (25) agents now plug in here.
-35. **Uncertain futures.** Each seed draws a future the agents do not know in advance: fuel and carbon
+35. **Uncertain futures.** *Coarse first version, Nov 2026:* each seed draws log-normal AR(1)
+    multipliers on the central gas and carbon price paths from 2026 (`config.FUTURE_SHOCKS`, assumed
+    sizes); agents expect the central paths, the model year and the optimum see the draw
+    (`GBMarketModel.realised`), so the optimum has perfect foresight of it and the gap includes the
+    value of foresight. Scenario `uncertain_future`. Still open: demand growth, weather years,
+    policy events, a stochastic planner. Each seed draws a future the agents do not know in advance: fuel and carbon
     price shocks around the central paths, demand growth, weather year (with item 17), and policy
     events. The planner keeps perfect foresight of the drawn future, or plans over the distribution
     (stochastic planner, with item 11). Ensembles then vary the world, not only the agents.
@@ -599,8 +604,16 @@ reserve; stochastic or rolling dispatch for forecast error).
     real-time stage. Not yet: intraday as its own market, the network stage settled through the
     Balancing Mechanism, Balancing Mechanism premiums (rules offer at cost, so imbalance prices are
     too tame and battery trading revenue low: 2025 stack ~GBP 46k/MW against Modo's 73k).
-59. **Suppliers, forwards and futures, and an emergent PPA market** (reworks item 39; needs items 35
-    and 37). Supplier agents with retail books hedge 12–18 months ahead in baseload and peak forward
+59. ✅ (coarse) **Suppliers, forwards and futures, and an emergent PPA market** (reworks item 39).
+    Built as a first version: three stylised `Supplier` agents (`config.SUPPLIERS`) with the decision
+    `hedge_policy` (forward share, PPA share, PPA discount; rules 0.7, 0.15, 0.10); GenCos'
+    `forward_policy` (share of expected unsupported output sold forward; rules 0.5). A year-ahead
+    baseload forward clears each year (price = expected spot x (1 + slope x imbalance of hedging
+    demand over supply), settled financially, zero-sum). The PPA discount and volume come from the
+    suppliers; a firm building on a PPA gets a contracted plant whose output is settled at the PPA
+    price, paid by its supplier (fixes review finding B2). Not yet: season/month and peak products,
+    hedging that changes the cost of capital (item 37), retail books and tariffs, PPAs for existing
+    plant. Original scope (needs items 35 and 37): Supplier agents with retail books hedge 12–18 months ahead in baseload and peak forward
     products (season, quarter, month), settled financially against day-ahead, and sign PPAs;
     generators sell forward and take PPAs to lower their cost of capital. Forward prices = expected
     spot plus a risk premium that clears hedging demand and supply. The PPA price and volume emerge,

@@ -54,11 +54,13 @@ def gap_run(scenario: str = "baseline", seed: int = 42, ideal=(), label: str = "
             annual = m.run()
             years = list(range(start, end + 1, step))
             loads = {y: m.hourly[y]["load"].values for y in years}
-            p = plan(m, loads)
+            with m.realised():         # the optimum foresees the drawn future (README item 35)
+                p = plan(m, loads)
             rows, cap = [], []
             for y in years:
                 fleets = {"planner": list(m.initial_fleet) + p.units, "agents": m.plants}
-                ev = {k: evaluate(m, y, f, loads[y]) for k, f in fleets.items()}
+                with m.realised():
+                    ev = {k: evaluate(m, y, f, loads[y]) for k, f in fleets.items()}
                 realised = {k: annual.loc[y, f"syscost_{k}_bn"] * 1e9 for k in COMPONENTS}
                 for kind, c, extra in (("planner", ev["planner"]["costs"], ev["planner"]),
                                        ("agents_eval", ev["agents"]["costs"], ev["agents"]),

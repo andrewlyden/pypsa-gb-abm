@@ -82,6 +82,14 @@ design and its history.
    one imbalance price, at which wind and solar settle their imbalance. BSUoS (`bsuos`) recovers
    NESO's costs in the retail price. The evaluator commits on the forecasts, then dispatches the
    actual values (two stages).
+   Uncertain futures (item 35): the model year's market, settlement, system cost and network stage
+   run inside `realised()`, where `fuels.price` and `policy.carbon_price` carry the seed's drawn
+   multipliers (`_Realised` wraps them); outside it (forecasts, expectations, investment) they are the
+   central paths. `gap.py` runs the planner and the evaluator inside `realised()`.
+   Suppliers, forwards and PPAs (item 59): `Supplier` agents decide `hedge_policy`; at the end of each
+   year `forward_trade` clears the year-ahead baseload forward against the GenCos' `forward_policy`;
+   `settle_hedges` settles it next year; merchant wind and solar may be built on a PPA on the terms of
+   `ppa_terms` (`sign_ppa`), the PPA settled in `settle`.
 5. Every *k* years: network stage (`network_stage`). 96 hours stratified by wind CF. Each plant's market
    schedule can be turned down at its BM bid (`bm_bids`: thermal SRMC, −ROC, −CfD top-up, nuclear −£300)
    and its headroom turned up at its offer, on the 20-zone network with year-dependent boundary

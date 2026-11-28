@@ -131,6 +131,19 @@ FORECAST_ERROR = dict(demand_sd_mw=750.0, wind_sd_cf=0.06, solar_sd_cf=0.03, aut
 # reserve, stability, balancing and constraint costs over GB demand), so the fixed part excludes an
 # ASSUMED 2025 BSUoS of GBP 12/MWh (NESO's fixed BSUoS tariff was of that order in 2025/26).
 RETAIL_NETWORK_EXCL_BSUOS = 70.0 - 12.0
+# Uncertain futures (README item 35): each seed draws annual multipliers on the central gas and carbon
+# price paths, log-normal AR(1) from `start` (ASSUMPTION: standard deviations of the log and annual
+# autocorrelations; GB gas prices moved by more than a factor of three within 2021-2023). Agents
+# expect the central paths; the realised year and the optimum (perfect foresight) see the draw.
+FUTURE_SHOCKS = dict(start=2026, gas_sd=0.25, gas_rho=0.6, carbon_sd=0.20, carbon_rho=0.7)
+# Suppliers, forwards and PPAs (README item 59). Stylised supplier agents with shares of GB demand; the
+# year-ahead baseload forward price is the expected day-ahead average x (1 + forward_premium_slope x
+# (hedging demand - forward supply) / the larger of the two), an ASSUMED linear clearing rule; PPAs
+# run ppa_years at a fixed price per MWh of output.
+SUPPLIERS = ({"name": "BigSupplier", "share": 0.40, "risk_aversion": 0.2},
+             {"name": "MidSupplier", "share": 0.35, "risk_aversion": 0.1},
+             {"name": "Challenger", "share": 0.25, "risk_aversion": 0.05})
+HEDGING = dict(forward_premium_slope=0.10, ppa_years=15)
 # NESO's cross-border balancing trades (SO-to-SO) on explicitly allocated links: GBP/MWh above the
 # neighbour's price it pays to import more, or below it accepts to export more (ASSUMPTION).
 BM_INTERCONNECTOR_PREMIUM = 20.0
