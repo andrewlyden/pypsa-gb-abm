@@ -120,6 +120,7 @@ class Observation:
     year: int | None = None
     options: tuple = ()              # candidate actions where the action space is a choice
     holding_cost: float | None = None   # GBP/MW/h, the plant's own cost of holding reserve (reserve_offer)
+    ppa: tuple | None = None         # (discount, MWh a year still wanted) of the PPA market (merchant_investment)
 
     def to_dict(self) -> dict:
         """JSON-safe summary: arrays as mean / percentiles, tools and the generator left out."""
@@ -188,6 +189,11 @@ ACTIONS = {
     # README item 61: an interconnector trader's strategy on an explicitly allocated link: hold and
     # nominate share x capacity towards the dearer market when the forecast spread exceeds threshold
     "ic_nomination": Policy((("threshold", 0.0, 500.0), ("share", 0.0, 1.0))),
+    # README item 59: a supplier's hedging for next year (share of its expected demand bought forward,
+    # share it holds on PPAs, the discount on expected capture value it asks of a PPA), and a GenCo's
+    # share of its expected unsupported output sold forward
+    "hedge_policy": Policy((("forward_share", 0.0, 1.5), ("ppa_share", 0.0, 1.0), ("ppa_discount", 0.0, 0.5))),
+    "forward_policy": Policy((("sell_share", 0.0, 1.0),)),
 }
 
 

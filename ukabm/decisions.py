@@ -92,6 +92,14 @@ class DecisionMaker:
         "share": 0-1}`` (README item 61)."""
         raise NotImplementedError
 
+    def hedge_policy(self, obs: "Observation") -> dict:
+        """A supplier's hedging for ``obs.year`` + 1 (README item 59)."""
+        raise NotImplementedError
+
+    def forward_policy(self, obs: "Observation") -> dict:
+        """A GenCo's share of its expected unsupported output sold forward for ``obs.year`` + 1 (item 59)."""
+        raise NotImplementedError
+
     def learn(self, outcome: "Outcome") -> None:
         """Called once a year after settlement with the firm's realised profit. Default: nothing."""
 
@@ -126,6 +134,13 @@ class RuleBased(DecisionMaker):
         # flow towards the dearer market at full capacity when the forecast spread covers the cost of
         # trading across the link (losses and fees, config IC_SPREAD)
         return {"threshold": obs.srmc if obs.srmc is not None else 12.0, "share": 1.0}
+
+    def hedge_policy(self, obs):
+        # GB suppliers hedge most of next year's demand 12-18 months ahead; a modest PPA book
+        return {"forward_share": 0.7, "ppa_share": 0.15, "ppa_discount": 0.10}
+
+    def forward_policy(self, obs):
+        return {"sell_share": 0.5}
 
     def da_position(self, obs):
         return {"bias": 0.0}                   # sell the forecast
@@ -319,14 +334,23 @@ class ExpectationBids(RuleBased):
             online = year + t.lead_time
             rate = tr.rate(tech)
             npv = self.path_npv(tech, path, online, rate, tr.risk_aversion)
+            route = None
             if tech in VRE_TECHS:          # PPA: a fixed price on the t+3 capture value, then merchant
-                ppa = path[year + 3] * (1 - self.PPA_DISCOUNT)
-                npv = max(npv, self.path_npv(tech, path, online, rate, tr.risk_aversion,
-                                             first=(self.PPA_YEARS, ppa, max(rate - self.PPA_RATE_CUT, 0.03))))
+                # the PPA market's terms (README item 59): the suppliers' discount, while they want volume
+                disc, room = obs.ppa if obs.ppa is not None else (self.PPA_DISCOUNT, float("inf"))
+                need = TECHS[tech].chunk_mw * obs.market.capacity_factor(tech) * 8760
+                if room >= need:
+                    ppa = path[year + 3] * (1 - disc)
+                    npv_ppa = self.path_npv(tech, path, online, rate, tr.risk_aversion,
+                                            first=(self.PPA_YEARS, ppa, max(rate - self.PPA_RATE_CUT, 0.03)))
+                    if npv_ppa > npv:
+                        npv, route = npv_ppa, "ppa"
             if npv > 0 and (best is None or npv > best[1]):
-                best = (tech, npv)
+                best = (tech, npv, route)
         if best is None:
             return None
+        if best[2] == "ppa":
+            return best[0], TECHS[best[0]].chunk_mw, best[1], "ppa"
         return best[0], TECHS[best[0]].chunk_mw, best[1]
 
 

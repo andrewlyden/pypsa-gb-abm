@@ -19,11 +19,12 @@ import logging
 import numpy as np
 import pandas as pd
 
-from .agents import GenCo, InterconnectorTrader, Plant
+from .agents import GenCo, InterconnectorTrader, Plant, Supplier
 from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
                      BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER,
-                     FORECAST_ERROR, IMPLICIT_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS, FUTURE_SHOCKS)
+                     FORECAST_ERROR, IMPLICIT_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS, FUTURE_SHOCKS,
+                     SUPPLIERS, HEDGING)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
@@ -166,6 +167,8 @@ class GBMarketModel(ModelBase):
         self.rng = np.random.default_rng(seed)
         self._fe_seed = int(seed)             # forecast errors draw from their own generator (item 58)
         self.traders = {}                     # interconnector traders by market (item 61), made on first use
+        self.suppliers = []                   # supplier agents (item 59), made once the firms exist
+        self.forward_book = {}                # delivery year -> [(party, MW baseload, GBP/MWh)] (item 59)
         self.data = data or PyPSAGBData()
         self.prof = self.data.profiles
         self.H = len(self.prof)
@@ -1015,6 +1018,7 @@ class GBMarketModel(ModelBase):
         anc = res.get("ancillary")
         bal = res.get("balancing")
         bm_paid = imb_paid = 0.0
+        ppa_flows = {}
         pmap = {p.pid: p for p in plants}
         acc = []
         cfd_cost = ro_cost = cm_cost = stability_cost = 0.0
@@ -1042,6 +1046,11 @@ class GBMarketModel(ModelBase):
                     imb_paid += bal["vre_imbalance"][p.pid][1]
             var = self.plant_srmc(p, year) * e + self.start_cost(p.tech) * res.get("starts_mw", {}).get(p.pid, 0.0)
             extra = 0.0
+            p.energy_mwh_last = float(e)
+            if p.ppa_end >= year and p.ppa_buyer:      # PPA (README item 59): a fixed price for the output
+                flow = float(((p.ppa_price - price) * q).sum())
+                extra += flow
+                ppa_flows[p.ppa_buyer] = ppa_flows.get(p.ppa_buyer, 0.0) - flow
             scheme = p.scheme(year)
             if scheme == "cfd":
                 paid = q if p.cfd_paid_negative else np.where(price < 0, 0.0, q)   # round 4 on: nothing at negative prices
@@ -1108,7 +1117,7 @@ class GBMarketModel(ModelBase):
             p.energy_history.append((year, profit - cm))
             p.loss_years = p.loss_years + 1 if profit < 0 else 0
         return dict(cfd_cost=cfd_cost, ro_cost=ro_cost, cm_cost=cm_cost, stability_cost=stability_cost,
-                    bm_paid=bm_paid, imbalance_paid=imb_paid, gen=gen_by_tech,
+                    bm_paid=bm_paid, imbalance_paid=imb_paid, ppa_flows=ppa_flows, gen=gen_by_tech,
                     emissions_t=em, gas_burn_twh=gas_burn / 1e6, battery=batt)
 
     def system_cost(self, year, plants, res):
@@ -1461,6 +1470,87 @@ class GBMarketModel(ModelBase):
             cost -= float((bal["price_imbalance"] * bal["demand_dev"]).sum())
         return cost
 
+    # ------------------------------------------------- suppliers, forwards and PPAs (README item 59)
+    def _ensure_suppliers(self):
+        if not self.suppliers:
+            logic = self.scenario.get("supplier_logic", "rules")
+            self.suppliers = [Supplier(self, s["name"], s["share"], s["risk_aversion"], decider=logic)
+                              for s in SUPPLIERS]
+
+    def _supplier_policy(self, s, year):
+        cache = self.__dict__.setdefault("_policy_cache", {})
+        key = (year, "hedge_policy", id(s))
+        if key not in cache:
+            cache[key] = s.hedge_policy(year)
+        return cache[key]
+
+    def ppa_terms(self, year):
+        """The PPA market this year: (discount, MWh a year still wanted, buyer). Each supplier wants PPAs up
+        to its ppa_share of its demand, less what it holds; a seller takes the lowest discount asked by a
+        supplier with room. None if no supplier wants more."""
+        self._ensure_suppliers()
+        dem = float(self.demand(year)[0].sum())
+        held = {}
+        for p in self.plants:
+            if p.ppa_end >= year and p.ppa_buyer:
+                held[p.ppa_buyer] = held.get(p.ppa_buyer, 0.0) + p.mw * self.capacity_factor(p.tech) * self.H
+        asks = []
+        for s in self.suppliers:
+            pol = self._supplier_policy(s, year)
+            room = float(pol["ppa_share"]) * s.share * dem - held.get(s.name, 0.0)
+            if room > 0:
+                asks.append((float(pol["ppa_discount"]), room, s.name))
+        if not asks:
+            return None
+        return min(asks)
+
+    def sign_ppa(self, g, tech, mw, y, price_fc, terms):
+        """A new wind or solar plant on a PPA with the supplier of *terms*: a fixed price per MWh of output,
+        the t+3 capture price less the supplier's discount, for HEDGING["ppa_years"] from online."""
+        t = TECHS[tech]
+        cf = self.cf_profile(tech, y + t.lead_time)
+        capture = float((price_fc * cf).sum() / max(cf.sum(), 1e-9)) if cf is not None else float(np.mean(price_fc))
+        disc, _, buyer = terms
+        on = y + t.lead_time
+        return self.new_plant(g, tech, self.choose_zone(tech), mw, on, route="ppa",
+                              ppa_price=capture * (1 - disc), ppa_buyer=buyer, ppa_end=on + HEDGING["ppa_years"] - 1)
+
+    def forward_trade(self, y):
+        """At the end of year *y*, the year-ahead baseload forward for y + 1: suppliers buy forward_share of
+        their expected demand, GenCos sell sell_share of their expected unsupported output (last year's),
+        the price is the expected day-ahead average x (1 + slope x imbalance), the volume the smaller side,
+        shared pro rata. Recorded in forward_book for settlement in y + 1."""
+        self._ensure_suppliers()
+        dy = y + 1
+        expected = float(np.mean(self.forecast(dy)))
+        dem_mw = float(np.mean(self.demand(dy)[0]))
+        buy = {s.name: float(self._supplier_policy(s, y)["forward_share"]) * s.share * dem_mw for s in self.suppliers}
+        sell = {}
+        for g in self.gencos:
+            out = sum(p.energy_mwh_last for p in self.plants if p.owner is g and not p.supported(dy)
+                      and p.retire >= dy and getattr(p, "energy_mwh_last", 0.0)) / self.H
+            if out > 0:
+                sell[g.name] = float(g.forward_policy(y)["sell_share"]) * out
+        D, S = sum(buy.values()), sum(sell.values())
+        if D <= 0 or S <= 0:
+            return None
+        F = expected * (1 + HEDGING["forward_premium_slope"] * (D - S) / max(D, S))
+        V = min(D, S)
+        book = [(n, v * V / D, F) for n, v in buy.items()] + [(n, -v * V / S, F) for n, v in sell.items()]
+        self.forward_book[dy] = book
+        return dict(price=F, expected=expected, mw=V, demand_mw=D, supply_mw=S)
+
+    def settle_hedges(self, y, price):
+        """Forwards for *y* and this year's PPA flows, settled against the realised day-ahead price (both are
+        financial). Returns {party: GBP}: buyers of a forward gain (average price - F) x MWh, sellers the
+        reverse; a PPA buyer pays (PPA price - price) on the plant's output (the generator's side is in
+        settle())."""
+        pnl = {}
+        avg = float(np.mean(price))
+        for party, mw, F in self.forward_book.get(y, []):
+            pnl[party] = pnl.get(party, 0.0) + mw * self.H * (avg - F)
+        return pnl
+
     def _trader_profits(self, year, res):
         """Realised profit of each interconnector trader (README item 61): the day-ahead spread on its
         nominated flows less the cost of trading (IC_SPREAD); fed to its decision maker."""
@@ -1683,6 +1773,7 @@ class GBMarketModel(ModelBase):
             res["ancillary"] = self.ancillary_market(y, plants, res)
             st = self.settle(y, plants, res)
             trader_profit = self._trader_profits(y, res)
+            hedge = self.settle_hedges(y, res["price"])
         anc = res["ancillary"]
         if anc is not None:
             self.ancillary_net_battery = sum(anc["revenue"][p.pid] - anc["cost"][p.pid]
@@ -1727,6 +1818,15 @@ class GBMarketModel(ModelBase):
                 retired += p.mw
         # investment
         invested = self.invest(y)
+        fwd = self.forward_trade(y)            # next year's forward (README item 59)
+        # hedging profit and loss: suppliers (forwards + PPAs) and GenCos (forwards)
+        self._ensure_suppliers()
+        for s in self.suppliers:
+            s.pnl[y] = hedge.get(s.name, 0.0) + st["ppa_flows"].get(s.name, 0.0)
+            s.decider.learn(Outcome(year=y, profit=s.pnl[y], by_plant={}))
+        for g in self.gencos:
+            g.hedge_pnl = getattr(g, "hedge_pnl", {})
+            g.hedge_pnl[y] = hedge.get(g.name, 0.0)
         gen = st["gen"]
         rec = dict(year=y, price_twa=twavg, price_mean=float(price.mean()), price_max=float(price.max()),
                    hours_negative=int((price < 0).sum()), unserved_gwh=float(res["unserved"].sum() / 1e3),
@@ -1752,6 +1852,12 @@ class GBMarketModel(ModelBase):
             rec[f"battery_{k}_k_per_mw"] = v / 1e3
         # services paid to batteries (not yet passed to retail prices or the levy)
         rec["battery_services_bn"] = st["battery"]["services"] * sum(p.mw for p in plants if p.tech == "battery") / 1e9
+        # suppliers, forwards and PPAs (README item 59)
+        rec["forward_price_next"] = fwd["price"] if fwd else np.nan
+        rec["forward_premium_next"] = (fwd["price"] / fwd["expected"] - 1) if fwd else np.nan
+        rec["forward_volume_next_twh"] = fwd["mw"] * self.H / 1e6 if fwd else np.nan
+        rec["supplier_hedge_pnl_bn"] = sum(s.pnl.get(y, 0.0) for s in self.suppliers) / 1e9
+        rec["ppa_mw"] = sum(p.mw for p in plants if p.ppa_end >= y and p.ppa_buyer) / 1e3
         if res.get("ic_nominations"):   # explicit interconnector allocation (README item 61)
             rec["ic_trader_profit_bn"] = sum(trader_profit.values()) / 1e9
             nomv = res["ic_nominations"].values()
@@ -1871,13 +1977,17 @@ class GBMarketModel(ModelBase):
             for i in order:
                 g = self.gencos[i]
                 g.budget_left = budgets[g.name]
-                d = g.decide_investment(price_fc)
+                terms = self.ppa_terms(y)
+                d = g.decide_investment(price_fc, ppa=terms[:2] if terms else None)
                 if d and budgets[g.name] > 0:
-                    tech, mw, npv = d
+                    tech, mw, npv = d[:3]
                     t = TECHS[tech]
                     if self.build_room(tech, y + t.lead_time) < mw:
                         continue                    # nothing more of it can be built for that year
-                    self.new_plant(g, tech, self.choose_zone(tech), mw, y + t.lead_time, route="merchant")
+                    if len(d) > 3 and d[3] == "ppa" and terms:
+                        self.sign_ppa(g, tech, mw, y, price_fc, terms)
+                    else:
+                        self.new_plant(g, tech, self.choose_zone(tech), mw, y + t.lead_time, route="merchant")
                     budgets[g.name] -= capex_kw(tech, y + t.lead_time) * 1000 * mw
                     done = True
                     break
