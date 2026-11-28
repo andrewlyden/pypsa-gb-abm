@@ -64,6 +64,16 @@ design and its history.
    the headroom left; uniform price, offers at holding cost, shortfall at £1,000/MWh. Payments go to
    each plant's profit net of its holding cost; holding cost and shortfall enter the system cost.
    The same function enters battery investment NPVs and CM bids, at the expected fleet size.
+   Plant inflexibility (item 57, `_commit`, `market.commitment_tranches`): after pass 1, each thermal
+   offer block commits the MW it ran in each running period and bridges a gap at minimum stable
+   output when the loss is below a new start; its offer splits into minimum stable output (below
+   cost: offer − start cost / (min stable × gap hours)), the rest of the committed MW (at cost), and
+   uncommitted MW (offer + start cost / run hours). Where the synchronous plant online (h / power
+   factor per MW) plus NESO's contracted providers falls short of the minimum inertia
+   (`config.INERTIA`), the cheapest committable gas is kept on at minimum stable output as must-run
+   and made whole in settlement (`stability_payments_bn`). Starts are costed (`config.INFLEXIBILITY`).
+   The evaluator uses PyPSA linearised unit commitment with the same parameters and inertia
+   constraint; the planner's investment LP has neither.
 5. Every *k* years: network stage (`network_stage`). 96 hours stratified by wind CF. Each plant's market
    schedule can be turned down at its BM bid (`bm_bids`: thermal SRMC, −ROC, −CfD top-up, nuclear −£300)
    and its headroom turned up at its offer, on the 20-zone network with year-dependent boundary

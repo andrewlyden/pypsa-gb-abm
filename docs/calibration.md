@@ -84,15 +84,35 @@ What it shows:
 * **Net imports** are within 6 TWh in all five years, including 2022, when Great Britain exported on
   balance for the first time (−3 against −4 TWh). Gross flows in both directions are too large in
   2021–2023.
-* **Gas generation** after redispatch is within 7 % in all five years (2025: 76 against 77 TWh).
+* **Gas generation** after redispatch was within 7 % in all five years before item 57 (2025: 76 against
+  77 TWh); since item 57 it is 6–13 % high (2025: 86 against 77), while gas before redispatch is close
+  (79 against 77). See the item 57 note below.
 * **The mean price** is equal to the day-ahead baseload price in 2023, 6 % high in 2024 and 3 % high in
   2025, and 10 % low in 2021 and 2022, the years of the gas crisis, when prices carried a premium the
   model does not have.
-* **The price distribution is too narrow in every year.** The 5th percentile is about twice the
-  outturn and there are no hours with a negative price, against 244 in 2025. In the cheapest hours the
-  model imports at the neighbours' price plus the interconnector spread, and Great Britain is not in
-  surplus. The 95th percentile is 9–12 % low in 2024 and 2025 with the scarcity mark-up, which was
-  fitted (by PyPSA-GB) on 2024.
+* **The price distribution.** Before README item 57 it was too narrow in every year: the 5th
+  percentile about twice the outturn and no negative prices (244 hours in 2025). Item 57 added thermal
+  minimum stable output and start costs, NESO's minimum inertia and the removal of battery charging
+  from demand; the 5th percentile is now within £3/MWh of outturn in 2023–2025 and there are 25–123
+  negative hours a year (outturn 33–248; 2021 over). The 95th percentile is unchanged, 9–12 % low in
+  2024 and 2025 with the scarcity mark-up, which was fitted (by PyPSA-GB) on 2024.
+* **Item 57 and the 2025 calibration** (re-checked, not re-fitted). Biomass, hydro, nuclear and
+  "other" output are unchanged. The interconnector spread was set on 2025 gross flows, which moved:
+  imports 38 against 44 TWh (46 before), exports 18 against 15 (14 before), net imports 20 against 29
+  (32 before); gas after redispatch 86 against 77 TWh (76 before); wholesale gas 79 against 77 (67
+  before). The spread cannot correct both (it moves imports and exports the same way). The inertia
+  requirement is the most uncertain input (textbook inertia constants, no demand-side inertia); a
+  lower requirement trades negative hours for better flows (2025, model against outturn):
+
+  | requirement | negative hours | net imports | gas after redispatch | carbon intensity | mean price (MID) |
+  |---|---|---|---|---|---|
+  | as set (120 GVA.s) | 73 / 244 | 20.0 / 29.1 | 86.2 / 77.3 | 136 / 130 | 78.7 / 79.9 |
+  | 15 GVA.s lower | 41 / 244 | 22.7 / 29.1 | 83.3 / 77.3 | 133 / 130 | 80.5 / 79.9 |
+  | 30 GVA.s lower | 17 / 244 | 25.0 / 29.1 | 81.2 / 77.3 | 131 / 130 | 81.8 / 79.9 |
+
+  No single value fits both, so the sourced requirement is kept. What else drives Great Britain's
+  negative hours is open; candidates are interconnector flows that do not follow price (explicit
+  capacity auctions since 2021) and forecast error (README item 58).
 * **Carbon intensity** on NESO's basis, after redispatch, is within 8 g/kWh in 2022–2025 and 17 g/kWh
   low in 2021.
 * **Constraints in 2025:** £0.9bn against £1.3bn (outturn without Balancing Mechanism premia), and 7.7
