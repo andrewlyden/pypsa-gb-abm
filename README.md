@@ -605,8 +605,9 @@ reserve; stochastic or rolling dispatch for forecast error).
     price, paid by its supplier (fixes review finding B2). Contract volumes: generators sell forward the
     output of all plant without a CfD (RO plant too); each year's volume by venue is reported
     (`vol_forward_twh`, `vol_ppa_twh`, `vol_route_to_market_twh`, `vol_intraday_twh`, `vol_balancing_twh`): in
-    2026 ~85 % of demand is contracted ahead (forwards 101 TWh, route to market 127 TWh of 271), as in GB
-    where most volume is bilateral. Not yet: season/month and peak products,
+    2026 ~85 % of demand is contracted ahead (forwards 101 TWh, route to market 127 TWh of 271). Volumes
+    are an outcome of the agents' decisions and a check on the markets (docs/calibration.md, check 4),
+    never a target. Not yet: season/month and peak products,
     hedging that changes the cost of capital (item 37), retail books and tariffs, PPAs for existing
     plant. Original scope (needs items 35 and 37): Supplier agents with retail books hedge 12–18 months ahead in baseload and peak forward
     products (season, quarter, month), settled financially against day-ahead, and sign PPAs;

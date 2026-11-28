@@ -176,6 +176,28 @@ new gas plant bids above the cap ([known inconsistencies](assumptions.md)). The 
 load all the same. This is a gap in the model's list of entrants (no gas engines, demand-side
 response or refurbishment), not a finding about the scheme.
 
+## Check 4: volume by market (README items 58, 59, 61)
+
+Each year the model reports how much energy goes through each market: forwards, PPAs, route-to-market
+contracts (the output of CfD and RO plant, sold bilaterally at an index price), the intraday market,
+the Balancing Mechanism and the interconnectors' nominated flows (`vol_*_twh` in the annual results).
+**These volumes are outcomes of the agents' decisions, not inputs: nothing is set or tuned to match
+them.** They are compared with GB data to find which market or which agent's behaviour is off, and
+the fix is to the behaviour or the market, never a parameter fitted to the volume.
+
+GB reference points: exchange day-ahead and intraday trading are each about a fifth of demand (EPEX
+SPOT, 2024: ~52 TWh day-ahead and ~46 TWh intraday in GB, against ~266 TWh of demand); total traded
+volume is several times demand (churn of ~3.5–4), mostly over the counter, through brokers; most of
+a year's demand is bought forward by suppliers 12–18 months ahead.
+
+First comparison (baseline, 2026): ~85 % of demand contracted ahead (forwards 101 TWh, route to market
+127 TWh, of 271 TWh); intraday 13 TWh and balancing 6 TWh of net position changes. What it says so far:
+the share contracted ahead is of the right order; intraday is smaller than on the exchanges because the
+model has no re-trading (churn) and one intraday stage; the forward volume is limited by what the
+generators offer. One change was prompted by this comparison: RO plant may sell forward (they are
+exposed to the wholesale price; a CfD already hedges its plant), a behavioural correction rather than
+a fit.
+
 ## What has not been done
 
 * No parameter has been estimated statistically; nothing here has a confidence interval.
