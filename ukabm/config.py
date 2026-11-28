@@ -147,6 +147,9 @@ SUPPLIERS = ({"name": "BigSupplier", "share": 0.40, "risk_aversion": 0.2},
              {"name": "MidSupplier", "share": 0.35, "risk_aversion": 0.1},
              {"name": "Challenger", "share": 0.25, "risk_aversion": 0.05})
 HEDGING = dict(forward_premium_slope=0.10, ppa_years=15)
+# NESO's cross-border balancing trades (SO-to-SO) on explicitly allocated links: GBP/MWh above the
+# neighbour's price it pays to import more, or below it accepts to export more (ASSUMPTION).
+BM_INTERCONNECTOR_PREMIUM = 20.0
 # implicitly coupled interconnector markets (the rest are explicitly allocated since 2021, item 61)
 IMPLICIT_IC_MARKETS = ("NO2", "SEM")
 
