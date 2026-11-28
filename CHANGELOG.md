@@ -115,11 +115,11 @@ earlier decision rules, firms and fleet, but on today's data, so it does not rep
 * **`scripts/compare_outturn.py`** runs 2025 on its own weather year, as the back-cast does.
 * **Network stage**: plants of one zone with identical bids and offers are merged before the
   redispatch LP and the result shared pro rata (same result, far fewer generators).
-* **Results**: every annual result differs from `main`. `results/backcast.md`,
-  `results/auction_check.md`, `results/calibration_2025.md` and `results/cfd_rounds_replay.md` were
-  produced on this branch. The scenario, ensemble, gap and convergence results in `results/` and the
-  numbers quoted from them in `README.md` and `docs/gap.md` date from commit 99c6b18, before these
-  changes, and have not been re-run.
+* **Results**: every annual result differs from `main`. All results in `results/` and the numbers
+  quoted from them in `README.md`, `docs/gap.md` and `docs/calibration.md` were produced on this
+  branch, on the code as committed: back-cast, auction check, CfD rounds replay, pathway comparison,
+  scenarios (seed 42), ensembles (seeds 1–5), the gap batch (baseline seeds 1–3, other runs seed 1)
+  and the convergence test (seeds 1–3).
 
 ### Fixed
 

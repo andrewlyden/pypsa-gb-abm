@@ -121,41 +121,43 @@ three exceptions: heat pumps (6 million homes in 2050 against 9–24 million), o
 ## Optimal versus emergent: the gap (illustrative)
 The same system solved two ways: the agents (many actors, today's market design) and a PyPSA
 multi-period least-cost plan (one planner, perfect foresight, 3.5 %), both costed by one least-cost
-dispatch over 8,760 h, both holding the same reserve and response requirement ([method and results](docs/gap.md)). Present value of system cost 2025–2054, £bn,
-for the seed with the median gap, [range across 3 seeds]:
+dispatch over 8,760 h, both holding the same reserve and response requirement
+([method and results](docs/gap.md)). Present value of system cost 2025–2054, £bn, for the seed with
+the median gap; the baseline on seeds 1–3 [range], other runs on seed 1:
 
-| run | optimal | agents | gap [range] | of which investment / operation | gap % |
+| run | optimal | agents | gap | of which investment / operation | gap % |
 |---|---|---|---|---|---|
-| baseline (full agents) | 321 | 352 | 32 [31–32] | 28 / 3 | 9.9 |
-| baseline, idealised agents | 320 | 356 | 36 [34–38] | 33 / 3 | 11.2 |
-| baseline, no reserve requirement | 321 | 352 | 32 [31–32] | 28 / 4 | 9.9 |
-| no_cfd | 318 | 375 | 58 [55–58] | 56 / 2 | 18.1 |
-| no_capacity_market | 315 | 333 | 18 [16–18] | 14 / 4 | 5.7 |
-| heat_push | 390 | 425 | 35 [34–36] | 32 / 3 | 8.9 |
-| high_carbon | 310 | 346 | 35 [35–37] | 32 / 4 | 11.4 |
-| high_gas | 355 | 392 | 38 [37–39] | 32 / 5 | 10.6 |
-| competitive_benchmark (convergence test) | 315 | 323 | 10 [8–13] | 4 / 6 | 3.3 |
+| baseline (full agents) | 417 | 500 | 83 [82–83] | 71 / 12 | 19.9 |
+| baseline, idealised agents | 419 | 510 | 91 | 78 / 13 | 21.6 |
+| baseline, onshore wind and solar held to FES levels | 434 | 498 | 65 | 53 / 12 | 14.9 |
+| baseline, no reserve requirement | 416 | 500 | 83 | 72 / 12 | 20.0 |
+| no_cfd | 417 | 458 | 41 | 34 / 7 | 9.9 |
+| no_capacity_market | 416 | 494 | 78 | 67 / 11 | 18.8 |
+| heat_push | 501 | 569 | 68 | 54 / 14 | 13.5 |
+| high_carbon | 414 | 488 | 74 | 60 / 15 | 17.9 |
+| high_gas | 453 | 521 | 68 | 52 / 16 | 15.0 |
+| competitive_benchmark (convergence test) | CONV_ROW |
 
-* The gap is mostly **what is built**: too little solar and onshore wind by 2030, then too much
-  offshore wind, OCGT and batteries by 2050 (88 against 41 GW offshore), while the optimum builds
-  onshore wind and gas CCS. The agents' system emits more than the optimum throughout.
-* **Valuing reserve and response does not close it.** With the same requirement on both sides the
-  optimum holds it mostly on gas headroom and pumped hydro plus 3 GW of batteries, against the agents'
-  25 GW; the gap is £32bn with or without it. The agents' battery build follows their revenue assumptions
-  (fixed ancillary and trading pots, arbitrage), not system need for these services, with or without the CM.
-* **Firm traits barely move it, but mostly because they cannot.** Renewable volumes are set by the CfD
-  parameters (6 GW/yr, 60/20/20; bids never reach the caps) and firm capacity by the CM target formula,
-  so firms decide who builds, not how much. Idealised firms leave a larger gap (£36bn). Items 1–7 make
-  the government, the system operator and the firms' bids real decisions; the headline runs do not
-  use them yet.
-* **CfDs keep the system near the optimum** (without them the gap nearly doubles); the **Capacity
-  Market** as modelled overshoots (without it the gap halves, at the cost of some loss of load).
-* **Under textbook conditions the agents get within 3.3 % of the optimum** (energy-only market,
-  idealised merchant firms on lifetime forecasts; median of 3 seeds), mostly operation rather than
-  investment, with very different fleets at nearly the same cost (a flat, near-optimal cost surface).
-  Matched build limits, consistent battery services and better storage dispatch would shrink it.
-* The optimum has no reserve or response requirement and sees one weather year, which overstates the
-  gap (25 GW of batteries alone ≈ £1.5bn/yr in 2050); see the caveats in [docs/gap.md](docs/gap.md).
+* **The gap now measures the published pathway more than the market.** The government buys the FES
+  2025 pathway's wind, solar, gas CCS and hydrogen power; the optimum is a copperplate least-cost plan
+  at the model's carbon prices with no emissions limit. In 2050 the agents have 103 GW of offshore wind
+  against the optimum's 33 GW, 21 GW of hydrogen power against none and 36 GW of batteries against 5;
+  the optimum has more onshore wind and solar and 13 GW of OCGT. The agents' system emits about
+  110 Mt less over 2025–2054, so part of the gap buys decarbonisation the optimum does not choose.
+  A planner held to the agents' emissions (item 10a) is the next run.
+* **Firm traits move it by £8bn at most, because the firms do not decide the volumes.** Idealised
+  firms leave a larger gap (more merchant batteries at a 3.5 % hurdle rate).
+* **Without new CfDs the gap halves (£41bn), with higher emissions than the optimum**: firms build
+  onshore wind near the optimum's level but little solar. This reverses the first measurement, where
+  CfDs narrowed the gap; the difference is that the government now buys the pathway's volumes.
+* **Part of the gap is the planner's freedom**: held to the FES maxima for onshore wind and solar, it
+  builds 61 GW of offshore wind and the gap falls to £65bn. Neither side pays for network
+  reinforcement.
+* **Reserve and response do not move it** (£83.4bn without the requirement against £83.0bn with it).
+* CONV_BULLET
+
+The first measurement (£32bn, 10 %, on the model before November 2026, with fixed CfD volumes and
+stylised firms) is kept in the history of [docs/gap.md](docs/gap.md); the numbers are not comparable.
 
 ![gap over time](docs/figures/gap_over_time.svg)
 ![gap ladder](docs/figures/gap_ladder.svg)

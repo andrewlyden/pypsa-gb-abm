@@ -4,7 +4,9 @@ The project asks how far the system that many actors build (emergent) is from th
 would build (optimal), where the gap comes from, and which market designs and plans close it. The first
 measurement ([gap.md](gap.md)) put the baseline gap at about £32bn (10 %) over 2025–54. It also showed
 that the model cannot yet say *where* the gap comes from: the decisions that set most of the outcome are
-fixed parameters, not decisions anyone in the model makes.
+fixed parameters, not decisions anyone in the model makes. (November 2026: the government, the system
+operator and the firms' bids are now decisions, and the gap on the current model is about £83bn, 20 %;
+the government follows a FES pathway, so the volumes are still not the firms' to choose. See section 10.)
 
 This page sets out what is missing, grouped by the question each gap blocks, and why it matters. The
 priority list the build agent works from is in the [README](../README.md#status--roadmap); item numbers
@@ -244,9 +246,18 @@ Most of section 9 was implemented in the same week; the table at the top of the
   checked on 2021–2024; the first auctions and the 2030–2050 fleet are compared with the auctions held
   and with published pathways ([calibration.md](calibration.md)).
 * **What the checks say.** The operating model holds over five years on energy and mean price, not on
-  the price distribution. The first offshore strike is 20 % above Round 7 and the onshore strike 13 %
-  below. The baseline is inside the range of the FES 2025 pathways on fleet and demand except for heat
-  pumps (5 million homes in 2050 against 9–24 million), offshore wind in 2030 and batteries to 2035.
+  the price distribution. The first offshore strike is 15 % above Round 7, the onshore strike 22 %
+  below and solar at it; the first T-4 clears at £12/kW against £27. The baseline is inside the range of
+  the FES 2025 pathways on fleet and demand except for heat pumps (6 million homes in 2050 against 9–24
+  million), offshore wind in 2030 and batteries to 2035.
+* **What the gap says now.** About £83bn (20 %), most of it the government's pathway (offshore wind,
+  hydrogen power) against a copperplate optimum with no emissions limit; the agents' system emits
+  about 110 Mt less. Firm traits move it by £8bn at most. This is the check from section 1 failing in a
+  new way: the volumes are now a decision, but the government's, made against a published pathway.
+
+The next two runs follow directly: a planner held to the agents' emissions (item 10a), which splits
+the gap into ambition and efficiency; and a government that sets CfD volumes on cost rather than on
+the pathway, so that the firms' and the government's decisions can both be read against the optimum.
 
 Still open, in the order the review proposed: the yardstick table (40), the convergence residual in
 steps (42), the investment hindcast from 2015 (43, with the data now in `data/history/`), firms'

@@ -5,14 +5,14 @@ dispatch; operation = agents' realised - least-cost dispatch of the agents' flee
 
 | run | seeds | optimal PV (£bn) | agents PV (£bn) | gap (£bn) [range] | of which investment | of which operation | gap (%) |
 |---|---|---|---|---|---|---|---|
-| ideal agents | 3 | 320 | 356 | 36 [34–38] | 33 | 3 | 11.2 |
-| + expectations | 3 | 317 | 354 | 37 [36–37] | 33 | 4 | 11.7 |
-| + cost of capital and risk | 3 | 316 | 348 | 31 [30–31] | 28 | 3 | 9.8 |
-| + strategic mark-ups (full model) | 3 | 321 | 352 | 32 [31–32] | 28 | 3 | 9.9 |
-| no_cfd | 3 | 318 | 375 | 58 [55–58] | 56 | 2 | 18.1 |
-| no_capacity_market | 3 | 315 | 333 | 18 [16–18] | 14 | 4 | 5.7 |
-| heat_push | 3 | 390 | 425 | 35 [34–36] | 32 | 3 | 8.9 |
-| high_carbon | 3 | 310 | 346 | 35 [35–37] | 32 | 4 | 11.4 |
-| high_gas | 3 | 355 | 392 | 38 [37–39] | 32 | 5 | 10.6 |
-| reserve off | 3 | 321 | 352 | 32 [31–32] | 28 | 4 | 9.9 |
-| reserve x2 | 3 | 317 | 348 | 31 [30–31] | 28 | 3 | 9.9 |
+| + strategic mark-ups (full model) | 3 | 417 | 500 | 83 [82–83] | 71 | 12 | 19.9 |
+| ideal agents | 1 | 419 | 510 | 91 [91–91] | 78 | 13 | 21.6 |
+| + expectations | 1 | 419 | 510 | 91 [91–91] | 78 | 13 | 21.6 |
+| + cost of capital and risk | 1 | 417 | 499 | 83 [83–83] | 71 | 11 | 19.8 |
+| no_cfd | 1 | 417 | 458 | 41 [41–41] | 34 | 7 | 9.9 |
+| no_capacity_market | 1 | 416 | 494 | 78 [78–78] | 67 | 11 | 18.8 |
+| heat_push | 1 | 501 | 569 | 68 [68–68] | 54 | 14 | 13.5 |
+| high_carbon | 1 | 414 | 488 | 74 [74–74] | 60 | 15 | 17.9 |
+| high_gas | 1 | 453 | 521 | 68 [68–68] | 52 | 16 | 15.0 |
+| pathway limits | 1 | 434 | 498 | 65 [65–65] | 53 | 12 | 14.9 |
+| reserve off | 1 | 416 | 500 | 83 [83–83] | 72 | 12 | 20.0 |

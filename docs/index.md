@@ -22,11 +22,11 @@ linked to [PyPSA-GB](https://github.com/andrewlyden/PyPSA-GB), with heat, gas, E
 
 ## 3. Optimal versus emergent
 How far the system the agents build is from the least-cost plan, where the gap comes from, and which
-market designs close it: [the gap](gap.md). First measurement (illustrative, 3 seeds): the baseline costs
-about £32bn (10 %) more than the optimum over 2025–54, mostly in what is built; without CfDs the gap
-nearly doubles, without the Capacity Market it halves. CfD volumes and the Capacity Market target are still
-fixed parameters, so the next step is to make the government, the system operator and the firms' bids real
-decisions: [roadmap](roadmap.md).
+market designs close it: [the gap](gap.md). On the current model (illustrative) the baseline costs about
+£83bn (20 %) more than the optimum over 2025–54, mostly in what is built. The government now buys the FES
+2025 pathway's volumes, so most of that gap is the pathway against a copperplate least-cost plan with no
+emissions limit; the agents' system emits less. The next steps are a planner held to the agents'
+emissions and a government that chooses volumes on cost: [roadmap](roadmap.md).
 
 ![Gap over time](figures/gap_over_time.svg)
 ![Gap ladder](figures/gap_ladder.svg)
