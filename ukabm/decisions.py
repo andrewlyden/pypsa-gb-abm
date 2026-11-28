@@ -82,6 +82,11 @@ class DecisionMaker:
         selling forecast x (1 + b) (README item 58)."""
         raise NotImplementedError
 
+    def intraday_policy(self, obs: "Observation") -> dict:
+        """Intraday strategy of the firm's ``obs.tech`` for ``obs.year``: ``{"trade_share", "offer_markup",
+        "bid_discount"}`` (README item 58)."""
+        raise NotImplementedError
+
     def bm_policy(self, obs: "Observation") -> dict:
         """Balancing Mechanism strategy of the firm's ``obs.tech`` for ``obs.year``:
         ``{"offer_markup": ..., "bid_discount": ...}`` (README item 58)."""
@@ -144,6 +149,11 @@ class RuleBased(DecisionMaker):
 
     def da_position(self, obs):
         return {"bias": 0.0}                   # sell the forecast
+
+    def intraday_policy(self, obs):
+        # trade out the whole expected deviation; offer flexibility as in balancing
+        m = 5.0 if obs.tech in STORAGE_TECHS else 0.0
+        return {"trade_share": 1.0, "offer_markup": m, "bid_discount": m}
 
     def bm_policy(self, obs):
         if obs.tech in STORAGE_TECHS:          # storage: a margin over the day-ahead price for cycling

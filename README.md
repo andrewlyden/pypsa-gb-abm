@@ -591,6 +591,10 @@ reserve; stochastic or rolling dispatch for forecast error).
     real-time stage. Not yet: intraday as its own market, the network stage settled through the
     Balancing Mechanism, Balancing Mechanism premiums (rules offer at cost, so imbalance prices are
     too tame and battery trading revenue low: 2025 stack ~GBP 46k/MW against Modo's 73k).
+    *Intraday added (28 Nov, maintainer's request):* between day-ahead and balancing, on an intraday forecast
+    half as wrong (`INTRADAY_ERROR_SHARE`), wind and solar owners trade out a share of their expected
+    deviation (GenCo decision `intraday_policy`, rules: all of it) and demand its expected change; flexible
+    units clear it at one price; NESO balances only the rest (2025: imbalance sd 1.0 GW, from 2.1).
 59. ✅ (coarse) **Suppliers, forwards and futures, and an emergent PPA market** (reworks item 39).
     Built as a first version: three stylised `Supplier` agents (`config.SUPPLIERS`) with the decision
     `hedge_policy` (forward share, PPA share, PPA discount; rules 0.7, 0.15, 0.10); GenCos'
@@ -598,7 +602,11 @@ reserve; stochastic or rolling dispatch for forecast error).
     baseload forward clears each year (price = expected spot x (1 + slope x imbalance of hedging
     demand over supply), settled financially, zero-sum). The PPA discount and volume come from the
     suppliers; a firm building on a PPA gets a contracted plant whose output is settled at the PPA
-    price, paid by its supplier (fixes review finding B2). Not yet: season/month and peak products,
+    price, paid by its supplier (fixes review finding B2). Contract volumes: generators sell forward the
+    output of all plant without a CfD (RO plant too); each year's volume by venue is reported
+    (`vol_forward_twh`, `vol_ppa_twh`, `vol_route_to_market_twh`, `vol_intraday_twh`, `vol_balancing_twh`): in
+    2026 ~85 % of demand is contracted ahead (forwards 101 TWh, route to market 127 TWh of 271), as in GB
+    where most volume is bilateral. Not yet: season/month and peak products,
     hedging that changes the cost of capital (item 37), retail books and tariffs, PPAs for existing
     plant. Original scope (needs items 35 and 37): Supplier agents with retail books hedge 12–18 months ahead in baseload and peak forward
     products (season, quarter, month), settled financially against day-ahead, and sign PPAs;

@@ -79,10 +79,10 @@ def test_a_firms_day_ahead_position_is_its_decision(year2025):
     m = GBMarketModel({"decision_logic": "short_positions"}, end=2025, network_every=0)
     pl = m.active(2025)
     r2 = m.run_market(2025, pl)
-    # selling less day-ahead leaves the system long in real time on average
-    assert r2["balancing"]["imbalance"].mean() < res["balancing"]["imbalance"].mean()
-    vol = sum(v[0] for v in r2["balancing"]["vre_imbalance"].values())
-    assert vol > 0                        # wind and solar long against their positions
+    # selling less day-ahead leaves wind and solar to sell the rest intraday (they trade out the
+    # deviation); with intraday trading the real-time imbalance hardly changes
+    vol = lambda r: sum(v[0] for v in r["balancing"]["intraday"]["vre_imbalance"].values())
+    assert vol(r2) > vol(res) and vol(r2) > 0
 
 
 # ------------------------------------------------- explicit interconnector allocation (README item 61)
@@ -150,3 +150,25 @@ def test_evaluator_commits_on_the_forecast_then_dispatches_the_actual():
     e1 = evaluate(one, 2025, one.active(2025), load, hours=hours)
     total = lambda e: sum(e["costs"].values())
     assert total(e2) >= total(e1) - 1.0         # committing on a forecast cannot be cheaper than on the actual
+
+
+# ------------------------------------------------------------------- intraday (README item 58)
+class NoIntraday(decisions.ExpectationBids):
+    """Wind and solar owners who trade nothing intraday."""
+    name = "no_intraday"
+
+    def intraday_policy(self, obs):
+        return {"trade_share": 0.0, "offer_markup": 0.0, "bid_discount": 0.0}
+
+
+decisions.register("no_intraday", NoIntraday)
+
+
+def test_intraday_trading_shrinks_what_neso_balances(year2025):
+    _, _, res = year2025
+    idr = res["balancing"]["intraday"]
+    assert idr["uniform"] and len(idr["vre_imbalance"]) > 0
+    m = GBMarketModel({"decision_logic": "no_intraday"}, end=2025, network_every=0)
+    r2 = m.run_market(2025, m.active(2025))
+    sd = lambda r: float(np.std(r["balancing"]["imbalance"]))
+    assert sd(res) < sd(r2)                          # firms' intraday trades leave NESO less to do
