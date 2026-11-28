@@ -45,7 +45,8 @@ def year2025():
 def test_real_time_balances_and_settles_imbalances(year2025):
     m, plants, res = year2025
     bal = res["balancing"]
-    assert bal is not None and bal["unserved"].sum() < 1e3
+    # a few GWh a year cannot be balanced once storage is held to energy-neutral days (counted unserved)
+    assert bal is not None and bal["unserved"].sum() < 1e4
     # wind and solar pay or receive the imbalance price on output minus their day-ahead position
     vre = [p for p in plants if p.tech in ("wind_onshore", "wind_offshore", "solar")]
     assert all(p.pid in bal["vre_imbalance"] for p in vre)
