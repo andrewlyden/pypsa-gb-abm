@@ -207,7 +207,8 @@ are in the README; the review's section 9 proposes their order.
   1,272 sampled hours understate scarcity. "The optimum chooses some loss of load" in
   [gap.md](gap.md) is largely this. A test should hold the planner's full-year cost at or below that
   of any fleet the model can find. [items 40, 42]
-* **The residual comes first (F17).** The convergence test leaves 3.3 %; the headline is 9.9 %. Close
+* **The residual comes first (F17).** The convergence test leaves 3.3 %; the headline is 9.9 % (earlier
+  model; on the November 2026 foundations model 12.8 % against 19.9 %). Close
   the residual in steps (same fleet, then same options, then investment) to under 1 % before reading
   gaps. [item 42] Other investment models show that the price projection and the order of moves drive
   results as much as anything firms are assumed to want (F8, F9). [item 45]

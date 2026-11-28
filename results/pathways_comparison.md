@@ -1,6 +1,6 @@
 # The model's future years against published pathways
 
-Baseline, one seed (the file's), code at a12816e. Published values: NESO FES 2025 (GB), CCC Seventh Carbon Budget Balanced Pathway (UK), Clean Power 2030 Action Plan capacity range (GB).
+Baseline, one seed (the file's), code at c9f6477. Published values: NESO FES 2025 (GB), CCC Seventh Carbon Budget Balanced Pathway (UK), Clean Power 2030 Action Plan capacity range (GB).
 Role: *driver* = taken from the FES pathway the scenario follows; *target* = the government's target path is the pathway's capacity;
 *result* = decided in the model. "In FES range" allows 5 % either side.
 
@@ -14,14 +14,14 @@ Role: *driver* = taken from the FES pathway the scenario follows; *target* = the
 | onshore wind (GW) | target | 2035 | 37.3 | 31.9–38.6 | 28.9 | – | yes |
 | onshore wind (GW) | target | 2040 | 41.3 | 33.5–44.5 | 31.9 | – | yes |
 | onshore wind (GW) | target | 2050 | 46.9 | 36.4–50.7 | 37.4 | – | yes |
-| solar (GW) | target | 2030 | 44.5 | 32.6–46.8 | 37.8 | 45.0–47.0 | yes |
+| solar (GW) | target | 2030 | 45.0 | 32.6–46.8 | 37.8 | 45.0–47.0 | yes |
 | solar (GW) | target | 2035 | 60.5 | 41.3–62.1 | 70.0 | – | yes |
 | solar (GW) | target | 2040 | 73.5 | 45.3–77.7 | 82.2 | – | yes |
 | solar (GW) | target | 2050 | 95.6 | 62.8–101 | 106 | – | yes |
-| batteries (GW) | result | 2030 | 12.9 | 19.9–25.2 | 16.8 | 23.0–27.0 | below |
-| batteries (GW) | result | 2035 | 18.0 | 22.7–32.6 | 21.0 | – | below |
+| batteries (GW) | result | 2030 | 13.9 | 19.9–25.2 | 16.8 | 23.0–27.0 | below |
+| batteries (GW) | result | 2035 | 18.5 | 22.7–32.6 | 21.0 | – | below |
 | batteries (GW) | result | 2040 | 33.0 | 25.3–35.6 | 25.7 | – | yes |
-| batteries (GW) | result | 2050 | 37.0 | 27.4–40.4 | 35.1 | – | yes |
+| batteries (GW) | result | 2050 | 36.5 | 27.4–40.4 | 35.1 | – | yes |
 | unabated gas (GW) | result | 2030 | 31.6 | 31.2–46.3 | 33.7 | 35.0–35.0 | yes |
 | unabated gas (GW) | result | 2035 | 25.8 | 14.7–48.0 | 29.7 | – | yes |
 | unabated gas (GW) | result | 2040 | 15.7 | 8.6–47.2 | 22.9 | – | yes |
@@ -56,14 +56,14 @@ Role: *driver* = taken from the FES pathway the scenario follows; *target* = the
 | peak demand (GW) | result | 2050 | 129 | 107–144 | – | – | yes |
 | heat pumps (million) | result | 2030 | 2.4 | 1.3–2.4 | – | – | yes |
 | heat pumps (million) | result | 2035 | 3.7 | 3.3–8.1 | – | – | yes |
-| heat pumps (million) | result | 2040 | 4.6 | 5.4–14.8 | – | – | below |
+| heat pumps (million) | result | 2040 | 4.5 | 5.4–14.8 | – | – | below |
 | heat pumps (million) | result | 2050 | 6.1 | 8.6–23.5 | – | – | below |
 | battery electric vehicles (million) | driver | 2030 | 9.5 | 6.3–9.2 | – | – | yes |
 | battery electric vehicles (million) | driver | 2035 | 24.1 | 14.4–23.0 | – | – | yes |
 | battery electric vehicles (million) | driver | 2040 | 37.0 | 25.9–35.0 | – | – | above |
 | battery electric vehicles (million) | driver | 2050 | 39.4 | 36.5–41.0 | – | – | yes |
-| carbon intensity (gCO2/kWh) | result | 2030 | 40.8 | 14.3–79.9 | – | – | yes |
-| carbon intensity (gCO2/kWh) | result | 2035 | 10.4 | 5.2–31.0 | – | – | yes |
+| carbon intensity (gCO2/kWh) | result | 2030 | 40.5 | 14.3–79.9 | – | – | yes |
+| carbon intensity (gCO2/kWh) | result | 2035 | 10.3 | 5.2–31.0 | – | – | yes |
 | carbon intensity (gCO2/kWh) | result | 2040 | 4.6 | 2.0–31.4 | – | – | yes |
 | carbon intensity (gCO2/kWh) | result | 2050 | 1.9 | 1.2–30.9 | – | – | yes |
 

@@ -76,6 +76,10 @@ Left as they are in this release because changing them changes results; to be se
   mid-2030s the model's auction therefore clears at the cap and buys less than its target, with
   batteries the only new entrant; no load is lost in the dispatch, because interconnectors and
   batteries deliver more in the weather year modelled than their de-rating factors credit.
+* **Battery charging counted twice in demand.** `demand_mw` in `data/profiles/` is GB generation less
+  exports and pumped-storage pumping, so it includes the charging of the 2021–2025 battery fleet, and
+  the model charges its own batteries on top, mostly in the cheapest hours. This is one reason the
+  back-cast has no negative-price hours (found 28 Nov 2026; to be fixed with roadmap item 57).
 * **Interconnector de-rating.** The Capacity Market auction, its T-1 target and the long-horizon
   forecast count interconnectors at 0.45 of capacity (hard-coded); the scarcity mark-up uses
   `config.INTERCONNECTOR_DERATING` = 0.6 (NESO's median for 2030-31).

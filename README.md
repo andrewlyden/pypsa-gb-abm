@@ -29,7 +29,7 @@ for the zonal network and for market rules and data, and has **multi-energy coup
 ## Quick start
 ```bash
 pip install -e .            # Python >= 3.11; numpy pandas scipy matplotlib mesa pypsa highspy
-pytest -q                   # 124 tests, about 14 minutes (they include planner solves)
+pytest -q                   # 125 tests, about 14 minutes (they include planner solves)
 python scripts/run_scenarios.py baseline --end 2030      # ~1 min
 python scripts/run_scenarios.py                          # all 6 scenarios 2025-2050 (~3 min each)
 python scripts/run_backcast.py                           # 2021-2025 against GB outturn -> results/backcast.md
@@ -131,34 +131,45 @@ the median gap; the baseline on seeds 1–3 [range], other runs on seed 1:
 
 | run | optimal | agents | gap | of which investment / operation | gap % |
 |---|---|---|---|---|---|
-| baseline (full agents) | 417 | 500 | 83 [82–83] | 71 / 12 | 19.9 |
+| baseline (full agents) | 417 | 500 | 83 [82–84] | 71 / 12 | 19.9 |
 | baseline, idealised agents | 419 | 510 | 91 | 78 / 13 | 21.6 |
 | baseline, onshore wind and solar held to FES levels | 434 | 498 | 65 | 53 / 12 | 14.9 |
-| baseline, no reserve requirement | 416 | 500 | 83 | 72 / 12 | 20.0 |
-| no_cfd | 417 | 458 | 41 | 34 / 7 | 9.9 |
-| no_capacity_market | 416 | 494 | 78 | 67 / 11 | 18.8 |
-| heat_push | 501 | 569 | 68 | 54 / 14 | 13.5 |
-| high_carbon | 414 | 488 | 74 | 60 / 15 | 17.9 |
+| baseline, no reserve requirement | 416 | 499 | 83 | 71 / 12 | 20.0 |
+| baseline, previous decision rules (fixed CfD volumes, CM formula, rule-based bids) | 417 | 479 | 62 | 50 / 13 | 14.9 |
+| no_cfd | 417 | 459 | 42 | 35 / 7 | 10.1 |
+| no_capacity_market | 416 | 494 | 79 | 67 / 11 | 18.9 |
+| heat_push | 501 | 568 | 67 | 53 / 14 | 13.3 |
+| high_carbon | 414 | 488 | 74 | 59 / 15 | 17.8 |
 | high_gas | 453 | 521 | 68 | 52 / 16 | 15.0 |
-| competitive_benchmark (convergence test) | CONV_ROW |
+| competitive_benchmark (convergence test) | 416 | 469 | 53 [53–56] | 34 / 19 | 12.8 |
 
 * **The gap now measures the published pathway more than the market.** The government buys the FES
   2025 pathway's wind, solar, gas CCS and hydrogen power; the optimum is a copperplate least-cost plan
   at the model's carbon prices with no emissions limit. In 2050 the agents have 103 GW of offshore wind
   against the optimum's 33 GW, 21 GW of hydrogen power against none and 36 GW of batteries against 5;
   the optimum has more onshore wind and solar and 13 GW of OCGT. The agents' system emits about
-  110 Mt less over 2025–2054, so part of the gap buys decarbonisation the optimum does not choose.
+  130 Mt less over 2025–2054, so part of the gap buys decarbonisation the optimum does not choose.
   A planner held to the agents' emissions (item 10a) is the next run.
 * **Firm traits move it by £8bn at most, because the firms do not decide the volumes.** Idealised
   firms leave a larger gap (more merchant batteries at a 3.5 % hurdle rate).
-* **Without new CfDs the gap halves (£41bn), with higher emissions than the optimum**: firms build
+* **Without new CfDs the gap halves (£42bn), with higher emissions than the optimum**: firms build
   onshore wind near the optimum's level but little solar. This reverses the first measurement, where
   CfDs narrowed the gap; the difference is that the government now buys the pathway's volumes.
 * **Part of the gap is the planner's freedom**: held to the FES maxima for onshore wind and solar, it
   builds 61 GW of offshore wind and the gap falls to £65bn. Neither side pays for network
   reinforcement.
-* **Reserve and response do not move it** (£83.4bn without the requirement against £83.0bn with it).
-* CONV_BULLET
+* **Reserve and response do not move it** (£83.3bn without the requirement against £82.8bn with it, seed 1).
+* **Switching the defaults to the new decision rules raises the gap from £62bn to £83bn.** Under the
+  previous rules (fixed CfD volumes, the CM margin formula, rule-based bids) the agents also end with
+  about 106 GW of offshore wind, but no gas CCS or hydrogen power; the target-tracking government now
+  buys the FES pathway's 16 GW of gas CCS and 21 GW of hydrogen power in 2050, which the optimum does
+  not choose (12 GW of CCS, no hydrogen). The maintainer chose the new rules as the default (28 Nov
+  2026); the previous rules stay as a named run.
+* **The convergence test fails on this model: 12.8–13.5 % against the 3 % aim** (energy-only market,
+  idealised merchant firms held to the planner's build limits). The firms build 64 GW of batteries
+  against the optimum's 5, paid by fixed ancillary and trading pots that no market clears (items 56 and
+  58 replace them), and 78 against 123 GW of solar; operation is over a third of the gap. Until it
+  passes, read the headline gap as an upper bound on the cost of the market design.
 
 The first measurement (£32bn, 10 %, on the model before November 2026, with fixed CfD volumes and
 stylised firms) is kept in the history of [docs/gap.md](docs/gap.md); the numbers are not comparable.
@@ -172,32 +183,32 @@ agent and path draws, not weather, demand, fuel or carbon paths.
 
 | scenario | price 2030 (£/MWh) | price 2050 (£/MWh) | CI 2050 (g/kWh) | loss of load 2025–50 (h) | heat-pump homes 2050 (m) | offshore wind 2050 (GW) | batteries 2050 (GW) |
 |---|---|---|---|---|---|---|---|
-| baseline | 83 [83–84] | 32 [31–32] | 1.9 | 0 | 6.0 [5.1–6.3] | 103 | 37 [36–37] |
-| heat_push | 93 [91–95] | 45 | 4.6 [4.5–4.6] | 137 [124–151] | 26.9 [26.5–27.0] | 103 | 40 |
-| no_cfd | 95 | 77 | 11.0 [10.7–11.0] | 23 [14–27] | 5.8 [5.0–6.0] | 26 | 28 [24–29] |
+| baseline | 83 [83–84] | 32 [31–32] | 1.9 | 0 | 6.0 [5.1–6.3] | 103 | 36 [36–37] |
+| heat_push | 91 [90–96] | 45 | 4.6 [4.5–4.6] | 136 [132–154] | 26.9 [26.5–27.0] | 103 | 40 |
+| no_cfd | 95 [94–95] | 77 [76–77] | 10.8 [10.5–10.9] | 19 [14–26] | 5.8 [5.0–6.0] | 26 | 28 [24–30] |
 
 All scenarios, seed 42:
 
 | scenario | price 2030 / 2050 (£/MWh) | CI 2050 (g/kWh), direct (NESO basis) | loss of load 2025–50 (h) | heat-pump homes 2050 | batteries 2030 / 2050 (GW) | unabated gas 2050 (GW) |
 |---|---|---|---|---|---|---|
-| baseline | 83 / 32 | 2 (5) | 0 | 6.1 m | 13 / 37 | 7 |
-| high_carbon (£300/t in 2050) | 92 / 37 | 2 (4) | 0 | 5.9 m | 13 / 46 | 7 |
-| no_cfd | 95 / 77 | 11 (21) | 27 | 6.0 m | 10 / 28 | 18 |
-| no_capacity_market | 84 / 32 | 1 (4) | 257 | 5.4 m | 12 / 26 | 0 |
-| heat_push (£11.5k grant, £25/MWh levy rebalancing) | 93 / 45 | 5 (8) | 127 | 26.9 m | 16 / 40 | 24 |
-| high_gas (central gas path + £15/MWh_th) | 107 / 44 | 2 (5) | 8 | 12.9 m | 16 / 53 | 9 |
+| baseline | 83 / 32 | 2 (5) | 0 | 6.1 m | 14 / 36 | 7 |
+| high_carbon (£300/t in 2050) | 89 / 37 | 2 (5) | 0 | 5.9 m | 14 / 46 | 7 |
+| no_cfd | 95 / 77 | 11 (21) | 27 | 6.0 m | 10 / 29 | 18 |
+| no_capacity_market | 83 / 32 | 1 (4) | 257 | 5.4 m | 12 / 26 | 0 |
+| heat_push (£11.5k grant, £25/MWh levy rebalancing) | 92 / 45 | 5 (8) | 137 | 26.8 m | 17 / 40 | 24 |
+| high_gas (central gas path + £15/MWh_th) | 107 / 44 | 2 (5) | 8 | 13.0 m | 16 / 54 | 9 |
 
 * **The baseline follows the government's target path**, which is the FES 2025 Holistic Transition
   pathway: 103 GW of offshore wind, 47 GW of onshore wind and 96 GW of solar by 2050, with
   16 GW of gas CCS and 21 GW of hydrogen power under government contracts. Wholesale prices fall
   from £83/MWh in 2030 to £32 in 2050 while the levy that pays for the contracts rises from
-  £21 to £66/MWh. The seeds barely move it, because the volumes are the government's.
+  £21 to £67/MWh. The seeds barely move it, because the volumes are the government's.
 * **Without new CfDs** firms build onshore wind and little else (26 GW offshore, the contracted
   pipeline), prices stay at £77/MWh and emissions in 2050 are 5 times the baseline's.
-* **The Capacity Market reaches its £75/kW price cap in 2034** and stays there for 10 years: at
+* **The Capacity Market reaches its £75/kW price cap in 2034** and stays there for 11 years: at
   the published costs new gas plant bids above the cap, so batteries are the only entrant. The baseline
   still loses no load. Without the Capacity Market 257 hours are lost over 2031–2045; with the
-  heat-pump push (27 million homes) 127 hours are lost even with it. The model has no gas
+  heat-pump push (27 million homes) 137 hours are lost even with it. The model has no gas
   engines, demand-side response or plant refurbishment, which is what cleared under the cap in the
   auctions held ([known inconsistencies](docs/assumptions.md)), so read these loss-of-load numbers as a
   property of this model's Capacity Market, not of the scheme.
@@ -289,7 +300,9 @@ re-run `scripts/run_gap.py` and update [docs/gap.md](docs/gap.md).
    `config.GOVERNMENT_*`, documented in `docs/model_design.md`.
 7. ✅ **Convergence test.** Done: scenario `competitive_benchmark` (`scenarios.BENCHMARKS`; energy-only,
    VoLL scarcity only, idealised firms on the `expectations` logic) and `scripts/run_convergence.py`.
-   3 seeds to 2050: gap 2.6–4.1 % (median 3.3 %), mostly operation, with very different fleets at
+   *On the November 2026 foundations model the test fails: 12.8–13.5 % (64 against 5 GW of batteries,
+   paid by fixed revenue pots; [docs/gap.md](docs/gap.md#convergence-test-can-the-agents-reach-the-optimum-at-all)).*
+   Earlier model, 3 seeds to 2050: gap 2.6–4.1 % (median 3.3 %), mostly operation, with very different fleets at
    nearly the same cost (item 10). An upper bound: build limits differ (item 20), battery services
    (item 9) and heuristic storage dispatch ([docs/gap.md](docs/gap.md#convergence-test-can-the-agents-reach-the-optimum-at-all)).
 
