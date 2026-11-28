@@ -6,7 +6,7 @@ administrative strike price (the cap). The auction (``GBMarketModel.cfd_round``)
 bids pay-as-clear per pot within those limits, and the government observes the result before the next
 round. Volumes therefore come from the interaction of the government's settings and the firms' bids.
 
-Governments are selected by ``scenario["government"]`` (default ``"fixed"``):
+Governments are selected by ``scenario["government"]`` (default ``config.DEFAULTS``: ``"targets"``):
 
 * ``"fixed"`` reproduces the model's original rule: 6 GW a year split 60/20/20 (``Policy`` and the
   ``cfd_pots`` scenario key), the policy caps, no £ budget.
@@ -31,7 +31,7 @@ import numpy as np
 
 import pandas as pd
 
-from .config import (VRE_TECHS, CFD_TARGET_GW, GOVERNMENT_BILLS, GOVERNMENT_POLITICAL, GOVERNMENT_TARGETS,
+from .config import (DEFAULTS, VRE_TECHS, CFD_TARGET_GW, GOVERNMENT_BILLS, GOVERNMENT_POLITICAL, GOVERNMENT_TARGETS,
                      SYSTEM_OPERATOR, TECHS)
 
 CFD_TECHS = ("wind_offshore", "wind_onshore", "solar")
@@ -96,7 +96,7 @@ class TargetTracking(Government):
     def __init__(self, model):
         super().__init__(model)
         self.params = {**GOVERNMENT_TARGETS, **model.scenario.get("government_params", {})}
-        self.targets = {**CFD_TARGET_GW, **model.scenario.get("cfd_targets_gw", {})}
+        self.targets = {**{t: model.target_gw(t) for t in CFD_TECHS}, **model.scenario.get("cfd_targets_gw", {})}
         self.cap0 = {t: model.policy.cfd_admin_strike_cap[t] for t in CFD_TECHS}
         self.cap = dict(self.cap0)
         self.last_clearing: dict[str, float] = {}
@@ -242,7 +242,7 @@ def register(name: str, cls: type[Government]) -> None:
 
 
 def make_government(model) -> Government:
-    spec = model.scenario.get("government", "fixed")
+    spec = model.scenario.get("government", DEFAULTS["government"])
     if isinstance(spec, type) and issubclass(spec, Government):
         return spec(model)
     if spec not in GOVERNMENTS:
@@ -254,7 +254,7 @@ def make_government(model) -> Government:
 class SystemOperator:
     """Sets the Capacity Market target (de-rated MW) for each auction. ``scenario["system_operator"]``:
 
-    * ``"formula"`` (default): the original rule, peak demand in the delivery year x (1 + reliability
+    * ``"formula"``: the original rule, peak demand in the delivery year x (1 + reliability
       margin) less the de-rated capacity of supported (CfD/RO) plant; T-4 only.
     * ``"standard"``: NESO-style reliability standard. Supported wind and solar enter through their
       hourly output in the delivery year (not a de-rating factor); the target is the de-rated capacity
@@ -267,7 +267,7 @@ class SystemOperator:
 
     def __init__(self, model):
         self.model = model
-        self.mode = model.scenario.get("system_operator", "formula")
+        self.mode = model.scenario.get("system_operator", DEFAULTS["system_operator"])
         if self.mode not in ("formula", "standard"):
             raise KeyError(f"unknown system operator {self.mode!r}; use 'formula' or 'standard'")
         self.params = {**SYSTEM_OPERATOR, **model.scenario.get("system_operator_params", {})}
@@ -285,16 +285,15 @@ class SystemOperator:
         peak = float(load.max())
         # outside the CM but counting towards security of supply: supported (CfD/RO) plant and all wind
         # and solar, whatever its route to market (merchant and PPA renewables do not take part in the CM)
-        supported = [p for p in m.plants if p.active(dy) and (p.support in ("cfd", "ro") or p.tech in VRE_TECHS)]
+        supported = [p for p in m.plants if p.active(dy) and (p.supported(dy) or p.tech in VRE_TECHS)]
         if self.mode == "formula":
             target = peak * (1 + m.policy.cm_reliability_margin)
             target -= sum(p.mw * TECHS[p.tech].derating for p in supported)
             return target, peak
         net = np.asarray(load, dtype=float).copy()
-        for tech in sorted({p.tech for p in supported}):
-            mw = sum(p.mw for p in supported if p.tech == tech)
-            cf = m.cf_profile(tech)
-            net -= mw * cf if cf is not None else mw * TECHS[tech].derating
+        for p in supported:                      # each plant on its own profile (fleet or new build)
+            cf = m.cf_profile(p.tech, p.online)
+            net -= p.mw * cf if cf is not None else p.mw * TECHS[p.tech].derating
         k = int(self.params["lole_h"])
         target = float(np.sort(net)[::-1][k]) * (1 + self.params["weather_margin"])
         return target, peak
@@ -305,7 +304,7 @@ class SystemOperator:
         full = target
         m = self.model
         # capacity already holding an agreement for dy (multi-year new-build agreements, earlier T-4)
-        held = sum(p.mw * TECHS[p.tech].derating for p in m.plants if p.active(dy) and p.cm_held(dy))
+        held = sum(p.mw * TECHS[p.tech].derating * p.cm_share(dy) for p in m.plants if p.active(dy))
         if ahead == 4:
             if self.t1:
                 target *= 1 - self.params["t1_holdback"]

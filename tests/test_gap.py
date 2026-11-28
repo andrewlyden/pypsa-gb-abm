@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from ukabm import GBMarketModel, get_scenario
-from ukabm.config import Fuels, TECHS
+from ukabm.config import GAS_PATH_CENTRAL, Fuels, TECHS, capex_kw, fom_kw
 from ukabm.costs import Unit, crf, fixed_costs, present_value, total
 from ukabm.planner import evaluate, plan
 from ukabm.scenarios import IDEAL_TRAITS, with_ideal
@@ -24,7 +24,8 @@ def run2030():
 
 def test_gas_path_central_override_and_adder():
     f = Fuels()
-    assert f.gas(2025) == 32.0 and f.gas(2027) == 63.0 and f.gas(2050) == 25.0
+    # central path re-based in November 2026: 2025 = NBP outturn 29.4 (2024 prices; was 32.0)
+    assert f.gas(2025) == GAS_PATH_CENTRAL[2025] == 29.4 and f.gas(2027) == 63.0 and f.gas(2050) == 25.0
     assert 45.0 > f.gas(2029) > 35.0                                  # linear between points
     assert f.gas(2060) == 25.0                                        # flat after the last point
     lin = Fuels(gas_2025=40.0, gas_2050=20.0)
@@ -39,8 +40,10 @@ def test_cost_helpers():
     new = Unit("ccgt", 1000, 2028, 2052)
     c = fixed_costs([old, new], 2029, start=2025)
     t = TECHS["ccgt"]
-    assert np.isclose(c["fom"], 2 * t.fom * 1e6)
-    assert np.isclose(c["capex"], t.capex * 1e6 * crf(0.035, t.life))   # the pre-start unit is sunk
+    assert np.isclose(c["fom"], (fom_kw("ccgt", 2010) + fom_kw("ccgt", 2028)) * 1e6)
+    # capital of a plant online in 2028, financed over its build lag at the social rate; pre-start unit sunk
+    assert np.isclose(c["capex"], capex_kw("ccgt", 2028, 0.035) * 1e6 * crf(0.035, t.life))
+    assert capex_kw("ccgt", 2028, 0.035) > t.capex
     assert fixed_costs([new], 2027, start=2025) == {"capex": 0.0, "fom": 0.0}
     assert np.isclose(present_value({2025: 1.0}, 0.0, 2025, step=5), 5.0)
     assert np.isclose(present_value({2026: 1.035}, 0.035, 2025), 1.0)
@@ -82,7 +85,9 @@ def test_planner_pathway_is_no_dearer_than_the_agents(run2030):
     m, _, loads = run2030
     p = plan(m, loads)
     assert p.built_mw.loc[2025].sum() == 0                            # no new build in the first period
-    assert p.built_mw.loc[2030, "wind_offshore"] > 0
+    # (before the real fleet and contracted pipeline the planner always added offshore wind by 2030; with
+    # 10.9 GW of offshore CfDs due by 2029 (19 GW by 2031) in the pipeline it need not, so only "it builds something" is required)
+    assert p.built_mw.loc[2030].sum() > 0
     # lead times: offshore (5 y) can reach 2030 only from 2025 decisions, one year of build
     from ukabm.config import PLANNER_BUILD_MW_PER_YEAR
     assert p.built_mw.loc[2030, "wind_offshore"] <= PLANNER_BUILD_MW_PER_YEAR["wind_offshore"] + 1

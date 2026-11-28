@@ -24,6 +24,33 @@ import pandas as pd
 
 SNAPSHOT = Path(__file__).resolve().parents[2] / "data" / "pypsagb_snapshot"
 EXTERNAL = Path(__file__).resolve().parents[2] / "data" / "external"
+# Hourly demand, wind and solar profiles built from NESO and Elexon open data by
+# scripts/build_profiles.py (onshore and offshore wind separately). Used when the file for the profile
+# year exists; otherwise the profile in the PyPSA-GB snapshot (ESPENI, one wind shape) is used.
+PROFILES = Path(__file__).resolve().parents[2] / "data" / "profiles"
+# Starting fleet (vintages, zones, support) and contracted pipeline built from the DUKES station list
+# and the CfD register by scripts/build_fleet.py.
+FLEET = Path(__file__).resolve().parents[2] / "data" / "fleet"
+# Without separate shapes (ESPENI profile), onshore and offshore wind are the one GB wind shape scaled
+# by these factors (the model's original assumption).
+SINGLE_WIND_SHAPE_SCALE = {"wind_onshore_cf": 0.75, "wind_offshore_cf": 1.10}
+# Weights of the onshore and offshore shapes in the GB wind index `wind_cf` (c. 2024 capacities, GW),
+# which the network stage uses for its wind strata and the SEM price proxy for its shape.
+GB_WIND_WEIGHTS = {"wind_onshore_cf": 15.0, "wind_offshore_cf": 15.5}
+
+
+def complete_profiles(prof: pd.DataFrame) -> pd.DataFrame:
+    """Make sure a profile table has `wind_onshore_cf`, `wind_offshore_cf` and the GB index `wind_cf`:
+    a table with one wind shape gets the two scaled copies; a table with separate shapes gets the
+    capacity-weighted index."""
+    prof = prof.copy()
+    if "wind_onshore_cf" not in prof or "wind_offshore_cf" not in prof:
+        for col, k in SINGLE_WIND_SHAPE_SCALE.items():
+            prof[col] = np.clip(prof["wind_cf"].values * k, 0, 1)
+    if "wind_cf" not in prof:
+        w = GB_WIND_WEIGHTS
+        prof["wind_cf"] = sum(prof[c].values * w[c] for c in w) / sum(w.values())
+    return prof
 
 # Interconnector register country -> neighbour price zone (data/external/neighbour_prices_<y>.csv).
 # Ireland (SEM) has no openly licensed hourly series there; it gets a GB-wind-shaped proxy.
@@ -94,14 +121,42 @@ DUKES_TO_TECH = {"Fossil Fuel": "ccgt", "Nuclear": "nuclear", "Bioenergy": "biom
 
 
 class PyPSAGBData:
-    def __init__(self, root: str | os.PathLike | None = None, profile_year: int = 2024):
+    def __init__(self, root: str | os.PathLike | None = None, profile_year: int = 2024,
+                 profiles: str | os.PathLike | None = None):
+        """*profiles*: an hourly profile file to use instead of the default for *profile_year*
+        ("espeni" = the PyPSA-GB/ESPENI profile with one wind shape, the model's original input)."""
         self.root = Path(root) if root else None
         self.profile_year = profile_year
         if self.root is None:
             self._load_snapshot()
         else:
             self._load_raw()
+        open_file = PROFILES / f"profiles_{profile_year}.csv"
+        self.profile_source = "pypsagb"
+        if profiles is not None and str(profiles) != "espeni":
+            self.profiles, self.profile_source = pd.read_csv(profiles), str(profiles)
+        elif profiles is None and open_file.exists():
+            self.profiles, self.profile_source = self._open_profiles(open_file), "open"
+        if self.profiles is None:
+            raise FileNotFoundError(f"no hourly profile for {profile_year}: run scripts/build_profiles.py {profile_year}")
+        self.profiles = complete_profiles(self.profiles)
         self.neighbour_price_shape = self._neighbour_shapes()
+
+    def _open_profiles(self, path) -> pd.DataFrame:
+        """The open NESO/Elexon profile of the profile year, with wind per MW of installed capacity.
+        The file's wind capacity factors are per MW that a wind farm has shown it can produce; the model
+        multiplies them by DESNZ's installed (nameplate) capacity, which is 2-6 % higher, so each wind
+        column is scaled by that year's ratio (data/profiles/validation.csv, nameplate_factor_*)."""
+        prof = pd.read_csv(path)
+        check = PROFILES / "validation.csv"
+        if check.exists():
+            v = pd.read_csv(check).set_index("year")
+            if self.profile_year in v.index:
+                for kind in ("offshore", "onshore"):
+                    k = float(v.loc[self.profile_year, f"nameplate_factor_{kind}"])
+                    for col in [c for c in prof.columns if c.startswith(f"wind_{kind}") and c.endswith("_cf")]:
+                        prof[col] = prof[col] * k
+        return prof
 
     # ------------------------------------------------------------------ raw
     def _load_raw(self):
@@ -162,7 +217,8 @@ class PyPSAGBData:
         self.links.to_csv(path / "zonal_links.csv", index=False)
         self.interconnectors.to_csv(path / "interconnectors.csv", index=False)
         self.zone_demand_share.rename("share").to_csv(path / "zone_demand_share.csv", index_label="zone")
-        self.profiles.round(4).to_csv(path / f"profiles_{self.profile_year}.csv", index=False)
+        if self.profile_source == "pypsagb":      # never write the open NESO/Elexon profile into the snapshot
+            self.profiles.round(4).to_csv(path / f"profiles_{self.profile_year}.csv", index=False)
         self.zone_tech_share.round(5).to_csv(path / "zone_tech_share.csv")
         self.cm_params.to_csv(path / "cm_auction_parameters.csv", index=False)
         self.cfd_strikes.to_csv(path / "cfd_strike_prices_by_round.csv", index=False)
@@ -173,7 +229,8 @@ class PyPSAGBData:
         self.links = pd.read_csv(path / "zonal_links.csv")
         self.interconnectors = pd.read_csv(path / "interconnectors.csv")
         self.zone_demand_share = pd.read_csv(path / "zone_demand_share.csv", index_col=0)["share"]
-        self.profiles = pd.read_csv(path / f"profiles_{self.profile_year}.csv")
+        old = path / f"profiles_{self.profile_year}.csv"       # ESPENI-derived; only some years
+        self.profiles = pd.read_csv(old) if old.exists() else None
         self.zone_tech_share = pd.read_csv(path / "zone_tech_share.csv", index_col=0)
         self.cm_params = pd.read_csv(path / "cm_auction_parameters.csv")
         self.cfd_strikes = pd.read_csv(path / "cfd_strike_prices_by_round.csv")
@@ -185,6 +242,7 @@ class PyPSAGBData:
         are kept); the SEM proxy is (1.25 - 0.75 * GB wind CF) normalised to mean 1, since Irish
         and GB wind are strongly correlated and SEM is gas-marginal most hours."""
         prices = pd.read_csv(EXTERNAL / f"neighbour_prices_{self.profile_year}.csv").iloc[:len(self.profiles)]
+        self.neighbour_prices_eur = prices          # observed day-ahead prices of the profile year, EUR/MWh
         caps = self.interconnector_mw_by_market(self.profile_year)
         w = pd.Series({k: v for k, v in caps.items() if k in prices.columns})
         mean = float((prices[w.index].mean() * w).sum() / w.sum())
@@ -250,6 +308,31 @@ class PyPSAGBData:
             s = g.groupby("zone").p_nom.sum()
             out[mkt] = s / s.sum()
         return out
+
+    def fleet_table(self, year: int) -> pd.DataFrame | None:
+        """Shares of each technology's capacity by zone, vintage and support for a model starting in
+        *year* (data/fleet/fleet_<year>.csv), or None if there is no table for that year."""
+        f = FLEET / f"fleet_{year}.csv"
+        if f.exists():
+            return pd.read_csv(f, keep_default_na=False)
+        later = sorted(int(p.stem.split("_")[1]) for p in FLEET.glob("fleet_*.csv") if int(p.stem.split("_")[1]) > year)
+        if not later:
+            return None
+        # an earlier start: the plant of the next table that was already there, shares re-based
+        t = pd.read_csv(FLEET / f"fleet_{later[0]}.csv", keep_default_na=False)
+        t = t[t.online <= year].copy()
+        t["share"] = t.mw / t.groupby("tech").mw.transform("sum")
+        return t
+
+    def firms_table(self) -> pd.DataFrame | None:
+        """The model's firms: name, type and description (data/fleet/firms.csv)."""
+        f = FLEET / "firms.csv"
+        return pd.read_csv(f) if f.exists() else None
+
+    def pipeline_table(self, year: int) -> pd.DataFrame | None:
+        """Capacity contracted but not yet built at the start of *year* (data/fleet/pipeline_<year>.csv)."""
+        f = FLEET / f"pipeline_{year}.csv"
+        return pd.read_csv(f) if f.exists() else None
 
     def zone_share(self, tech: str) -> pd.Series:
         key = "wind" if tech.startswith("wind") else tech

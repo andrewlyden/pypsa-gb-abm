@@ -8,7 +8,8 @@ import pytest
 
 from ukabm import GBMarketModel, get_scenario
 from ukabm.agents import Plant
-from ukabm.config import CPI_2012_TO_2024, LEGACY_CM_PRICE, RO_SCHEME_END, TECHS
+from ukabm.config import (CPI_2012_TO_2024, LEGACY_CM_PRICE, PLANNER_EXTREME_DAYS, RO_LAST_ONLINE,
+                          RO_SCHEME_END, TECHS, capex_kw)
 from ukabm.costs import Unit, crf, fixed_costs
 from ukabm.market import valley_fill
 from ukabm.planner import evaluate, sample_days, sample_hours, sample_weights
@@ -75,7 +76,7 @@ def test_capex_annuity_runs_over_the_economic_life():
     t = TECHS["ccgt"]
     c = fixed_costs([u], 2040, start=2025)
     assert c["fom"] == 0.0
-    assert c["capex"] == pytest.approx(t.capex * 1000 * 800 * crf(0.035, t.life))
+    assert c["capex"] == pytest.approx(capex_kw("ccgt", 2030, 0.035) * 1000 * 800 * crf(0.035, t.life))
     assert fixed_costs([u], 2055, start=2025)["capex"] == 0.0   # after the economic life
 
 
@@ -83,7 +84,9 @@ def test_capex_annuity_runs_over_the_economic_life():
 def test_ro_support_ends_and_cfd_strikes_are_capacity_weighted(run):
     m, _ = run
     ro = [p for p in m.plants if p.support == "ro"]
-    assert ro and all(p.online <= 2017 and p.ro_end <= min(p.online + 19, RO_SCHEME_END) for p in ro)
+    # the fleet table (scripts/build_fleet.py) allows the RO grace period: wind and biomass accredited
+    # up to 2018 (the earlier random fleet: up to RO_LAST_ONLINE = 2017)
+    assert ro and all(p.online <= RO_LAST_ONLINE + 1 and p.ro_end <= min(p.online + 19, RO_SCHEME_END) for p in ro)
     s = m.data.cfd_strikes
     s = s[(s.technology == "offshore") & (s.capacity_mw > 0) & (s.delivery_year.str[:4].astype(int) <= 2025)]
     expect = (s.strike_price_gbp_per_mwh_2012 * s.capacity_mw).sum() / s.capacity_mw.sum() * CPI_2012_TO_2024
@@ -95,9 +98,15 @@ def test_ro_support_ends_and_cfd_strikes_are_capacity_weighted(run):
 def test_planner_sample_is_balanced_and_weights_sum_to_the_year():
     m = GBMarketModel(get_scenario("baseline"), seed=1, end=2025, network_every=0)
     loads = {y: m.prof.demand_mw.values for y in (2025, 2030)}
-    ordinary, _ = sample_days(m, loads)
-    counts = np.bincount(np.array(ordinary) % 7, minlength=7)
+    ordinary, extreme = sample_days(m, loads)
+    # ordinary days: one per block of seven, the position rotating so that every weekday is sampled
+    # equally often; days that are also extreme days (PLANNER_EXTREME_DAYS) are taken once, as extreme
+    days = m.H // 24
+    rotation = {b + (k % 7) for k, b in enumerate(range(0, days - 6, 7))}
+    counts = np.bincount(np.array(sorted(rotation)) % 7, minlength=7)
     assert counts.max() - counts.min() <= 1                    # every weekday sampled
+    assert set(ordinary) == rotation - set(extreme) and not set(ordinary) & set(extreme)
+    assert PLANNER_EXTREME_DAYS <= len(extreme) <= 2 * PLANNER_EXTREME_DAYS * len(loads)   # peak and mean days
     assert sample_weights(m, loads).sum() == pytest.approx(m.H)
     h = sample_hours(m, loads)
     load = m.prof.demand_mw.values

@@ -4,7 +4,9 @@ The project asks how far the system that many actors build (emergent) is from th
 would build (optimal), where the gap comes from, and which market designs and plans close it. The first
 measurement ([gap.md](gap.md)) put the baseline gap at about £32bn (10 %) over 2025–54. It also showed
 that the model cannot yet say *where* the gap comes from: the decisions that set most of the outcome are
-fixed parameters, not decisions anyone in the model makes.
+fixed parameters, not decisions anyone in the model makes. (November 2026: the government, the system
+operator and the firms' bids are now decisions, and the gap on the current model is about £83bn, 20 %;
+the government follows a FES pathway, so the volumes are still not the firms' to choose. See section 10.)
 
 This page sets out what is missing, grouped by the question each gap blocks, and why it matters. The
 priority list the build agent works from is in the [README](../README.md#status--roadmap); item numbers
@@ -205,7 +207,8 @@ are in the README; the review's section 9 proposes their order.
   1,272 sampled hours understate scarcity. "The optimum chooses some loss of load" in
   [gap.md](gap.md) is largely this. A test should hold the planner's full-year cost at or below that
   of any fleet the model can find. [items 40, 42]
-* **The residual comes first (F17).** The convergence test leaves 3.3 %; the headline is 9.9 %. Close
+* **The residual comes first (F17).** The convergence test leaves 3.3 %; the headline is 9.9 % (earlier
+  model; on the November 2026 foundations model 12.8 % against 19.9 %). Close
   the residual in steps (same fleet, then same options, then investment) to under 1 % before reading
   gaps. [item 42] Other investment models show that the price projection and the order of moves drive
   results as much as anything firms are assumed to want (F8, F9). [item 45]
@@ -224,3 +227,40 @@ are in the README; the review's section 9 proposes their order.
 
 Also new: a parameter register with sensitivity analysis and a replication count [46]; real firm
 portfolios [52]; an equilibrium model as the exact answer for the risk rung [54].
+
+## 10. What was done about it (28 Nov 2026)
+
+Most of section 9 was implemented in the same week; the table at the top of the
+[foundations review](review_2026-11_foundations.md) lists every finding and its status. In short:
+
+* **Inputs are now data with sources.** Profiles for 2021–2025 from NESO and Elexon; the starting
+  fleet, its owners and the contracted pipeline from DUKES and the CfD register; costs from DESNZ's 2025
+  generation costs; hurdle rates from CEPA; exogenous drivers from a FES 2025 pathway; historical
+  prices and capacities for back-casts. Much of this was already in PyPSA-GB, whose rules for offers
+  under support and whose scarcity curve are reused.
+* **The firms are real.** Twelve firms hold the plants their companies own. Their traits are set by
+  five types and remain assumptions.
+* **The defaults are the forward-looking rules** (README items 2–6): expectation-based bids, a
+  target-tracking government and a reliability-standard Capacity Market target. The earlier model is
+  the benchmark scenario `legacy_rules`.
+* **Nothing is fitted to auctions or pathways.** A handful of operating parameters are set on 2025 and
+  checked on 2021–2024; the first auctions and the 2030–2050 fleet are compared with the auctions held
+  and with published pathways ([calibration.md](calibration.md)).
+* **What the checks say.** The operating model holds over five years on energy and mean price, not on
+  the price distribution. The first offshore strike is 15 % above Round 7, the onshore strike 22 %
+  below and solar at it; the first T-4 clears at £12/kW against £27. The baseline is inside the range of
+  the FES 2025 pathways on fleet and demand except for heat pumps (6 million homes in 2050 against 9–24
+  million), offshore wind in 2030 and batteries to 2035.
+* **What the gap says now.** About £83bn (20 %), most of it the government's pathway (offshore wind,
+  hydrogen power) against a copperplate optimum with no emissions limit; the agents' system emits
+  about 110 Mt less. Firm traits move it by £8bn at most. This is the check from section 1 failing in a
+  new way: the volumes are now a decision, but the government's, made against a published pathway.
+
+The next two runs follow directly: a planner held to the agents' emissions (item 10a), which splits
+the gap into ambition and efficiency; and a government that sets CfD volumes on cost rather than on
+the pathway, so that the firms' and the government's decisions can both be read against the optimum.
+
+Still open, in the order the review proposed: the yardstick table (40), the convergence residual in
+steps (42), the investment hindcast from 2015 (43, with the data now in `data/history/`), firms'
+forecasts and non-delivery (45), sensitivity analysis on the parameter register (46), uncertain futures
+(35), and the behavioural decision arm (55).

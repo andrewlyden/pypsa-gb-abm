@@ -1,37 +1,52 @@
 # pypsa-gb-abm — agent-based GB electricity market model linked to PyPSA-GB
 
-A modular Python (Mesa + PyPSA) agent-based model of the **GB electricity market** — hourly operation
-(bidding, dispatch, pricing) and annual investment (technology choice, expectations, CfD / Capacity
-Market / carbon policy) — linked to [PyPSA-GB](https://github.com/andrewlyden/PyPSA-GB) data and its
-zonal network, with **multi-energy coupling** to heat (household heat-pump agents), gas networks, EVs
-and hydrogen.
+A Python (Mesa + PyPSA) agent-based model of the **GB electricity market**: hourly operation (offers,
+dispatch, prices) and annual investment (CfD rounds, Capacity Market auctions, merchant projects) by
+twelve firms with the plants their companies own, a government and a system operator, compared with a
+least-cost plan for the same system. It is linked to [PyPSA-GB](https://github.com/andrewlyden/PyPSA-GB)
+for the zonal network and for market rules and data, and has **multi-energy coupling** to heat
+(household heat-pump agents), gas networks, EVs and hydrogen.
 
-> ⚠️ Prototype. The 2025 operating year is calibrated against GB outturn ([table](results/calibration_2025.md));
-> the 2026-2050 pathway is not validated and numbers are illustrative. See [assumptions](docs/assumptions.md).
+> ⚠️ Research prototype. The operating model is calibrated on 2025 and checked on 2021–2024; the first
+> auctions and the 2030–2050 fleet are compared with the auctions held and with published pathways, and
+> nothing is fitted to them ([how parameters are set and checked](docs/calibration.md)). Numbers are not
+> forecasts. See [assumptions](docs/assumptions.md).
 
+* Design: [model design](docs/model_design.md) · [description by the ODD protocol](docs/odd.md) ·
+  [assumptions & limitations](docs/assumptions.md)
+* Evidence: [calibration and checks](docs/calibration.md) · [parameter register](docs/parameters.md) ·
+  [data register and licences](docs/data.md)
+* Optimal vs emergent: [the gap](docs/gap.md) · [roadmap: what the model is missing](docs/roadmap.md)
+* Reviews: [foundations review](docs/review_2026-11_foundations.md) (how the model compares with other
+  approaches; a table at its top says what was done about each finding) · [code review](docs/review_2026-11.md)
 * Research: [literature review](docs/research/literature_review.md) ·
+  [what this model takes from other models](docs/research/what_we_take.md) ·
   [capability-vs-challenge matrix](docs/research/capability_matrix.md) ·
   [gap analysis](docs/research/gap_analysis.md)
-* Reviews: [foundations review](docs/review_2026-11_foundations.md) (how the model compares with other
-  approaches, which assumptions do not hold up, what reuse needs) · [code review](docs/review_2026-11.md)
-* Design: [model design](docs/model_design.md) · [assumptions & limitations](docs/assumptions.md)
-* Optimal vs emergent: [the gap](docs/gap.md) · [roadmap: what the model is missing](docs/roadmap.md)
+* Project: [changelog](CHANGELOG.md) · [contributing](CONTRIBUTING.md) · [citation](CITATION.cff) ·
+  [use of AI tools](docs/ai_use.md)
 
 ## Quick start
 ```bash
-pip install -e .            # numpy pandas scipy matplotlib mesa pypsa highspy
-pytest -q                   # 89 tests (+1 slow), ~12 min
-python scripts/run_scenarios.py baseline --end 2030      # ~40 s
-python scripts/run_scenarios.py                          # all 6 scenarios 2025-2050 (~4 min each)
-python scripts/make_plots.py                             # -> docs/figures/
-python scripts/compare_outturn.py                        # 2025 vs GB outturn -> results/calibration_2025.md
+pip install -e .            # Python >= 3.11; numpy pandas scipy matplotlib mesa pypsa highspy
+pytest -q                   # 125 tests, about 14 minutes (they include planner solves)
+python scripts/run_scenarios.py baseline --end 2030      # ~1 min
+python scripts/run_scenarios.py                          # all 6 scenarios 2025-2050 (~3 min each)
+python scripts/run_backcast.py                           # 2021-2025 against GB outturn -> results/backcast.md
+python scripts/check_auctions.py                         # first CfD round and T-4 against AR7 and 2029-30
+python scripts/compare_pathways.py                       # 2030-2050 against FES, CCC, Clean Power 2030
 python scripts/run_ensemble.py                           # baseline, no_cfd, heat_push x 5 seeds
 python scripts/run_gap.py                                # optimal vs emergent: planner, ladder, levers (hours)
 python scripts/run_convergence.py                        # convergence test: competitive benchmark vs the optimum
-python scripts/run_planner_sensitivity.py                # the optimum under other build limits, VoLL, carbon value, cost of capital (~90 min)
+python scripts/run_planner_sensitivity.py                # the optimum under other build limits, VoLL, carbon value, cost of capital
+python scripts/make_plots.py                             # -> docs/figures/
 python scripts/build_docs.py --open                      # README and docs/ as HTML in a browser (pip install markdown)
-# optional: rebuild the outturn reference / neighbour prices (public APIs, no key)
-python scripts/fetch_outturn.py 2024 2025 && python scripts/fetch_neighbour_prices.py 2024
+# rebuild the inputs from their sources (public data, no key)
+python scripts/build_profiles.py 2024                    # hourly demand, wind, solar from NESO and Elexon
+python scripts/build_fleet.py                            # starting fleet, owners and pipeline from DUKES and the CfD register
+python scripts/build_costs.py                            # technology costs from DESNZ generation costs
+python scripts/build_history.py                          # annual fuel, carbon and power prices 2010-2025
+python scripts/fetch_outturn.py 2021 2022 2023 2024 2025 && python scripts/fetch_neighbour_prices.py 2024
 # optional: rebuild the PyPSA-GB snapshot / run on a live clone
 python scripts/extract_pypsagb_snapshot.py /path/to/PyPSA-GB
 python scripts/run_scenarios.py baseline --pypsa-gb /path/to/PyPSA-GB
@@ -40,79 +55,120 @@ python scripts/run_scenarios.py baseline --pypsa-gb /path/to/PyPSA-GB
 from ukabm import GBMarketModel, get_scenario
 m = GBMarketModel(get_scenario("heat_push"), end=2040, seed=1)
 df = m.run()            # annual metrics: prices, mix, emissions, policy costs, HP/EV stock, gas tariffs
+m.firm_panel()          # one row per firm and year: profit, capacity by technology, MW committed by route
+m.auctions()            # one row per auction and year: CfD pots, Capacity Market, government tenders
+
+sc = get_scenario("baseline")
+sc["fes_pathway"] = "Falling Behind"        # exogenous drivers from another FES 2025 pathway
+sc["policy"] = {"hp_grant": 10000.0}        # any key the model does not read raises an error
+legacy = get_scenario("legacy_rules")       # the model as it was before November 2026
 ```
 
 ## Layout
 ```
-ukabm/config.py        technologies, fuels, policy parameters (indicative)
-ukabm/agents.py        GenCo agents (offers, CfD/CM bids, NPV investment), Plant
-ukabm/decisions.py     decision interface: DecisionMaker, RuleBased (default), registry (`decision_logic`)
+ukabm/config.py        technologies, costs, hurdle rates, policy parameters, defaults (docs/parameters.md)
+ukabm/agents.py        firms (Mesa agents) and their plants
+ukabm/decisions.py     decision interface: DecisionMaker; ExpectationBids (default), RuleBased; registry
 ukabm/observations.py  what a firm may know (Observation), action spaces, rewards (Outcome)
-ukabm/institutions.py  government agent: CfD round settings (volume, £ budget, caps); `fixed` | `targets`
-ukabm/market.py        vectorised hourly clearing, storage arbitrage, valley-filling
-ukabm/model.py         GBMarketModel (Mesa): annual loop, auctions, settlement, investment
+ukabm/institutions.py  government (CfD round settings; targets | fixed | least_cost | bills | political), system operator
+ukabm/market.py        vectorised hourly clearing, scarcity mark-up, storage arbitrage, valley-filling
+ukabm/model.py         GBMarketModel: annual loop, auctions, tenders, settlement, investment, firm panel
+ukabm/drivers.py       exogenous drivers from a FES 2025 pathway
 ukabm/multienergy.py   HeatModule (household agents), GasNetworkModule, EVModule, HydrogenModule
 ukabm/network.py       BM-style redispatch (bids/offers) on the PyPSA-GB zonal network, ETYS boundary limits
-ukabm/data/pypsagb.py  PyPSA-GB adapter (raw clone or bundled snapshot)
-ukabm/scenarios.py     baseline, high_carbon, no_cfd, heat_push, no_capacity_market, high_gas
-ukabm/outturn.py       model-vs-outturn comparison (data/outturn: NESO generation mix + CI, Elexon)
+ukabm/data/pypsagb.py  data adapter: PyPSA-GB snapshot, profiles, fleet tables
+ukabm/scenarios.py     scenarios from ukabm/data/scenarios.toml, validated
+ukabm/outturn.py       model-vs-outturn comparison
 ukabm/ensemble.py      multi-seed runs (run_ensemble, parallel) and per-year bands
 ukabm/costs.py         system-cost accounting shared by every run (resource cost; transfers cancel)
 ukabm/planner.py       the optimum: PyPSA multi-period capacity expansion; least-cost evaluator dispatch
 ukabm/gap.py           optimal vs emergent: gap runs, investment/operation split, ladder of agent frictions
+data/                  profiles, fleet, parameters, history, fes, outturn, external, pypsagb_snapshot (docs/data.md)
 ```
 
-## 2025 calibration (baseline, seed 42) vs GB outturn
-| | model | outturn 2025 |
-|---|---|---|
-| price, time-weighted mean (£/MWh) | 83.9 | 79.9 (Elexon MID) |
-| carbon intensity, NESO basis: wholesale / after BM redispatch (g/kWh) | 113 / 122 | 130 (NESO, generation-weighted) |
-| gas / wind after BM redispatch (TWh) | 75 / 88 | 77 / 86 |
-| nuclear / biomass (TWh) | 35 / 20 | 34 / 20 |
-| imports / exports (TWh) | 45 / 15 | 44 / 15 (Elexon FUELHH) |
-| constraint cost (£bn) | 0.70 | 1.83, of which ~0.54 BM premia not modelled (LCP Delta 2026, NESO data) |
-| renewable turn-down in the BM (TWh) | 6.9 | 10.4 |
+## Checks against data (nothing is fitted to these)
+Operating back-cast, each year on its own weather, fleet and prices; only 2025 was used for calibration
+([full table](results/backcast.md), [how parameters are set](docs/calibration.md)):
 
-The network stage redispatches the copperplate schedule on the PyPSA-GB zones with dated ETYS boundary
-capabilities. It turns down Scottish wind behind B4/B6 and turns up gas in England, which closes half of the CI gap.
-Interconnector flows enter at their landing zones (mostly southern England), so Scottish demand is not
-netted by imports; constraint cost is ~45 % and turn-down ~35 % below outturn (excluding BM premia).
-Remaining residuals: the model has no CHP/waste "other" generation (4.7 TWh, ~+5 g/kWh) and its price
-distribution is too narrow (no negative hours). Full table: [results/calibration_2025.md](results/calibration_2025.md).
+| model / outturn | 2021 | 2022 | 2023 | 2024 | 2025 |
+|---|---|---|---|---|---|
+| mean price against day-ahead baseload (£/MWh) | 115 / 127 | 191 / 212 | 97 / 97 | 80 / 76 | 86 / 84 |
+| wind and solar before curtailment (TWh) | 76 / 76 | 92 / 94 | 94 / 97 | 103 / 105 | 112 / 115 |
+| gas after redispatch (TWh) | 106 / 107 | 113 / 111 | 84 / 87 | 68 / 73 | 76 / 77 |
+| net imports (TWh) | 25 / 25 | −3 / −4 | 26 / 23 | 39 / 33 | 32 / 29 |
+| carbon intensity after redispatch, NESO basis (g/kWh) | 169 / 187 | 190 / 183 | 143 / 151 | 121 / 128 | 126 / 130 |
+| price p05 / p95 (£/MWh), model | 80 / 131 | 119 / 215 | 36 / 121 | 21 / 101 | 22 / 109 |
+| price p05 / p95 (£/MWh), outturn (Elexon MID) | 42 / 249 | 61 / 400 | 21 / 161 | 9 / 111 | 9 / 123 |
+| hours with a negative price | 0 / 33 | 0 / 66 | 0 / 214 | 0 / 248 | 0 / 244 |
+
+The first auctions of a run that starts in 2025, against the auctions held ([results/auction_check.md](results/auction_check.md)):
+
+| | model (median of 5 seeds) | held |
+|---|---|---|
+| CfD strike, offshore wind (£/MWh, 2024 prices) | 105 | 91 (Allocation Round 7) |
+| CfD strike, onshore wind | 56 | 72 |
+| CfD strike, solar | 65 | 65 |
+| Capacity Market T-4 for 2029 (£/kW) | 12 | 27 |
+
+Why the auctions are a check and not a target: over the seven rounds held, the cleared offshore wind
+strike has been anywhere from 0.42 to 1.75 times the official levelised cost of the day
+([results/cfd_rounds_replay.md](results/cfd_rounds_replay.md)).
+
+The baseline in 2030–2050 is inside the range of the four FES 2025 pathways on fleet and demand, with
+three exceptions: heat pumps (6 million homes in 2050 against 9–24 million), offshore wind in 2030
+(33 GW against 36–48 GW) and batteries to 2035 ([results/pathways_comparison.md](results/pathways_comparison.md)).
 
 ## Optimal versus emergent: the gap (illustrative)
 The same system solved two ways: the agents (many actors, today's market design) and a PyPSA
 multi-period least-cost plan (one planner, perfect foresight, 3.5 %), both costed by one least-cost
-dispatch over 8,760 h ([method and results](docs/gap.md)). Present value of system cost 2025–2054, £bn,
-median of 3 seeds:
+dispatch over 8,760 h, both holding the same reserve and response requirement
+([method and results](docs/gap.md)). Present value of system cost 2025–2054, £bn, for the seed with
+the median gap; the baseline on seeds 1–3 [range], other runs on seed 1:
 
-| run | optimal | agents | gap [range] | of which investment / operation | gap % |
+| run | optimal | agents | gap | of which investment / operation | gap % |
 |---|---|---|---|---|---|
-| baseline (full agents) | 321 | 352 | 32 [31–32] | 28 / 4 | 9.9 |
-| baseline, idealised agents | 320 | 356 | 36 [34–38] | 33 / 3 | 11.2 |
-| no_cfd | 318 | 375 | 58 [56–59] | 56 / 2 | 18.2 |
-| no_capacity_market | 319 | 337 | 18 [16–18] | 14 / 4 | 5.6 |
-| heat_push | 390 | 425 | 35 [35–37] | 32 / 3 | 9.0 |
-| high_carbon | 310 | 346 | 36 [35–37] | 32 / 4 | 11.6 |
-| high_gas | 354 | 392 | 38 [37–39] | 33 / 5 | 10.7 |
-| competitive_benchmark (convergence test) | 315 | 323 | 10 [8–13] | 4 / 6 | 3.3 |
+| baseline (full agents) | 417 | 500 | 83 [82–84] | 71 / 12 | 19.9 |
+| baseline, idealised agents | 419 | 510 | 91 | 78 / 13 | 21.6 |
+| baseline, onshore wind and solar held to FES levels | 434 | 498 | 65 | 53 / 12 | 14.9 |
+| baseline, no reserve requirement | 416 | 499 | 83 | 71 / 12 | 20.0 |
+| baseline, previous decision rules (fixed CfD volumes, CM formula, rule-based bids) | 417 | 479 | 62 | 50 / 13 | 14.9 |
+| no_cfd | 417 | 459 | 42 | 35 / 7 | 10.1 |
+| no_capacity_market | 416 | 494 | 79 | 67 / 11 | 18.9 |
+| heat_push | 501 | 568 | 67 | 53 / 14 | 13.3 |
+| high_carbon | 414 | 488 | 74 | 59 / 15 | 17.8 |
+| high_gas | 453 | 521 | 68 | 52 / 16 | 15.0 |
+| competitive_benchmark (convergence test) | 416 | 469 | 53 [53–56] | 34 / 19 | 12.8 |
 
-* The gap is mostly **what is built**: too little solar and onshore wind by 2030, then too much
-  offshore wind, OCGT and batteries by 2050 (88 against 40 GW offshore), while the optimum builds
-  onshore wind and gas CCS. The agents' system emits more than the optimum throughout.
-* **Firm traits barely move it, but mostly because they cannot.** Renewable volumes are set by the CfD
-  parameters (6 GW/yr, 60/20/20; bids never reach the caps) and firm capacity by the CM target formula,
-  so firms decide who builds, not how much. Idealised firms leave a larger gap (£36bn). Items 1–7 make
-  the government, the system operator and the firms' bids real decisions; the headline runs do not
-  use them yet.
-* **CfDs keep the system near the optimum** (without them the gap nearly doubles); the **Capacity
-  Market** as modelled overshoots (without it the gap halves, at the cost of some loss of load).
-* **Under textbook conditions the agents get within 3.3 % of the optimum** (energy-only market,
-  idealised merchant firms on lifetime forecasts; median of 3 seeds), mostly operation rather than
-  investment, with very different fleets at nearly the same cost (a flat, near-optimal cost surface).
-  Matched build limits, consistent battery services and better storage dispatch would shrink it.
-* The optimum has no reserve or response requirement and sees one weather year, which overstates the
-  gap (25 GW of batteries alone ≈ £1.5bn/yr in 2050); see the caveats in [docs/gap.md](docs/gap.md).
+* **The gap now measures the published pathway more than the market.** The government buys the FES
+  2025 pathway's wind, solar, gas CCS and hydrogen power; the optimum is a copperplate least-cost plan
+  at the model's carbon prices with no emissions limit. In 2050 the agents have 103 GW of offshore wind
+  against the optimum's 33 GW, 21 GW of hydrogen power against none and 36 GW of batteries against 5;
+  the optimum has more onshore wind and solar and 13 GW of OCGT. The agents' system emits about
+  130 Mt less over 2025–2054, so part of the gap buys decarbonisation the optimum does not choose.
+  A planner held to the agents' emissions (item 10a) is the next run.
+* **Firm traits move it by £8bn at most, because the firms do not decide the volumes.** Idealised
+  firms leave a larger gap (more merchant batteries at a 3.5 % hurdle rate).
+* **Without new CfDs the gap halves (£42bn), with higher emissions than the optimum**: firms build
+  onshore wind near the optimum's level but little solar. This reverses the first measurement, where
+  CfDs narrowed the gap; the difference is that the government now buys the pathway's volumes.
+* **Part of the gap is the planner's freedom**: held to the FES maxima for onshore wind and solar, it
+  builds 61 GW of offshore wind and the gap falls to £65bn. Neither side pays for network
+  reinforcement.
+* **Reserve and response do not move it** (£83.3bn without the requirement against £82.8bn with it, seed 1).
+* **Switching the defaults to the new decision rules raises the gap from £62bn to £83bn.** Under the
+  previous rules (fixed CfD volumes, the CM margin formula, rule-based bids) the agents also end with
+  about 106 GW of offshore wind, but no gas CCS or hydrogen power; the target-tracking government now
+  buys the FES pathway's 16 GW of gas CCS and 21 GW of hydrogen power in 2050, which the optimum does
+  not choose (12 GW of CCS, no hydrogen). The maintainer chose the new rules as the default (28 Nov
+  2026); the previous rules stay as a named run.
+* **The convergence test fails on this model: 12.8–13.5 % against the 3 % aim** (energy-only market,
+  idealised merchant firms held to the planner's build limits). The firms build 64 GW of batteries
+  against the optimum's 5, paid by fixed ancillary and trading pots that no market clears (items 56 and
+  58 replace them), and 78 against 123 GW of solar; operation is over a third of the gap. Until it
+  passes, read the headline gap as an upper bound on the cost of the market design.
+
+The first measurement (£32bn, 10 %, on the model before November 2026, with fixed CfD volumes and
+stylised firms) is kept in the history of [docs/gap.md](docs/gap.md); the numbers are not comparable.
 
 ![gap over time](docs/figures/gap_over_time.svg)
 ![gap ladder](docs/figures/gap_ladder.svg)
@@ -121,29 +177,42 @@ median of 3 seeds:
 Ensembles, median [min–max] of seeds 1–5 ([results/ensemble_summary.md](results/ensemble_summary.md)). Seeds vary
 agent and path draws, not weather, demand, fuel or carbon paths.
 
-| scenario | price 2030 (£/MWh) | price 2050 (£/MWh) | CI 2050 (g/kWh) | LOLE total 2025-50 (h) | HP homes 2050 (m) | offshore wind 2050 (GW) |
-|---|---|---|---|---|---|---|
-| baseline | 88 [86–90] | 44 [43–46] | 13 [13–14] | 0 [0–0] | 8.0 [7.7–8.3] | 87 [84–89] |
-| heat_push | 92 [91–95] | 58 [55–60] | 22 [19–23] | 0 [0–30] | 27.3 [27.3–27.5] | 87 [84–89] |
-| no_cfd | 92 [91–95] | 85 [84–88] | 29 [28–31] | 0 [0–0] | 5.8 [5.0–6.0] | 3 [0–5] |
+| scenario | price 2030 (£/MWh) | price 2050 (£/MWh) | CI 2050 (g/kWh) | loss of load 2025–50 (h) | heat-pump homes 2050 (m) | offshore wind 2050 (GW) | batteries 2050 (GW) |
+|---|---|---|---|---|---|---|---|
+| baseline | 83 [83–84] | 32 [31–32] | 1.9 | 0 | 6.0 [5.1–6.3] | 103 | 36 [36–37] |
+| heat_push | 91 [90–96] | 45 | 4.6 [4.5–4.6] | 136 [132–154] | 26.9 [26.5–27.0] | 103 | 40 |
+| no_cfd | 95 [94–95] | 77 [76–77] | 10.8 [10.5–10.9] | 19 [14–26] | 5.8 [5.0–6.0] | 26 | 28 [24–30] |
 
 All scenarios, seed 42:
 
-| scenario | price 2030 / 2050 (£/MWh) | CI 2050 (g/kWh), direct (NESO basis) | LOLE total 2025-50 (h) | HP homes 2050 | batteries 2030 / 2050 (GW) |
-|---|---|---|---|---|---|
-| baseline | 87 / 44 | 13 (20) | 0 | 8.4 m | 6 / 26 |
-| high_carbon (£300/t 2050) | 94 / 47 | 7 (11) | 0 | 7.6 m | 7 / 28 |
-| no_cfd | 92 / 85 | 27 (40) | 0 | 5.9 m | 5 / 6 |
-| no_capacity_market | 93 / 57 | 11 (17) | 79 | 7.0 m | 7 / 16 |
-| heat_push (£11.5k grant, £25/MWh levy rebalancing) | 92 / 57 | 20 (27) | 0 | 27.5 m | 6 / 24 |
-| high_gas (central gas path + £15/MWh_th) | 112 / 61 | 18 (25) | 0 | 15.5 m | 7 / 35 |
+| scenario | price 2030 / 2050 (£/MWh) | CI 2050 (g/kWh), direct (NESO basis) | loss of load 2025–50 (h) | heat-pump homes 2050 | batteries 2030 / 2050 (GW) | unabated gas 2050 (GW) |
+|---|---|---|---|---|---|---|
+| baseline | 83 / 32 | 2 (5) | 0 | 6.1 m | 14 / 36 | 7 |
+| high_carbon (£300/t in 2050) | 89 / 37 | 2 (5) | 0 | 5.9 m | 14 / 46 | 7 |
+| no_cfd | 95 / 77 | 11 (21) | 27 | 6.0 m | 10 / 29 | 18 |
+| no_capacity_market | 83 / 32 | 1 (4) | 257 | 5.4 m | 12 / 26 | 0 |
+| heat_push (£11.5k grant, £25/MWh levy rebalancing) | 92 / 45 | 5 (8) | 137 | 26.8 m | 17 / 40 | 24 |
+| high_gas (central gas path + £15/MWh_th) | 107 / 44 | 2 (5) | 8 | 13.0 m | 16 / 54 | 9 |
 
-The central gas path now includes the 2026 spike (£55/MWh_th in 2026, £63 in 2027, easing to £35 by 2030;
-[assumptions](docs/assumptions.md)), so wholesale prices peak at ~£150/MWh in 2027 in every scenario. CfDs
-drive offshore wind and lower long-run prices; without a Capacity Market, loss of load appears from the late 2030s
-(79 h over 2033–50) rather than as an early scarcity episode; high gas prices and levy rebalancing both accelerate
-heat-pump uptake, which raises winter peak and carbon intensity until the fleet catches up. Loss-of-load hours
-are seed-dependent (0–30 h across seeds in heat_push) and should not be quoted from one seed.
+* **The baseline follows the government's target path**, which is the FES 2025 Holistic Transition
+  pathway: 103 GW of offshore wind, 47 GW of onshore wind and 96 GW of solar by 2050, with
+  16 GW of gas CCS and 21 GW of hydrogen power under government contracts. Wholesale prices fall
+  from £83/MWh in 2030 to £32 in 2050 while the levy that pays for the contracts rises from
+  £21 to £67/MWh. The seeds barely move it, because the volumes are the government's.
+* **Without new CfDs** firms build onshore wind and little else (26 GW offshore, the contracted
+  pipeline), prices stay at £77/MWh and emissions in 2050 are 5 times the baseline's.
+* **The Capacity Market reaches its £75/kW price cap in 2034** and stays there for 11 years: at
+  the published costs new gas plant bids above the cap, so batteries are the only entrant. The baseline
+  still loses no load. Without the Capacity Market 257 hours are lost over 2031–2045; with the
+  heat-pump push (27 million homes) 137 hours are lost even with it. The model has no gas
+  engines, demand-side response or plant refurbishment, which is what cleared under the cap in the
+  auctions held ([known inconsistencies](docs/assumptions.md)), so read these loss-of-load numbers as a
+  property of this model's Capacity Market, not of the scheme.
+* **Heat pumps stay far below the pathways** (6 million homes in 2050 against 9–24 million) unless the
+  grant and the levy are changed; a high gas price doubles uptake.
+
+The central gas path includes the 2026 spike (£55/MWh_th in 2026, £63 in 2027, easing to £35 by 2030;
+[assumptions](docs/assumptions.md)), so wholesale prices peak at about £142/MWh in 2027 in every scenario.
 
 ![scenarios](docs/figures/scenario_comparison.svg)
 ![capacity](docs/figures/capacity_mix.svg)
@@ -152,27 +221,31 @@ are seed-dependent (0–30 h across seeds in heat_push) and should not be quoted
 
 | area | status |
 |---|---|
-| Hourly GB market clearing (agent offers, ORDC scarcity) | ✅ works, unit-tested |
-| Interconnectors: per-market import offers + export bids on observed 2024 neighbour price shapes | ✅ works; calibrated to 2025 flows (45/15 TWh vs 44/15) |
-| 2025 calibration vs outturn (`scripts/compare_outturn.py`) | ✅ price +6 %, gas/imports/exports/nuclear/biomass within 10 %; CI (NESO basis) −13 % with explained residuals (curtailment, "other") |
+| Hourly GB market clearing (offers by support terms, scarcity mark-up on the de-rated margin) | ✅ works, unit-tested; prices can be negative. ⚠️ Distribution too narrow: no negative-price hours in 2021–2025 (244 in 2025), p05 about twice outturn, p95 10–12 % low |
+| Interconnectors: per-market import offers and export bids | ✅ historical years on the neighbours' observed prices; future years on price shapes with levels calibrated to 2025 flows. Net imports within 4 TWh of outturn in 2021–2025 |
+| Operating back-cast 2021–2025 (`scripts/run_backcast.py`) | ✅ calibrated on 2025 only: wind and solar within 3 %, gas within 10 %, mean price within 3 % (2023–25) and 12 % low (2021–22). [results/backcast.md](results/backcast.md) |
+| Hourly profiles (`scripts/build_profiles.py`) | ✅ demand, onshore and offshore wind (available output) and solar for 2021–2025 from NESO and Elexon open data, checked against DESNZ load factors. ⚠️ forward runs use one weather year (2024); regional wind profiles built but not used |
+| Starting fleet, owners, contracted pipeline (`scripts/build_fleet.py`) | ✅ DUKES 2026 station list and capacities, CfD register, RO rules; 32 GW of contracted wind and solar. ⚠️ contracts matched to plant by round and year, not by project; no attrition; Capacity Market agreements of unbuilt batteries not included |
+| Firms | ✅ twelve firms with real portfolios (`data/fleet/firms.csv`); firm panel (`firm_panel()`, Mesa DataCollector). ⚠️ traits by five types are assumptions |
+| Costs and required returns | ✅ DESNZ Electricity Generation Costs 2025 by commissioning year; CEPA 2025 hurdle rates by technology, merchant uplift. ⚠️ battery, nuclear, biomass costs indicative |
 | Storage arbitrage (battery, pumped hydro), smart EV valley-filling, electrolysers | ✅ works (heuristic, perfect intra-day foresight; storage fleet dispatched in price-aware tranches) |
-| Merchant investment (5 heterogeneous GenCos, NPV on re-forecast prices) | ✅ works |
-| Decision interface (`ukabm.decisions`): every GenCo decision behind one `DecisionMaker`, selectable per scenario and GenCo | ✅ rules by default, results unchanged; ready for government, Q-learning and LLM decision makers |
-| CfD allocation rounds with pots; 2-way CfD settlement | ✅ works. ⚠️ Volume fixed at 6 GW/yr (60/20/20) with no £ budget; bids (levelised cost ± noise) never reach the caps, so the auction decides who builds, not how much (roadmap items 2–3) |
-| Government / system operator as agents (CfD budgets, CM target, rule changes) | ⚠️ CfD government done (`ukabm.institutions`: `fixed` default, `targets` with £ budget, adaptive caps, levy guard); not yet the default in the headline runs. System operator for the CM done (`standard`: reliability standard and T-1) |
-| T-4 Capacity Market with sloping demand curve | ✅ works (no T-1, no penalties); fixed Nov 2026: no acceptance beyond the end of the demand curve, new-build bids on the t+3 forecast. ⚠️ default target ~25 % above published; `system_operator: "standard"` matches it (39.5 vs 39.4 GW, delivery 2029) |
-| Retirement on persistent losses / end of life | ✅ works |
-| PyPSA-GB link: zonal network, ESPENI profiles, DUKES siting, IC register, CM/CfD data | ✅ works (bundled snapshot or live clone) |
-| Network stage: BM-style redispatch (bids/offers) on PyPSA-GB zones with dated ETYS boundary capabilities and monthly availability, 96 wind-stratified hours | ✅ 2025: £0.70bn vs £1.29bn outturn excl. BM premia; 6.9 vs 10.4 TWh turn-down; post-BM gas/wind within 3 TWh, CI 8 g/kWh low. Boundary cuts tested for bypass routes; IC flows at landing zones. Siting by resource share (national pricing); LMP siting is the `locational_signal` sensitivity. ⚠️ Single GB wind shape for all zones; ~£0 in 2030 (see roadmap); redispatch is reported only, not settled or passed to consumers (no BSUoS) |
-| Heat-pump household agents + gas network tariff feedback | ✅ works (stylised, synthetic temperature) |
+| Decision interface (`ukabm.decisions`, `ukabm.observations`) | ✅ every firm decision behind one `DecisionMaker` with a declared information set; `expectations` by default, `rules` for the earlier model; ready for learning and LLM decision makers |
+| CfD allocation rounds | ✅ government sets volume, £ budget and caps to a target path (the FES pathway's capacity); firms bid the lowest strike that meets their required return. [Auction check](results/auction_check.md): offshore +20 %, onshore −13 %, solar 0 % against Round 7, unfitted. ⚠️ every award is built |
+| Capacity Market (T-4 and T-1) | ✅ target from the reliability standard, NESO de-rating factors, build-rate limits; first T-4 £12/kW against £27 in the auction held; at the £75 cap from 2034. ⚠️ no small engines, demand response or refurbishment; at DESNZ 2025 costs new gas plant is above the price cap, so new capacity is mostly batteries |
+| Government tender for gas CCS and hydrogen power (`dpa_round`) | ⚠️ stylised: contracts the pathway's capacity at each project's missing money (stands for Dispatchable Power Agreements and hydrogen to power) |
+| Exogenous drivers (`ukabm/drivers.py`) | ✅ a FES 2025 pathway sets non-heat demand growth, EVs, electrolysers, interconnectors, nuclear and pumped hydro. [Comparison with published pathways](results/pathways_comparison.md) |
+| Retirement on persistent losses / end of life | ✅ works; existing gas plant on a 40/45-year technical life (assumed) |
+| PyPSA-GB link | ✅ zonal network, interconnector register, CfD and Capacity Market data (bundled snapshot or live clone); rules for offers under support, the scarcity curve and de-rating factors reused. ⚠️ PyPSA-GB's station-level registers (LCCC contract status, RO accreditation, Capacity Market register) are not yet read |
+| Network stage: BM-style redispatch on PyPSA-GB zones with dated ETYS boundary capabilities, 96 wind-stratified hours | ✅ 2025: £0.9bn against £1.3bn outturn without BM premia; 7.7 against 10.4 TWh turned down; gas and wind after redispatch within 2 TWh. ⚠️ one GB wind shape for all zones; redispatch is reported only, not settled or passed to consumers |
+| Heat-pump household agents + gas network tariff feedback | ✅ works (stylised, synthetic temperature). ⚠️ 5 million heat-pump homes in 2050 in the baseline against 9–24 million in FES 2025 |
 | Hydrogen: electrolysers + H2 turbine tech | ⚠️ stub-level: exogenous H2 price, no H2 storage/network |
-| Batteries: revenue stack (day-ahead arbitrage + ancillary and intraday/BM pots shared across the fleet + CM) | ✅ 2025 stack £64k/MW/yr before CM (Modo index £73k incl. CM); batteries enter via CM (stepwise supply curve: each chunk counts the batteries ahead of it) and merchant NPV, 5–7 GW by 2030 and 16–35 GW by 2050 (6 GW without CfDs); the 2030 fleet earns about its entry cost (£76k/MW/yr), 2040–50 ~75–80 %. ⚠️ Stylised pots (2050 fleet scales with the trading pot: 15 / 24 / 33 GW at ×0.5 / ×1 / ×1.5), not charged to consumers (`battery_services_bn`); low against Clean Power 2030 (23–27 GW by 2030) |
+| Batteries: revenue stack (day-ahead arbitrage + ancillary and intraday/BM pots shared across the fleet + CM) | ✅ pots calibrated to the 2025 revenue index. ⚠️ stylised pots, not charged to consumers; 13 GW in 2030 against 20–25 GW in FES 2025 |
 | Strategic BM bidding, nodal/ETYS network in loop, RL agents | ❌ not started |
-| Price distribution | ⚠️ too narrow: no negative hours (244 in 2025), p05 £54 vs £9, p95 £100 vs £123 (no unit commitment / must-run, no scarcity tail) |
-| Multi-seed Monte-Carlo (`run_ensemble`, band plots) | ✅ 5 seeds for baseline, no_cfd, heat_push; other scenarios seed 42 |
-| System cost (resource cost, `syscost_*` columns) and planner benchmark (`ukabm.planner`) | ✅ PyPSA multi-period LP on the same inputs; least-cost evaluator for both pathways. ⚠️ copperplate, one weather year, electricity only (demand held at the agents' values) |
-| Gap ladder (idealised agent trait groups) and policy levers (`ukabm.gap`, `scripts/run_gap.py`) | ✅ 3 seeds; see [docs/gap.md](docs/gap.md) |
-| Back-casts 2020–24, weather years, CI tolerance test | ❌ not started (2025 only) |
+| Multi-seed runs (`run_ensemble`, band plots) | ✅ 5 seeds for baseline, no_cfd, heat_push; other scenarios seed 42. Seeds vary firms' draws, not the world |
+| System cost and planner benchmark (`ukabm.planner`) | ✅ PyPSA multi-period LP on the same inputs, stratified hour sample with extreme days; least-cost evaluator for both pathways; reserve and response in both. ⚠️ copperplate, one weather year, electricity only |
+| Gap ladder and policy levers (`ukabm.gap`, `scripts/run_gap.py`) | ✅ see [docs/gap.md](docs/gap.md) |
+| Scenarios and inputs as data | ✅ scenarios in TOML, unknown keys are errors; costs, fleet, profiles, drivers, history in `data/` with sources. ⚠️ policy constants still in `config.py` |
+| Investment hindcast from 2015; sensitivity analysis; uncertain futures | ❌ not started (data for the hindcast in `data/history/`) |
 
 **Next (priority order)**
 
@@ -221,19 +294,25 @@ re-run `scripts/run_gap.py` and update [docs/gap.md](docs/gap.md).
    wind and solar pathway; the ideal-government rung), `"bills"` (lowest levy, slips when bills
    rise) and `"political"` (ambitious announcements, little funding before elections). Parameters in
    `config.GOVERNMENT_*`, documented in `docs/model_design.md`.
-7. **Convergence test.** Built: scenario `competitive_benchmark` (`scenarios.BENCHMARKS`; energy-only,
+7. ✅ **Convergence test.** Done: scenario `competitive_benchmark` (`scenarios.BENCHMARKS`; energy-only,
    VoLL scarcity only, idealised firms on the `expectations` logic) and `scripts/run_convergence.py`.
-   First trial (seed 1, to 2035): 1.7 % gap, within the 3 % aim, with a very different fleet (see item
-   10). Still to do: the full run (3 seeds, to 2050) after the review fixes (item 0).
+   *On the November 2026 foundations model the test fails: 12.8–13.5 % (64 against 5 GW of batteries,
+   paid by fixed revenue pots; [docs/gap.md](docs/gap.md#convergence-test-can-the-agents-reach-the-optimum-at-all)).*
+   Earlier model, 3 seeds to 2050: gap 2.6–4.1 % (median 3.3 %), mostly operation, with very different fleets at
+   nearly the same cost (item 10). An upper bound: build limits differ (item 20), battery services
+   (item 9) and heuristic storage dispatch ([docs/gap.md](docs/gap.md#convergence-test-can-the-agents-reach-the-optimum-at-all)).
 
 *B. A fair benchmark*
 
 8. **Speed.** Profile a gap run (forecast market clearings, planner LP, evaluator) and halve the batch
    time, e.g. by caching or reduced-hour forecasts. Items 14–17 and section D need many more runs.
-9. **Reserve and response in the optimum.** Agents build batteries partly for ancillary and intraday/BM
-   revenue (`config.BATTERY_*` pots), but the planner and the evaluator have no reserve or response
-   requirement, so those batteries count as pure cost. Add a requirement sized to the 2025 ancillary
-   market to `planner.plan` and `planner.evaluate`, and report how much of the gap it removes.
+9. ✅ **Reserve and response in the optimum.** Done: `planner.plan` and `planner.evaluate` hold 1,800 MW
+   of frequency response on storage (an hour of energy behind it) and operating reserve of 10 % of
+   available wind and solar on thermal and storage headroom, shortfall at £1,000/MWh (`config.RESERVE`,
+   scenario key `reserve`). It removes none of the gap (£31.7bn on, off and ~£31.4bn doubled): the
+   optimum adds 3 GW of batteries (5 GW doubled) against the agents' 25 GW, so the agents' batteries follow
+   their revenue pots, not system value ([docs/gap.md](docs/gap.md#does-valuing-reserve-and-response-close-it)). Planner
+   solve ~3× slower (~30 min).
 10. **Same-outcome optimum and the near-optimal space.** (a) Planner variants with the agents' emissions
     per period as a cap, and with the agents' loss of load as a constraint: the gap at equal emissions
     separates efficiency from ambition. (b) Map the near-optimal space: for cost slack of 2 % and 5 %,
@@ -245,7 +324,7 @@ re-run `scripts/run_gap.py` and update [docs/gap.md](docs/gap.md).
 11. **Planner with the agents' information.** A rolling-horizon planner that plans each period with one or
     two periods of foresight and only the fuel and carbon prices known at the time. Perfect-foresight gap
     minus rolling-horizon gap = the value of information.
-12. **FES: inputs and the planned benchmark.** Use NESO's Future Energy Scenarios (via PyPSA-GB, which
+12. **FES: inputs and the planned benchmark.** *(a) and (b) done, Nov 2026:* `ukabm/drivers.py` reads FES 2025 from `data/fes/` (scenario key `fes_pathway`); the government's targets are the pathway's capacities. *(c) open.* Use NESO's Future Energy Scenarios (via PyPSA-GB, which
     already builds its future years from FES; extend `scripts/extract_pypsagb_snapshot.py`) in three
     roles, kept apart to avoid circularity: (a) exogenous drivers, replacing today's "FES-like" guesses:
     base demand by year, EV stock, electrolyser and hydrogen demand, interconnector and nuclear pipeline,
@@ -297,25 +376,25 @@ their priority)*
 
 *C. Evidence*
 
-16. **Auction back-cast.** Add CfD AR1–AR6 (LCCC) and CM T-4 2014–2025 (EMR Delivery Body) clearing prices
+16. **Auction back-cast.** *Partly, Nov 2026:* auction results 2014–2026 are in `data/history/sources/`; `scripts/check_auctions.py` compares the model's first round and first T-4 with Round 7 and the 2029-30 auction, unfitted. Running the firms through every round since 2015 is item 43. Add CfD AR1–AR6 (LCCC) and CM T-4 2014–2025 (EMR Delivery Body) clearing prices
     and volumes by technology to `data/outturn`. Run the government and firm logic of items 2–6 over
     2014–2025 with the historical budgets and targets; compare prices and volumes; set tolerance bands and
     a test.
-17. **Weather years.** Extract demand, wind and solar profiles for 4–6 historical years from PyPSA-GB
+17. **Weather years.** *Partly, Nov 2026:* profiles for 2021–2025 are built from NESO and Elexon data (`scripts/build_profiles.py`) with neighbour prices for the same years, and used in the operating back-cast; the planner and the forward runs still use one year. Extract demand, wind and solar profiles for 4–6 historical years from PyPSA-GB
     (ESPENI and atlite, via `scripts/extract_pypsagb_snapshot.py` with `profile_year`), including a cold,
     still year (e.g. 2010) and a low-wind year (2021). The planner optimises over all years (weighted);
     agents and the evaluator draw a year per simulation year with a seed; gap results report the spread
     across years. Neighbour price shapes exist only for 2024: rescale, or fetch more years.
-18. **Developer pipeline.** Projects pass through leasing, consent and grid connection with sunk costs and
+18. **Developer pipeline.** *Partly, Nov 2026:* the starting fleet carries the contracted pipeline (CfD awards not yet built; `data/fleet/pipeline_2025.csv`). Consent, connection and attrition are not modelled. Projects pass through leasing, consent and grid connection with sunk costs and
     attrition; only consented projects may bid. Initial pipeline from the TEC register and Crown Estate
     leasing rounds.
-19. **Technology cost trajectories.** Year-dependent capex and FOM for solar, wind, batteries, gas CCS and
+19. **Technology cost trajectories.** *Done for wind, solar and gas plant, Nov 2026:* `data/parameters/cost_paths.csv` (DESNZ Electricity Generation Costs 2025) by commissioning year, in both runs. Batteries, nuclear and electrolysers open. Year-dependent capex and FOM for solar, wind, batteries, gas CCS and
     electrolysers (DESNZ Electricity Generation Costs 2023; NREL ATB) in both runs, so the timing of
     investment matters.
 
 *D. Experiments (the deck's questions)*
 
-20. **Gap robustness.** 5 seeds (currently 3); planner build limits ×0.5 and ×2
+20. **Gap robustness.** *Partly, Nov 2026:* the firms face the planner's build-rate limits (`agent_build_limits`). 5 seeds (currently 3); planner build limits ×0.5 and ×2
     (`config.PLANNER_BUILD_MW_PER_YEAR`); the planner restricted to the agents' option set per period.
 21. **Ladder with government and firm rungs.** Idealise the government (`"least_cost"`, the reliability
     standard met exactly) and the firms separately, run every order of the rungs and report each source's
@@ -335,6 +414,8 @@ their priority)*
     either learn mark-ups in a fast stage game with the fleet frozen or present the table as an adaptive
     heuristic with parameter sweeps; "collusion" needs Nash and monopoly benchmarks, forced-deviation
     tests and an exploration sweep before the word is used. To be decided before this item starts.
+    Record each firm's states, actions and rewards per year with a Mesa `DataCollector` (agent
+    reporters), the panel that items 24 and 25 are compared on.
 25. **LLM agents on open-weight models, compared with rules and Q-learning** (needs item 34). LLM implementations of the
     government's round settings and firms' investment and bid decisions behind the item 1 interface.
     * *Models:* open-weight, Apache-2.0 by default (e.g. Qwen3, gpt-oss, Mistral Small), with the model
@@ -346,6 +427,10 @@ their priority)*
       run).
     * *Reproducibility:* temperature 0 and a seed; every response cached by (model, prompt) hash in
       `results/llm_cache/`, so a cached run repeats exactly and the cache can be published.
+    * *Framework:* evaluate Mesa-LLM (the Mesa extension for LLM-reasoning agents; LiteLLM, so Ollama
+      and hosted models; early, API may change) as the engine behind an LLM `DecisionMaker`, with the
+      item 34 `Observation`, action spaces and `validate` as the boundary, so the model never depends on
+      its API.
     * *Tests:* a fake client with canned responses, so CI needs no model. Development runs use a 4-bit
       7–8B model under Ollama (~1–3 h per run on a CPU laptop).
     * *Experiments:* rules vs Q-learning vs LLM on the scenarios of items 21–22, and a model-size ladder
@@ -376,10 +461,14 @@ their priority)*
     sourced `ic_growth` path.
 29. Demand flexibility and long-duration storage: heat-pump and industrial demand response and
     non-hydrogen long-duration storage, available to both runs.
-30. Price distribution too narrow (no negative hours, p95 £100 vs £123 in 2025): must-run/min-stable
-    generation and RO bidding. Battery capex (£600/kW for 2 h) needs a 2025 source.
-31. Validation check: tolerance bands (in `docs/assumptions.md`) on the `ukabm.outturn.compare` table for
-    2025 and a test, so regressions show up in CI.
+30. Price distribution too narrow. *Partly, Nov 2026:* offers by support terms, an empirical scarcity
+    curve and must-run plant are in, and the zero floor on prices was a bug, now removed; p95 is 10–12 %
+    low and there are still no negative-price hours in 2021–2025 (in the cheapest hours the model imports
+    at the neighbours' price plus the interconnector spread). Next: minimum stable generation and a
+    smaller spread at low prices. Battery capex (£600/kW for 2 h) needs a 2025 source.
+31. Validation check: tolerance bands on the `ukabm.outturn.compare` table and a test, so regressions
+    show up in CI. *Partly, Nov 2026:* the five-year back-cast (`scripts/run_backcast.py`) is the table;
+    bands and a CI test are open.
 32. Finance: cost of capital that depends on each firm's mix of merchant, contracted and capacity revenue;
     firm entry and exit.
 33. Carbon price from a UK ETS cap; nuclear and transmission investment as government decisions.
@@ -397,7 +486,7 @@ last only to keep the numbering stable.*
     price path and the Green Book appraisal values (£260 → £378/t, 2020 prices); (c) unserved energy:
     £6,000/MWh and the £16,950/MWh behind the 3 h standard, or a planner constrained to the standard.
     One table with each results release. First numbers: review section 2.
-41. **Separate wind profiles (F1).** Onshore, offshore and at least northern and southern profiles
+41. **Separate wind profiles (F1).** ✅ *Done, Nov 2026:* measured onshore and offshore profiles (and Scottish and English and Welsh series, not yet used) from Elexon per-unit output; new build on `config.NEW_BUILD_CF`. Onshore, offshore and at least northern and southern profiles
     from atlite through PyPSA-GB, in the agents, the planner and the evaluator. Today onshore and
     offshore wind share one hourly shape, so the planner's mix is set by its build limits. No statement
     about the wind mix before this. Extends items 17 and 27.
@@ -405,46 +494,46 @@ last only to keep the numbering stable.*
     0.5 % of system cost, by replacing the storage, interconnector and electrolyser heuristics in the
     benchmark; (ii) equal build limits and battery services on both sides (items 20, 9); (iii)
     investment: under 1 %. A test for each tolerance. No gap is read below the residual.
-43. **Investment hindcast 2015–2025 (F20).** Start the model from the 2015 fleet with historical fuel
+43. **Investment hindcast 2015–2025 (F20).** *Data ready, Nov 2026:* `data/history/` (prices, capacity by year, auctions, closures, costs as published at the time); the operating back-cast 2021–2025 is done (`scripts/run_backcast.py`). The investment hindcast itself is not run. Start the model from the 2015 fleet with historical fuel
     and carbon prices and auction parameters; compare the 2025 fleet, prices and auction results with
     outturn. Before tuning, fix a table of patterns and tolerances: fleet by technology, CfD and T-4
     clearing prices and volumes, negative-price hours, capture-price discounts, battery revenue against
     fleet size, heat-pump installations (literature review section 6). Extends item 16.
-44. **Calibrate costs and hurdle rates to the auctions (F10, F11).** 2025 technology costs and
+44. **Calibrate costs and hurdle rates to the auctions (F10, F11).** *Done differently, Nov 2026:* costs and hurdle rates are the published ones (DESNZ 2025, CEPA 2025) and the auctions are a check, not a target ([docs/calibration.md](docs/calibration.md)): the cost factor that would reproduce a cleared strike is not stable across rounds (0.34–0.90 for offshore wind in PyPSA-GB's calibration). 2025 technology costs and
     technology hurdle rates (CEPA 2025: 7.6 % solar and onshore, 8.9 % offshore and gas; CfD worth
     0.8–1.5 points) such that modelled AR6 and AR7 strikes and T-4 prices are within tolerance. Capacity
     Market: small engines, demand response and refurbishment as entrants, de-rating of batteries by
     duration, non-delivery. Before item 19.
-45. **Investment procedure (F8, F9).** Re-draw the order of firms at every decision. Add a price
+45. **Investment procedure (F8, F9).** *Partly, Nov 2026:* the order of firms is redrawn before every decision. The entry-consistent projection and the sweep over horizons are open. Re-draw the order of firms at every decision. Add a price
     projection that is consistent with entry (iterate until no firm wants to enter, or fill the horizon
     with least-cost additions). Run the convergence test across forecast horizons (t+3, t+5, t+8),
     projection rules and block sizes, and report the spread (Tao et al. 2021).
-46. **Parameter register, sensitivity analysis, replications (F21).** One table of every assumed or
+46. **Parameter register, sensitivity analysis, replications (F21).** *Register done, Nov 2026:* [docs/parameters.md](docs/parameters.md). Sensitivity analysis open. One table of every assumed or
     calibrated constant with its status (sourced, calibrated to what, assumed) and range. One factor at
     a time, then Morris screening, then Sobol indices on the gap and on the 2050 fleet (SALib). Choose
     the number of seeds from the stability of the outputs; report distributions. Needs item 8.
-47. **Inputs as data (F27).** Technology costs, policy parameters, calibration constants and scenarios
+47. **Inputs as data (F27).** *Partly, Nov 2026:* scenarios in `ukabm/data/scenarios.toml`, validated; costs, fleet, firms, profiles, drivers and history in `data/`. Policy constants are still in `config.py`. Technology costs, policy parameters, calibration constants and scenarios
     in YAML or TOML with defaults, overrides and a schema; an unknown scenario key is an error.
-48. **Data licences (F28).** The bundled 2024 profile comes from ESPENI, whose current versions are
+48. **Data licences (F28).** *Mostly done, Nov 2026:* the default profile is built from NESO and Elexon open data; [docs/data.md](docs/data.md) lists every dataset with its licence and what the maintainer still has to confirm. The bundled 2024 profile comes from ESPENI, whose current versions are
     CC BY-NC 4.0, in an MIT repository: rebuild it from Elexon and NESO data or fetch it at build time.
     A table of every dataset with version, source, licence and attribution. *Needs human* to confirm
     with the data owners.
-49. **Releases, citation, provenance, documentation (F29, F31).** `CITATION.cff`, `CHANGELOG`,
+49. **Releases, citation, provenance, documentation (F29, F31).** *Partly, Nov 2026:* `CITATION.cff`, `CHANGELOG.md`, `CONTRIBUTING.md`; new result files carry the commit. No release, DOI or hosted documentation. `CITATION.cff`, `CHANGELOG`,
     `CONTRIBUTING`, a tagged release with a Zenodo DOI; git hash, arguments, seed and data version
     stamped in every output; results rebuilt by one command and archived, not committed by hand; a
     hosted documentation site with a five-minute example and an API reference; the roadmap moved out of
     this README; a statement of what the model can and cannot be used for.
-50. **ODD+D description and TRACE record (F30).** The model described by the ODD protocol with the
+50. **ODD+D description and TRACE record (F30).** ✅ *Done, Nov 2026:* [docs/odd.md](docs/odd.md) and [docs/calibration.md](docs/calibration.md). The model described by the ODD protocol with the
     ODD+D additions for decisions (the theoretical and empirical basis of each rule) and a table from
     description to code; a TRACE document recording calibration, verification and corroboration.
-51. **Verification pack and AI-use disclosure (F32).** Analytical benchmarks (a merit order checked by
+51. **Verification pack and AI-use disclosure (F32).** *Partly, Nov 2026:* [docs/ai_use.md](docs/ai_use.md); the back-cast, auction check and pathway comparison. Invariants, mutation testing and an independent replication are open. Analytical benchmarks (a merit order checked by
     hand; item 42's tolerances); invariants asserted in every run (energy balance; payments equal
     receipts across firms, levy and consumers; capacity stock and flow); mutation testing of the test
     suite; a disclosure of which code was written with AI tools and how a person verified it; one
     independent replication of a headline number (e.g. dispatch in ASSUME or PyPSA-GB).
-52. **Real firm portfolios (F14).** Map the initial fleet to its actual owners (DUKES, REPD, TEC
+52. **Real firm portfolios (F14).** ✅ *Done, Nov 2026:* twelve firms with the plants their companies own (`data/fleet/`); traits by type. Map the initial fleet to its actual owners (DUKES, REPD, TEC
     register) and firm types, so that portfolio effects and market power can be studied.
-53. **Mesa: use it or drop it (F26).** Either agents, data collection and batch runs through Mesa, or
+53. **Mesa: use it or drop it (F26).** ✅ *Done, Nov 2026:* used; the firm panel is a Mesa DataCollector. Either agents, data collection and batch runs through Mesa, or
     remove the dependency and say what the model is built on.
 54. **Equilibrium cross-check for the risk rung (F6).** A small stochastic equilibrium model with
     CVaR investors and complete or incomplete risk trading (e.g. by ADMM) on the model's technologies,
@@ -460,4 +549,9 @@ Q-learning and LLM agents are both built and compared (items 24–25), the LLM a
 models first, with Claude as an optional comparison.
 
 ## Credits
-Data extracts from PyPSA-GB (MIT), which in turn uses ESPENI, DUKES, NESO and LCCC data. Framework: Mesa, PyPSA, HiGHS.
+Data: NESO and Elexon open data (hourly demand, wind and solar; prices; balancing), DESNZ (DUKES station
+list and capacity, Electricity Generation Costs, CfD and Capacity Market parameters), NESO Future Energy
+Scenarios 2025, the LCCC CfD register, Ofgem, Energy-Charts (neighbour prices), and extracts and market rules
+from PyPSA-GB (MIT). Every dataset, its licence and what is still to confirm: [docs/data.md](docs/data.md);
+what is taken from which model: [docs/research/what_we_take.md](docs/research/what_we_take.md).
+Framework: Mesa, PyPSA, HiGHS.

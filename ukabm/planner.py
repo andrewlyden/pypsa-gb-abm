@@ -10,7 +10,9 @@
   costed with ukabm.costs. Both capacity pathways (the planner's and the agents') go through it, so the
   difference between them is due to what was built, not to two different dispatch models.
 
-Both are copperplate, like the wholesale market in the agent model.
+Both are copperplate, like the wholesale market in the agent model. Both hold the same reserve and
+response requirement (config.RESERVE, README item 9), the services the agents' batteries are paid for
+outside the hourly market.
 """
 from __future__ import annotations
 
@@ -21,7 +23,8 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from .config import TECHS, STORAGE_TECHS, VRE_TECHS, SOCIAL_DISCOUNT_RATE, PLANNER_BUILD_MW_PER_YEAR
+from .config import (capex_kw, fom_kw, CFD_TARGET_GW, PLANNER_EXTREME_DAYS, TECHS, STORAGE_TECHS, VRE_TECHS, SOCIAL_DISCOUNT_RATE,
+                     PLANNER_BUILD_MW_PER_YEAR, RESERVE)
 from .costs import COMPONENTS, Unit, crf, fixed_costs, variable_cost
 
 log = logging.getLogger(__name__)
@@ -38,8 +41,9 @@ def _quiet():
 
 def _avail(model, u, hours, weights=None):
     """Availability of *u* in the sampled *hours*. With *weights* (a sample), wind and solar profiles
-    are rescaled so their weighted sample mean equals the annual mean (sampling noise removed)."""
-    cf = model.cf_profile(u.tech)
+    are rescaled so their weighted sample mean equals the annual mean (sampling noise removed).
+    ``u.online`` selects the fleet or the new-build profile (GBMarketModel.cf_profile)."""
+    cf = model.cf_profile(u.tech, u.online)
     if cf is not None:
         x = cf[hours]
         if weights is not None:
@@ -49,14 +53,16 @@ def _avail(model, u, hours, weights=None):
     return np.full(len(hours), a)
 
 
-def _groups(units):
-    """Aggregate units with identical cost/availability characteristics: {(tech, eff, avail): mw}."""
-    g = {}
+def _groups(model, units):
+    """Aggregate units with identical cost, availability and profile: {(tech, eff, avail, online): mw},
+    where *online* is the first year of one unit of the group (it selects the group's profile)."""
+    g, rep = {}, {}
     for u in units:
         eff = None if u.efficiency is None else round(u.efficiency, 2)
-        k = (u.tech, eff, u.availability)
+        k = (u.tech, eff, u.availability, model.cf_key(u.tech, u.online))
         g[k] = g.get(k, 0.0) + u.mw
-    return g
+        rep.setdefault(k, u.online)
+    return {(k[0], k[1], k[2], rep[k]): mw for k, mw in g.items()}
 
 
 def _trade_and_h2(model, year, hours):
@@ -71,6 +77,134 @@ def _trade_and_h2(model, year, hours):
     if h2 > 0:
         out.append(("electrolyser", h2, np.full(len(hours), model.h2.wtp()), -1))
     return out
+
+
+# ----------------------------------------------------------------------------- reserve and response
+def reserve_settings(model) -> dict | None:
+    """config.RESERVE with the scenario's ``reserve`` overrides; None when switched off (scale 0)."""
+    s = dict(RESERVE)
+    s.update(model.scenario.get("reserve", {}) or {})
+    k = float(s.pop("scale", 1.0))
+    for key in ("response_mw", "vre_share", "load_share"):
+        s[key] = float(s[key]) * k
+    if s["response_mw"] <= 0 and s["vre_share"] <= 0 and s["load_share"] <= 0:
+        return None
+    return s
+
+
+def _zeros(a):
+    """Zeros shaped like DataArray *a* (variable bounds can be -inf, so not a * 0)."""
+    return a.copy(data=np.zeros(a.shape))
+
+
+def _active(n, c, names):
+    """(snapshots x names) array: 1 where the asset exists in the snapshot's investment period."""
+    if len(n.investment_periods) == 0:
+        return np.ones((len(n.snapshots), len(names)))
+    out = np.zeros((len(n.snapshots), len(names)))
+    per = n.snapshots.get_level_values(0)
+    for p in n.investment_periods:
+        out[per == p] = n.get_active_assets(c, p).reindex(names).fillna(False).astype(float).values
+    return out
+
+
+def _capacity(m, n, c, names, factor):
+    """Sum over *names* of factor (snapshots x names) x p_nom, as (constant, expression or None) by
+    snapshot; extendable assets contribute through their p_nom variable."""
+    df = n.static(c) if hasattr(n, "static") else getattr(n, {"Generator": "generators",
+                                                              "StorageUnit": "storage_units"}[c])
+    ext = df.loc[names, "p_nom_extendable"].values.astype(bool)
+    const = (factor[:, ~ext] * df.loc[names, "p_nom"].values[~ext]).sum(axis=1)
+    expr = None
+    if ext.any():
+        en = list(np.asarray(names)[ext])
+        tmpl = m[f"{c}-p"].lower.sel(name=en) if c == "Generator" else m[f"{c}-p_dispatch"].lower.sel(name=en)
+        expr = (m[f"{c}-p_nom"].sel(name=en) * tmpl.copy(data=factor[:, ext])).sum("name")
+    return const, expr
+
+
+def _add_reserve(n, s):
+    """Reserve and response constraints (see config.RESERVE) on a PyPSA network being optimised.
+    Assets are identified by their carrier (= ukabm technology)."""
+    m = n.model
+    gens = n.generators.index[n.generators.carrier.isin(s["generators"])]
+    stor = n.storage_units.index[n.storage_units.carrier.isin(s["storage"])]
+    vre = n.generators.index[n.generators.carrier.isin(VRE_TECHS)]
+    snap = m["Generator-p"].lower.isel(name=0, drop=True)        # template with the snapshot coordinate
+    ns = len(n.snapshots)
+    load = n.loads_t.p_set.sum(axis=1).values if len(n.loads) else np.zeros(ns)
+
+    held = 0
+    held_storage_response = 0
+    if len(gens):
+        p = m["Generator-p"].sel(name=list(gens))
+        r = m.add_variables(lower=_zeros(p.lower), name="Generator-reserve")
+        pmax = n.get_switchable_as_dense("Generator", "p_max_pu")[gens].values * _active(n, "Generator", gens)
+        ext = n.generators.loc[gens, "p_nom_extendable"].values.astype(bool)
+        if (~ext).any():
+            fx = list(gens[~ext])
+            rhs = p.lower.sel(name=fx).copy(data=pmax[:, ~ext] * n.generators.loc[fx, "p_nom"].values)
+            m.add_constraints(r.sel(name=fx) + p.sel(name=fx) <= rhs, name="Generator-reserve-headroom-fix")
+        if ext.any():
+            ex = list(gens[ext])
+            f = p.lower.sel(name=ex).copy(data=pmax[:, ext])
+            m.add_constraints(r.sel(name=ex) + p.sel(name=ex) - f * m["Generator-p_nom"].sel(name=ex) <= 0,
+                              name="Generator-reserve-headroom-ext")
+        held = r.sum("name")
+    if len(stor):
+        pdis = m["StorageUnit-p_dispatch"].sel(name=list(stor))
+        psto = m["StorageUnit-p_store"].sel(name=list(stor))
+        soc = m["StorageUnit-state_of_charge"].sel(name=list(stor))
+        rf = m.add_variables(lower=_zeros(pdis.lower), name="StorageUnit-response")
+        rr = m.add_variables(lower=_zeros(pdis.lower), name="StorageUnit-reserve")
+        act = _active(n, "StorageUnit", stor)
+        ext = n.storage_units.loc[stor, "p_nom_extendable"].values.astype(bool)
+        if (~ext).any():
+            fx = list(stor[~ext])
+            rhs = pdis.lower.sel(name=fx).copy(data=act[:, ~ext] * n.storage_units.loc[fx, "p_nom"].values)
+            m.add_constraints(rf.sel(name=fx) + rr.sel(name=fx) + pdis.sel(name=fx) - psto.sel(name=fx) <= rhs,
+                              name="StorageUnit-reserve-headroom-fix")
+        if ext.any():
+            ex = list(stor[ext])
+            f = pdis.lower.sel(name=ex).copy(data=act[:, ext])
+            m.add_constraints(rf.sel(name=ex) + rr.sel(name=ex) + pdis.sel(name=ex) - psto.sel(name=ex)
+                              - f * m["StorageUnit-p_nom"].sel(name=ex) <= 0, name="StorageUnit-reserve-headroom-ext")
+        m.add_constraints(s["hours"] * (rf + rr) - soc <= 0, name="StorageUnit-reserve-energy")
+        held = held + rr.sum("name")
+        held_storage_response = rf.sum("name")
+
+    # requirements, each with a penalised shortfall
+    w = n.snapshot_weightings.objective.values.astype(float)
+    if len(n.investment_periods):
+        w = w * n.investment_period_weightings.objective.reindex(n.snapshots.get_level_values(0)).values
+    cost = 0
+    if s["response_mw"] > 0:
+        short = m.add_variables(lower=_zeros(snap), name="Reserve-response-shortfall")
+        m.add_constraints(held_storage_response + short >= snap.copy(data=np.full(ns, s["response_mw"])),
+                          name="Reserve-response")
+        cost = cost + (short * snap.copy(data=w * s["shortfall_cost"])).sum()
+    if s["vre_share"] > 0 or s["load_share"] > 0:
+        req = s["load_share"] * load
+        lhs = held
+        if s["vre_share"] > 0 and len(vre):
+            pmax = n.get_switchable_as_dense("Generator", "p_max_pu")[vre].values * _active(n, "Generator", vre)
+            const, expr = _capacity(m, n, "Generator", list(vre), pmax)
+            req = req + s["vre_share"] * const
+            if expr is not None:
+                lhs = lhs - s["vre_share"] * expr
+        short = m.add_variables(lower=_zeros(snap), name="Reserve-reserve-shortfall")
+        m.add_constraints(lhs + short >= snap.copy(data=req), name="Reserve-reserve")
+        cost = cost + (short * snap.copy(data=w * s["shortfall_cost"])).sum()
+    m.add_objective(m.objective.expression + cost, overwrite=True)
+
+
+def _shortfall_mwh(n, weights) -> float:
+    """Reserve not held over the solved snapshots, MWh (weighted to the year)."""
+    tot = 0.0
+    for k in ("Reserve-response-shortfall", "Reserve-reserve-shortfall"):
+        if k in n.model.variables:
+            tot += float((n.model[k].solution.values * weights).sum())
+    return tot
 
 
 # --------------------------------------------------------------------------------------- evaluator
@@ -90,16 +224,18 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     n.add("Load", "load", bus="GB", p_set=load[hours])
     n.add("Generator", "shed", bus="GB", p_nom=1e6, marginal_cost=model.policy.voll)
     info = {}
-    for i, ((tech, eff, av), mw) in enumerate(_groups(units).items()):
+    for i, ((tech, eff, av, online), mw) in enumerate(_groups(model, units).items()):
         name = f"{tech}_{i}"
         if tech in STORAGE_TECHS:
             e = np.sqrt(TECHS[tech].efficiency)
-            n.add("StorageUnit", name, bus="GB", p_nom=mw, max_hours=STORAGE_TECHS[tech], efficiency_store=e,
-                  efficiency_dispatch=e, marginal_cost=TECHS[tech].vom, cyclic_state_of_charge=True)
+            n.add("StorageUnit", name, bus="GB", carrier=tech, p_nom=mw, max_hours=STORAGE_TECHS[tech],
+                  efficiency_store=e, efficiency_dispatch=e, marginal_cost=TECHS[tech].vom,
+                  cyclic_state_of_charge=True)
         else:
-            u = Unit(tech, mw, year, year, eff, av)
+            u = Unit(tech, mw, online, year, eff, av)
             mc = model.srmc(tech, year, efficiency=eff)
-            n.add("Generator", name, bus="GB", p_nom=mw, p_max_pu=_avail(model, u, hours), marginal_cost=mc)
+            n.add("Generator", name, bus="GB", carrier=tech, p_nom=mw, p_max_pu=_avail(model, u, hours),
+                  marginal_cost=mc)
         info[name] = (tech, eff)
     trade = {}
     for name, p_nom, price, sign in _trade_and_h2(model, year, hours):
@@ -110,9 +246,12 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
         trade[name] = price
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        status, cond = n.optimize(solver_name="highs", solver_options=HIGHS_OPTIONS, progress=False)
+        rs = reserve_settings(model)
+        status, cond = n.optimize(solver_name="highs", solver_options=HIGHS_OPTIONS, progress=False,
+                                  extra_functionality=(lambda n_, s_: _add_reserve(n_, rs)) if rs else None)
     if status != "ok":
         raise RuntimeError(f"evaluator dispatch failed in {year}: {status} {cond}")
+    short = _shortfall_mwh(n, w) if rs else 0.0
     gp, sp = n.generators_t.p, n.storage_units_t.p
     c = dict.fromkeys(COMPONENTS, 0.0)
     c.update(fixed_costs(units, year, model.start))
@@ -139,8 +278,9 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
             if name.startswith("import"):
                 gen["imports"] = gen.get("imports", 0.0) + float(gp[name].sum()) * w
     shed = float(gp["shed"].sum()) * w
-    c["unserved"] = shed * model.policy.voll
-    return {"costs": c, "gen": gen, "unserved_mwh": shed, "emissions_t": em}
+    # reserve not held is costed with unserved energy (it is a reliability shortfall)
+    c["unserved"] = shed * model.policy.voll + (short * rs["shortfall_cost"] if rs else 0.0)
+    return {"costs": c, "gen": gen, "unserved_mwh": shed, "emissions_t": em, "reserve_shortfall_mwh": short}
 
 
 # ----------------------------------------------------------------------------------------- planner
@@ -153,44 +293,72 @@ class Plan:
     hours: np.ndarray | None = None
 
 
-def sample_days(model, loads: dict, every: int = 7):
-    """One day in every *every* days, the position within each block rotating so that every weekday is
-    sampled equally often, plus for each period the day with the highest load net of wind. Returns
-    (ordinary days, peak days), each sorted."""
+def reference_net_load(model, period: int, load: np.ndarray) -> np.ndarray:
+    """Hourly load net of wind and solar for a reference fleet: the government's capacity target path
+    (config.CFD_TARGET_GW) at *period*, on the fleet profiles. Used only to find the days on which any
+    plausible fleet is short of energy, so the reference does not depend on the agents' run or on the
+    plan being made."""
+    net = np.asarray(load, dtype=float).copy()
+    for tech in CFD_TARGET_GW:
+        path = model.target_gw(tech)
+        ys = sorted(path)
+        gw = float(np.interp(period, ys, [path[y] for y in ys]))
+        net -= gw * 1000 * model.cf_profile(tech, model.start)
+    return net
+
+
+def sample_days(model, loads: dict, every: int = 7, extreme: int | None = None):
+    """A stratified sample of days. Returns (ordinary days, extreme days), each sorted.
+
+    * extreme days: for each period, the *extreme* days with the highest daily peak of the reference
+      net load and the *extreme* days with the highest daily mean (``reference_net_load``). They are
+      the days that set firm capacity and the cost of unserved energy; each stands for itself.
+    * ordinary days: one day in every *every* of the rest, the position within each block rotating so
+      that the weekdays are sampled about equally often (exactly so before the extreme days are
+      taken out); they share the weight of all non-extreme days.
+
+    A plain one-in-seven sample holds few or none of the scarcity days, so a plan made on it is short
+    of firm capacity on the full year (foundations review F3)."""
+    extreme = PLANNER_EXTREME_DAYS if extreme is None else extreme
     days = model.H // 24
+    ext = set()
+    for period, load in loads.items():
+        net = reference_net_load(model, period, load)[:days * 24].reshape(days, 24)
+        if extreme > 0:
+            ext |= set(np.argsort(net.max(axis=1))[-extreme:].tolist())
+            ext |= set(np.argsort(net.mean(axis=1))[-extreme:].tolist())
+        else:                              # the earlier rule: the single peak day of each period
+            ext.add(int(np.argmax(net.max(axis=1))))
     ordinary = {b + (k % every) for k, b in enumerate(range(0, days - every + 1, every))}
-    wind = model.cf_profile("wind_offshore")
-    peak = set()
-    for load in loads.values():
-        net = load[:days * 24] - 30000 * wind[:days * 24]
-        peak.add(int(np.argmax(net)) // 24)
-    return sorted(ordinary), sorted(peak - ordinary)
+    return sorted(ordinary - ext), sorted(ext)
 
 
-def sample_hours(model, loads: dict, every: int = 7) -> np.ndarray:
-    ordinary, peak = sample_days(model, loads, every)
+def sample_hours(model, loads: dict, every: int = 7, extreme: int | None = None) -> np.ndarray:
+    ordinary, peak = sample_days(model, loads, every, extreme)
     return np.concatenate([np.arange(d * 24, d * 24 + 24) for d in sorted(ordinary + peak)])
 
 
-def sample_weights(model, loads: dict, every: int = 7) -> np.ndarray:
-    """Hours represented by each sampled hour (same order as ``sample_hours``): a peak day stands for
-    itself (weight 1); the ordinary days share the rest of the year. Sums to model.H."""
-    ordinary, peak = sample_days(model, loads, every)
+def sample_weights(model, loads: dict, every: int = 7, extreme: int | None = None) -> np.ndarray:
+    """Hours represented by each sampled hour (same order as ``sample_hours``): an extreme day stands
+    for itself (weight 1); the ordinary days share the rest of the year. Sums to model.H."""
+    ordinary, peak = sample_days(model, loads, every, extreme)
     w_ord = (model.H - 24 * len(peak)) / (24 * len(ordinary))
     return np.concatenate([np.full(24, 1.0 if d in peak else w_ord) for d in sorted(ordinary + peak)])
 
 
 def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: dict | None = None,
-         every_nth_day: int = 7) -> Plan:
+         every_nth_day: int = 7, extreme_days: int | None = None) -> Plan:
     """Least-cost capacity expansion over investment periods = sorted(loads) (e.g. 2025, 2030, ...),
-    starting from model.initial_fleet. loads: {period: hourly inflexible load (MW)}."""
+    starting from model.initial_fleet. loads: {period: hourly inflexible load (MW)}. Solved on a
+    stratified sample of days (``sample_days``)."""
     import pypsa
     _quiet()
     limits = dict(PLANNER_BUILD_MW_PER_YEAR if build_limits is None else build_limits)
+    limits.update(model.scenario.get("build_limits", {}) or {})       # the scenario's limits bind both runs
     periods = sorted(loads)
     step = periods[1] - periods[0] if len(periods) > 1 else 5
-    hours = sample_hours(model, loads, every_nth_day)
-    w = sample_weights(model, loads, every_nth_day)      # hours each sampled hour represents
+    hours = sample_hours(model, loads, every_nth_day, extreme_days)
+    w = sample_weights(model, loads, every_nth_day, extreme_days)   # hours each sampled hour represents
     n = pypsa.Network()
     snaps = pd.MultiIndex.from_product([periods, range(len(hours))], names=["period", "timestep"])
     n.set_snapshots(snaps)
@@ -210,26 +378,32 @@ def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: d
         return pd.Series(np.concatenate([np.broadcast_to(f(p), (len(hours),)) for p in periods]), index=snaps)
 
     # existing and committed fleet, aggregated by (tech, efficiency, availability, active periods)
-    agg = {}
+    agg, online = {}, {}
     for u in model.initial_fleet:
         act = [p for p in periods if u.active(p)]
         if not act:
             continue
         eff = None if u.efficiency is None else round(u.efficiency, 2)
-        k = (u.tech, eff, u.availability, act[0], act[-1] - act[0] + step)
+        k = (u.tech, eff, u.availability, act[0], act[-1] - act[0] + step, model.cf_key(u.tech, u.online))
         agg[k] = agg.get(k, 0.0) + u.mw
-    for i, ((tech, eff, av, by, life), mw) in enumerate(agg.items()):
+        online.setdefault(k, u.online)
+    for i, (k, mw) in enumerate(agg.items()):
+        tech, eff, av, by, life, _ = k
         name = f"old_{tech}_{i}"
-        u = Unit(tech, mw, by, by, eff, av)
+        u = Unit(tech, mw, online[k], by, eff, av)       # online: selects the fleet or new-build profile
         if tech in STORAGE_TECHS:
             e = np.sqrt(TECHS[tech].efficiency)
-            n.add("StorageUnit", name, bus="GB", p_nom=mw, max_hours=STORAGE_TECHS[tech], efficiency_store=e,
-                  efficiency_dispatch=e, marginal_cost=TECHS[tech].vom, build_year=by, lifetime=life,
+            n.add("StorageUnit", name, bus="GB", carrier=tech, p_nom=mw, max_hours=STORAGE_TECHS[tech],
+                  efficiency_store=e, efficiency_dispatch=e, marginal_cost=TECHS[tech].vom, build_year=by, lifetime=life,
                   cyclic_state_of_charge=True, cyclic_state_of_charge_per_period=True)
         else:
-            n.add("Generator", name, bus="GB", p_nom=mw, build_year=by, lifetime=life,
+            n.add("Generator", name, bus="GB", carrier=tech, p_nom=mw, build_year=by, lifetime=life,
                   p_max_pu=per_period(lambda p: _avail(model, u, hours, w)),
                   marginal_cost=per_period(lambda p: model.srmc(tech, p, efficiency=eff)))
+    due = {}                                  # contracted pipeline: MW by (tech, online year)
+    for u in model.initial_fleet:
+        if u.online > start:
+            due[(u.tech, u.online)] = due.get((u.tech, u.online), 0.0) + u.mw
     # new build: one extendable asset per technology and period
     for p in periods:
         for tech in NEW_TECHS:
@@ -237,22 +411,27 @@ def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: d
             # years of decisions that can be online by period p: decisions from the start year onwards,
             # online after the lead time, within this period's step (offshore: only 2025 decisions reach 2030)
             years = min(step, p - start - t.lead_time + 1)
-            cap = limits.get(tech, 0) * years
+            # the limit of each of those years less the contracted pipeline due online in it, as for
+            # the firms (GBMarketModel.build_room)
+            cap = sum(max(limits.get(tech, 0) - due.get((tech, y), 0.0), 0.0)
+                      for y in range(p - max(years, 0) + 1, p + 1))
             if p == start or p < start + t.lead_time or cap <= 0 or not t.investable:
                 continue
             if tech in model.scenario.get("banned_techs", []):
                 continue
-            cc = t.capex * 1000 * crf(rate, t.life) + t.fom * 1000
+            cc = capex_kw(tech, p, rate) * 1000 * crf(rate, t.life) + fom_kw(tech, p) * 1000
             name = f"new_{tech}_{p}"
             if tech in STORAGE_TECHS:
                 e = np.sqrt(t.efficiency)
-                n.add("StorageUnit", name, bus="GB", p_nom_extendable=True, p_nom_max=cap, capital_cost=cc,
+                n.add("StorageUnit", name, bus="GB", carrier=tech, p_nom_extendable=True, p_nom_max=cap,
+                      capital_cost=cc,
                       max_hours=STORAGE_TECHS[tech], efficiency_store=e, efficiency_dispatch=e,
                       marginal_cost=t.vom, build_year=p, lifetime=t.life,
                       cyclic_state_of_charge=True, cyclic_state_of_charge_per_period=True)
             else:
                 u = Unit(tech, 1.0, p, p)
-                n.add("Generator", name, bus="GB", p_nom_extendable=True, p_nom_max=cap, capital_cost=cc,
+                n.add("Generator", name, bus="GB", carrier=tech, p_nom_extendable=True, p_nom_max=cap,
+                      capital_cost=cc,
                       build_year=p, lifetime=t.life, p_max_pu=per_period(lambda q: _avail(model, u, hours, w)),
                       marginal_cost=per_period(lambda q: model.srmc(tech, q)))
     # trade and electrolysers: one asset per period (capacity and prices change by period)
@@ -264,8 +443,10 @@ def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: d
                   lifetime=step, **kw)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
+        rs = reserve_settings(model)
         status, cond = n.optimize(multi_investment_periods=True, solver_name="highs",
-                                  solver_options=HIGHS_OPTIONS, progress=False)
+                                  solver_options=HIGHS_OPTIONS, progress=False,
+                                  extra_functionality=(lambda n_, s_: _add_reserve(n_, rs)) if rs else None)
     if status != "ok":
         raise RuntimeError(f"planner failed: {status} {cond}")
     built = pd.DataFrame(0.0, index=periods, columns=list(NEW_TECHS))

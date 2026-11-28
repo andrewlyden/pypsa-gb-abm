@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from ukabm import GBMarketModel, get_scenario
-from ukabm.decisions import REGISTRY, DecisionMaker, RuleBased, for_genco, make, register
+from ukabm.decisions import REGISTRY, DecisionMaker, ExpectationBids, RuleBased, for_genco, make, register
 
 warnings.filterwarnings("ignore")
 logging.disable(logging.INFO)
@@ -56,24 +56,31 @@ register("never_invest", NeverInvest)
 register("withholding", Withholding)
 
 
-def run(decision_logic=None, end=2026, seed=3):
-    sc = get_scenario("baseline")
+def run(decision_logic=None, end=2026, seed=3, base="baseline"):
+    sc = get_scenario(base)
     if decision_logic is not None:
         sc["decision_logic"] = decision_logic
     m = GBMarketModel(sc, seed=seed, end=end, network_every=0)
     return m, m.run()
 
 
-def test_default_is_the_original_rules_and_explicit_rules_are_identical():
-    m0, r0 = run()
-    assert all(type(g.decider) is RuleBased for g in m0.gencos)
-    _, r1 = run("rules")
+def test_default_is_expectations_and_explicit_logic_is_identical():
+    # since November 2026 the default decision maker is "expectations" (config.DEFAULTS); the original
+    # rules are the benchmark scenario legacy_rules
+    m0, r0 = run(end=2025)
+    assert all(type(g.decider) is ExpectationBids for g in m0.gencos)
+    _, r1 = run("expectations", end=2025)
     pd.testing.assert_frame_equal(r0, r1)
+    m2, r2 = run(base="legacy_rules", end=2025)
+    assert all(type(g.decider) is RuleBased for g in m2.gencos)
+    _, r3 = run("rules", base="legacy_rules", end=2025)
+    pd.testing.assert_frame_equal(r2, r3)
 
 
 def test_counting_subclass_reproduces_rules_and_sees_every_decision():
-    _, r0 = run()
-    m, r = run("counting")
+    # a property of the original rules: pinned to the earlier configuration (legacy_rules)
+    _, r0 = run(base="legacy_rules")
+    m, r = run("counting", base="legacy_rules")
     pd.testing.assert_frame_equal(r0, r)          # same rules, same random draws
     calls = {}
     for g in m.gencos:
@@ -84,16 +91,16 @@ def test_counting_subclass_reproduces_rules_and_sees_every_decision():
 
 
 def test_per_genco_assignment_and_separate_instances():
-    m, _ = run({"MerchantIPP": "never_invest", "OilMajor": "counting"}, end=2025)
+    m, _ = run({"Uniper": "never_invest", "OilMajors": "counting"}, end=2025)
     kinds = {g.name: type(g.decider) for g in m.gencos}
-    assert kinds["MerchantIPP"] is NeverInvest and kinds["OilMajor"] is CountingRules
-    assert kinds["InfraFund"] is RuleBased
+    assert kinds["Uniper"] is NeverInvest and kinds["OilMajors"] is CountingRules
+    assert kinds["InfrastructureFunds"] is ExpectationBids                  # unnamed firms: the default
     deciders = [g.decider for g in m.gencos]
     assert len({id(d) for d in deciders}) == len(deciders)   # stateful learners need one each
 
 
 def test_offer_decisions_reach_the_market():
-    _, r0 = run(end=2025)
+    _, r0 = run("rules", end=2025)
     _, r = run("withholding", end=2025)
     assert r.loc[2025, "price_mean"] > r0.loc[2025, "price_mean"] + 20
 
@@ -102,7 +109,8 @@ def test_registry_and_make():
     assert REGISTRY["rules"] is RuleBased
     d = Withholding()
     assert make(d) is d and isinstance(make(NeverInvest), NeverInvest)
-    assert isinstance(for_genco({}, "AnyCo"), RuleBased)
+    assert type(for_genco({}, "AnyCo")) is ExpectationBids                  # config.DEFAULTS
+    assert type(for_genco({"decision_logic": {"AnyCo": "rules"}}, "AnyCo")) is RuleBased
     with pytest.raises(KeyError):
         make("no_such_logic")
     with pytest.raises(TypeError):

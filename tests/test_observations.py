@@ -106,8 +106,8 @@ def run(logic, end=2026):
 
 
 def test_learning_agents_get_a_yearly_reward_equal_to_their_profit():
-    m, r = run({"OilMajor": "recorder"})
-    g = next(g for g in m.gencos if g.name == "OilMajor")
+    m, r = run({"OilMajors": "recorder"})
+    g = next(g for g in m.gencos if g.name == "OilMajors")
     rec = g.decider
     assert [o.year for o in rec.outcomes] == list(r.index)
     for o in rec.outcomes:
@@ -119,7 +119,10 @@ def test_learning_agents_get_a_yearly_reward_equal_to_their_profit():
 
 def test_abstaining_firms_win_nothing_in_cfd_rounds():
     m, _ = run("abstainer", end=2025)
-    assert not [p for p in m.plants if p.support == "cfd" and p.online > 2025 and p.tech != "nuclear"]   # HPC: CfD from the start
+    # CfD plant online after 2025 is the contracted pipeline and Hinkley Point C, there from the start
+    assert any(p.route == "pipeline" and p.support == "cfd" for p in m.plants)
+    assert not [p for p in m.plants if p.route == "cfd"]
+    assert m.auctions().query("auction == 'cfd'").accepted_mw.sum() == 0
 
 
 def test_invalid_actions_are_rejected():

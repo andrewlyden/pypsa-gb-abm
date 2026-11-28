@@ -44,6 +44,14 @@ class Traits:
     budget: float
     budget_left: float
     tech_preference: tuple
+    hurdle: dict = field(default_factory=dict)   # technology -> required return with contracted revenue
+    merchant_uplift: float = 0.0                 # added to the required return of a merchant project
+
+    def rate(self, tech: str, contracted: bool = False) -> float:
+        """The firm's required return on a *tech* project: the technology's hurdle rate shifted by the
+        firm's own cost of capital, plus the merchant uplift unless the revenue is contracted. Firms
+        without technology hurdle rates (idealised capital) use their WACC for everything."""
+        return self.hurdle.get(tech, self.wacc) + (0.0 if contracted else self.merchant_uplift)
 
 
 @dataclass(frozen=True)
@@ -66,12 +74,19 @@ class PlantView:
     availability: float | None
     history: tuple = ()
     energy_history: tuple = ()
+    cfd_paid_negative: bool = False
+
+    def scheme(self, year):
+        """The support that pays the plant in *year*: "ro", "cfd" or None (as Plant.scheme)."""
+        from .agents import support_scheme
+        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year)
 
     @classmethod
     def of(cls, p, with_history: bool = True) -> "PlantView":
         return cls(p.pid, p.tech, p.zone, p.mw, p.online, p.retire, p.support, p.strike, p.cfd_end,
                    p.ro_end, p.cm_price, p.cm_start, p.cm_end, p.efficiency, p.availability,
-                   tuple(p.history) if with_history else (), tuple(p.energy_history) if with_history else ())
+                   tuple(p.history) if with_history else (), tuple(p.energy_history) if with_history else (),
+                   getattr(p, "cfd_paid_negative", False))
 
 
 @dataclass(frozen=True)

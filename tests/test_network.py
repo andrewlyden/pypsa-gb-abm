@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from ukabm import GBMarketModel
+from ukabm.config import RO_BANDS
 from ukabm.data import PyPSAGBData
 from ukabm.data.pypsagb import AVAIL_B5, AVAIL_SCOT, BOUNDARY_LINKS, BOUNDARY_MW, BOUNDARY_NORTH, HVDC_STEPS
 from ukabm.network import redispatch
@@ -205,7 +206,8 @@ def test_bm_bid_prices_by_support():
         elif p.tech == "ccgt":
             assert np.allclose(bids[:, j], m.plant_srmc(p, 2025)) and bids[0, j] > 0
         elif p.tech.startswith("wind") and p.support == "ro":
-            assert np.allclose(bids[:, j], -m.policy.ro_value if 2025 <= p.ro_end else 0.0)   # RO: at most 20 years
+            # RO: the certificates lost, banding x ROC value (config.RO_BANDS), for at most 20 years
+            assert np.allclose(bids[:, j], -m.policy.ro_value * RO_BANDS[p.tech] if 2025 <= p.ro_end else 0.0)
         elif p.tech.startswith("wind") and p.support == "cfd" and p.cfd_end >= 2025:
             assert np.allclose(bids[:, j], -(p.strike - 60.0))
     # above the strike the CfD bid is positive: turning down saves the payback

@@ -1,27 +1,31 @@
-"""Agents: generation companies (operate, bid, invest), plants, and a government/policy agent.
+"""Agents: generation companies (operate, bid, invest) and their plants.
 
-Built on Mesa (https://mesa.readthedocs.io) when installed; falls back to a tiny shim so the
-model also runs without Mesa.
+Generation companies are Mesa agents (https://mesa.readthedocs.io): they are registered with the
+model, and a Mesa ``DataCollector`` records a panel of every firm in every year
+(``GBMarketModel.firm_panel``). The model, not a Mesa scheduler, orders the phases of the year.
+Households are held as arrays in ``ukabm.multienergy.HeatModule`` for speed, not as Mesa agents;
+the government and the system operator are in ``ukabm.institutions``.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import mesa
+
 from . import decisions
-from .config import TECHS
+from .config import MERCHANT_UPLIFT, TECHS, hurdle_rate
 from .observations import PlantView, validate
 
-try:  # Mesa 3.x
-    import mesa
-    AgentBase = mesa.Agent
-except Exception:  # pragma: no cover
-    class AgentBase:  # minimal shim
-        _next = 0
+AgentBase = mesa.Agent
 
-        def __init__(self, model):
-            self.model = model
-            AgentBase._next += 1
-            self.unique_id = AgentBase._next
+
+def support_scheme(support, strike, cfd_end, ro_end, year):
+    """See Plant.scheme."""
+    if support == "ro" and year <= ro_end:
+        return "ro"
+    if year <= cfd_end and (support == "cfd" or (support == "ro" and strike > 0)):
+        return "cfd"
+    return None
 
 
 @dataclass
@@ -41,24 +45,58 @@ class Plant:
     cm_end: int = 0
     ro_end: int = 0              # last year of Renewables Obligation support
     cm_legacy: dict = field(default_factory=dict)        # {delivery year: GBP/kW} agreements pre-dating the model
+    # one-year agreements won in the model's auctions: {delivery year: (GBP/kW, share of the plant)}.
+    # Kept by delivery year because a plant holds up to four at once (T-4 auctions for the next four
+    # years); cm_price/cm_start/cm_end hold the single multi-year agreement of a new-build plant.
+    cm_years: dict = field(default_factory=dict)
     loss_years: int = 0
     history: list = field(default_factory=list)          # (year, profit incl. support and CM)
     energy_history: list = field(default_factory=list)   # (year, profit excl. CM payments)
     availability: float | None = None   # overrides Tech.availability (e.g. legacy AGR fleet)
     efficiency: float | None = None     # overrides Tech.efficiency (e.g. older CCGT fleet)
+    route: str = "initial"              # how it came about: initial | pipeline | cfd | cm | merchant
+    cfd_paid_negative: bool = False     # CfD of the investment contracts or rounds 1-3: paid at negative prices
 
     def active(self, year):
         return self.online <= year <= self.retire
 
+    def scheme(self, year):
+        """The support that pays the plant in *year*: "ro", "cfd" or None. A plant on the Renewables
+        Obligation that also has a strike and a CfD end year moves to that CfD when its certificates
+        end (the biomass conversions; config.BIOMASS_CFD)."""
+        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year)
+
+    def supported(self, year):
+        """True while a CfD or the Renewables Obligation still pays the plant in *year*."""
+        return self.scheme(year) is not None
+
+    def cm_share(self, year):
+        """Share of the plant under a Capacity Market agreement for delivery *year* (0 to 1)."""
+        if year in self.cm_legacy or (self.cm_start <= year <= self.cm_end and self.cm_end > 0):
+            return 1.0
+        return self.cm_years.get(year, (0.0, 0.0))[1]
+
     def cm_held(self, year):
-        """True if a Capacity Market agreement covers delivery *year*."""
-        return year in self.cm_legacy or (self.cm_start <= year <= self.cm_end and self.cm_end > 0)
+        """True if a Capacity Market agreement covers delivery *year*, for all or part of the plant."""
+        return self.cm_share(year) > 0
 
     def cm_payment_price(self, year):
-        """GBP/kW de-rated paid for delivery *year* (0 without an agreement)."""
+        """GBP per de-rated kW of the whole plant paid for delivery *year*: the agreement price times
+        the share of the plant that holds it (0 without an agreement)."""
         if year in self.cm_legacy:
             return self.cm_legacy[year]
-        return self.cm_price if self.cm_held(year) else 0.0
+        if self.cm_start <= year <= self.cm_end and self.cm_end > 0:
+            return self.cm_price
+        price, share = self.cm_years.get(year, (0.0, 0.0))
+        return price * share
+
+    def cm_award(self, year, price, share):
+        """Record a one-year agreement for *share* of the plant at *price* for delivery *year*, added
+        to any share it already holds for that year (a T-4 agreement topped up in the T-1)."""
+        p0, s0 = self.cm_years.get(year, (0.0, 0.0))
+        s = min(s0 + share, 1.0)
+        if s > 0:
+            self.cm_years[year] = ((p0 * s0 + price * (s - s0)) / s, s)
 
 
 class GenCo(AgentBase):
@@ -70,10 +108,14 @@ class GenCo(AgentBase):
     """
 
     def __init__(self, model, name, wacc=0.08, expectation="myopic", markup=0.0,
-                 risk_aversion=0.1, budget_gbp=3e9, tech_preference=None, decider=None):
+                 risk_aversion=0.1, budget_gbp=3e9, tech_preference=None, decider=None, tech_hurdle=True):
         super().__init__(model)
         self.name = name
         self.wacc = wacc
+        # required return by technology (config.HURDLE_RATE shifted by the firm's cost of capital) and
+        # the uplift for merchant revenue; tech_hurdle False: one rate, the firm's WACC (idealised capital)
+        self.hurdle = {t: hurdle_rate(t, wacc) for t in TECHS} if tech_hurdle else {}
+        self.merchant_uplift = MERCHANT_UPLIFT if tech_hurdle else 0.0
         self.expectation = expectation
         self.markup = markup
         self.risk_aversion = risk_aversion
@@ -81,6 +123,7 @@ class GenCo(AgentBase):
         self.tech_preference = tech_preference or list(TECHS)
         self.profit_history = []
         self.decider = decisions.make(decider or "rules")
+        self.panel = {}        # this year's row of the firm panel (GBMarketModel._firm_rows)
 
     # ------------------------------------------- decisions (see ukabm.decisions)
     # The GenCo builds an Observation (ukabm.observations) of what it may know, asks its decision maker,
@@ -110,7 +153,8 @@ class GenCo(AgentBase):
 
     # ------------------------------------------------------------- helpers
     def npv_per_mw(self, tech: str, margin_per_mw_yr: float, rate: float | None = None) -> float:
-        return decisions.npv_per_mw(tech, margin_per_mw_yr, self.wacc if rate is None else rate)
+        r = self.hurdle.get(tech, self.wacc) + self.merchant_uplift if rate is None else rate
+        return decisions.npv_per_mw(tech, margin_per_mw_yr, r, self.model.year + TECHS[tech].lead_time)
 
     def step(self):  # Mesa hook; model orchestrates phases explicitly
         pass

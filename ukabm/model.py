@@ -19,28 +19,28 @@ import numpy as np
 import pandas as pd
 
 from .agents import GenCo, Plant
-from .config import (LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
+from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
                      BATTERY_FLEET_FLOOR_MW)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
+from . import drivers as fes_drivers
 from .institutions import CFD_TECHS, SystemOperator, make_government
 from .observations import MarketInfo, Observation, Outcome, PlantView, Traits
-from .market import Block, clear, merit_order, storage_arbitrage
-from .scenarios import IDEAL_TRAITS
+from .market import Block, clear as _clear, merit_order, scarcity_markup, storage_arbitrage
+from .scenarios import IDEAL_TRAITS, validate as validate_scenario
 from .multienergy import HeatModule, GasNetworkModule, EVModule, HydrogenModule
 from . import network as netmod
 
 log = logging.getLogger(__name__)
 
-try:
-    import mesa
-    ModelBase = mesa.Model
-except Exception:  # pragma: no cover
-    class ModelBase:
-        def __init__(self, seed=None):
-            pass
+import mesa
+
+ModelBase = mesa.Model
+PANEL_ROUTES = ("cfd", "cm", "merchant", "dpa")
+DPA_TECHS = ("gas_ccs", "h2_turbine")     # contracted by the government (Dispatchable Power Agreement, hydrogen to power)
+MERGED_KEY = 10 ** 9          # keys of merged offer blocks inside run_market (plant ids are far smaller)
 
 # Interconnector trade (see interconnector_blocks). Price levels are foreign mean price / SRMC of an
 # existing GB CCGT, calibrated to 2025: capacity-weighted FR/NL/BE/NO2/DK1 day-ahead averaged
@@ -69,18 +69,49 @@ NUCLEAR_BM_BID = -300.0
 # Zones matter only for the network stage: Heysham 1 + Hartlepool in England (Z9); Torness in Z6
 # (south of B5, like the Western HVDC and EGL1 landings, see ukabm/data/pypsagb.py); Heysham 2 in
 # England (Z9), listed last so the owner assignment (i % 2) of the other units is unchanged.
-NUCLEAR_UNITS = [(2300, 1983, 2027, "Z9", 0.62), (1200, 1988, 2030, "Z6", 0.62),   # AGRs
+# Closure dates, November 2026: Heysham 1, Hartlepool, Heysham 2 and Torness are scheduled to generate
+# until March 2030 (EDF fleet update, Jan 2026; Centrica, July 2026), so 2029 is their last full year;
+# Sizewell B 2035. Hunterston B (closed Jan 2022) and Hinkley Point B (Aug 2022) are listed for
+# historical years (DUKES 2026 Table 5.11): last full years 2021.
+NUCLEAR_UNITS = [(2300, 1983, 2029, "Z9", 0.62), (1200, 1988, 2029, "Z6", 0.62),   # AGRs
                  (1200, 1995, 2035, "Z12", 0.88),                                   # Sizewell B
                  (1630, 2030, 2089, "Z17", None), (1630, 2031, 2090, "Z17", None),  # Hinkley Point C
                  (1600, 2038, 2097, "Z12", None), (1600, 2039, 2098, "Z12", None),  # Sizewell C
-                 (1200, 1988, 2030, "Z9", 0.62)]                                    # Heysham 2 (AGR)
+                 (1200, 1988, 2029, "Z9", 0.62),                                    # Heysham 2 (AGR)
+                 (985, 1976, 2021, "Z5", 0.62), (965, 1976, 2021, "Z17", 0.62)]     # Hunterston B, Hinkley Point B
+
+# Firm types (ASSUMPTION; to be replaced by firms with real portfolios, README item 52). A firm's WACC
+# shifts every technology hurdle rate by (wacc - config.REFERENCE_WACC); the spread across types
+# (-1.7 to +2.3 points) is of the size of the uncertainty CEPA (2025) gives for its hurdle rates.
+# risk_aversion (a haircut on expected margins and a premium on CfD bids) is zero: risk is already priced
+# in the hurdle rates and the merchant uplift, and a second premium would count it twice. It remains
+# as a lever for scenarios.
+# Firms with real portfolios (README item 52). data/fleet/firms.csv lists twelve firms: seven named
+# companies and five groups, each with the plants its companies own (DUKES station list; data/fleet/
+# owners.csv). What a firm is like is set by its type, not fitted per firm: the five types carry the
+# traits of the five stylised firms below (same values), and the technologies a type invests in.
+# ASSUMPTION: the types, their traits and their technology sets are the authors' judgement; the
+# cost-of-capital spread across types is of the size of CEPA's (2025) uncertainty on hurdle rates.
+FIRM_TYPES = {
+    "utility": dict(wacc=0.07, expectation="adaptive", markup=0.03, risk_aversion=0.0, budget_gbp=2e9,
+                    tech_preference=None),                                   # every technology
+    "generator": dict(wacc=0.10, expectation="myopic", markup=0.08, risk_aversion=0.0, budget_gbp=1e9,
+                      tech_preference=["ccgt", "ocgt", "gas_ccs", "h2_turbine", "battery"]),
+    "major": dict(wacc=0.08, expectation="adaptive", markup=0.02, risk_aversion=0.0, budget_gbp=4e9,
+                  tech_preference=["wind_offshore", "solar", "gas_ccs", "h2_turbine", "battery"]),
+    "fund": dict(wacc=0.06, expectation="adaptive", markup=0.0, risk_aversion=0.0, budget_gbp=3e9,
+                 tech_preference=["wind_offshore", "wind_onshore", "solar", "battery"]),
+    "developer": dict(wacc=0.075, expectation="carbon_optimist", markup=0.0, risk_aversion=0.0, budget_gbp=2e9,
+                      tech_preference=["wind_onshore", "solar", "battery", "ocgt"]),
+}
+NUCLEAR_OWNER = "EDF"
 
 GENCO_SPECS = [
-    dict(name="IntegratedUtility", wacc=0.07, expectation="adaptive", markup=0.03, risk_aversion=0.10, budget_gbp=4e9),
-    dict(name="MerchantIPP", wacc=0.10, expectation="myopic", markup=0.08, risk_aversion=0.15, budget_gbp=1.5e9),
-    dict(name="OilMajor", wacc=0.08, expectation="adaptive", markup=0.02, risk_aversion=0.05, budget_gbp=6e9),
-    dict(name="InfraFund", wacc=0.06, expectation="adaptive", markup=0.0, risk_aversion=0.20, budget_gbp=3e9),
-    dict(name="GreenDeveloper", wacc=0.075, expectation="carbon_optimist", markup=0.0, risk_aversion=0.10, budget_gbp=2e9),
+    dict(name="IntegratedUtility", wacc=0.07, expectation="adaptive", markup=0.03, risk_aversion=0.0, budget_gbp=4e9),
+    dict(name="MerchantIPP", wacc=0.10, expectation="myopic", markup=0.08, risk_aversion=0.0, budget_gbp=1.5e9),
+    dict(name="OilMajor", wacc=0.08, expectation="adaptive", markup=0.02, risk_aversion=0.0, budget_gbp=6e9),
+    dict(name="InfraFund", wacc=0.06, expectation="adaptive", markup=0.0, risk_aversion=0.0, budget_gbp=3e9),
+    dict(name="GreenDeveloper", wacc=0.075, expectation="carbon_optimist", markup=0.0, risk_aversion=0.0, budget_gbp=2e9),
 ]
 
 
@@ -109,16 +140,24 @@ class GBMarketModel(ModelBase):
                  start: int = 2025, end: int = 2050, seed: int = 42,
                  network_every: int = 5, network_hours: int = 96):
         super().__init__(seed=seed)
-        self.scenario = scenario or {}
+        self.scenario = validate_scenario(scenario or {})    # an unknown key is an error
         self.rng = np.random.default_rng(seed)
         self.data = data or PyPSAGBData()
         self.prof = self.data.profiles
         self.H = len(self.prof)
+        nb = self.scenario.get("new_build_cf", NEW_BUILD_CF)
+        self._new_build_cf = dict(nb) if nb else {}
+        self._cf_cache = {}
+        self.drivers = fes_drivers.make(self.scenario)      # exogenous drivers of a FES pathway, or None
         self.policy = Policy(**self.scenario.get("policy", {}))
         self.fuels = Fuels(**self.scenario.get("fuels", {}))
         self.start, self.end, self.year = start, end, start
         self.network_every, self.network_hours = network_every, network_hours
-        specs = [dict(s) for s in GENCO_SPECS]
+        firms = self.data.firms_table() if self.scenario.get("firms", "real") == "real" else None
+        if firms is None:
+            specs = [dict(s) for s in GENCO_SPECS]
+        else:
+            specs = [dict(name=r.firm, **FIRM_TYPES[r.type]) for r in firms.itertuples()]
         for grp in self.scenario.get("agents_ideal", []):   # idealised trait groups (scenarios.IDEAL_TRAITS)
             for s in specs:
                 s.update(IDEAL_TRAITS[grp])
@@ -126,10 +165,14 @@ class GBMarketModel(ModelBase):
         self.gencos = [GenCo(self, decider=decisions.for_genco(self.scenario, s["name"]), **s) for s in specs]
         self.government = make_government(self)   # runs the CfD rounds (scenario "government")
         self.operator = SystemOperator(self)       # sets the CM target (scenario "system_operator")
-        self.scarcity_on = self.scenario.get("scarcity_adder", True)   # ORDC adder in market clearing
+        # scarcity mark-up in market clearing: True = the empirical stepped curve (config.SCARCITY_STEPS),
+        # "ordc" = the earlier VoLL x LoLP formula, False = none
+        self.scarcity_mode = self.scenario.get("scarcity_adder", True)
+        self.scarcity_on = bool(self.scarcity_mode)
         self.cfd_last = dict(awarded_mw=0.0, budget_gbp=np.nan)
         self.plants: list[Plant] = []
         self._pid = 0
+        self.network_results = {}
         self._init_fleet()
         # the fleet as it stood at the start (incl. committed nuclear), before any agent decision:
         # the planner benchmark starts from the same fleet
@@ -137,14 +180,20 @@ class GBMarketModel(ModelBase):
         me = self.scenario.get("multienergy", {})
         self.heat = HeatModule(self, rng=np.random.default_rng(seed + 1), **me.get("heat", {}))
         self.gas = GasNetworkModule(**me.get("gas", {}))
-        self.ev = EVModule(**me.get("ev", {}))
-        self.h2 = HydrogenModule(**me.get("h2", {}))
+        self.ev = EVModule(**{"drivers": self.drivers, **me.get("ev", {})})
+        self.h2 = HydrogenModule(**{"drivers": self.drivers, **me.get("h2", {})})
         self.base_growth = self.scenario.get("base_demand_growth", 0.003)
         self.levy = 20.0            # GBP/MWh policy cost pass-through (updated endogenously)
         self.last_price = None
         self.cm_clearing = 30.0
         self.records, self.hourly = [], {}
         self.network_results = {}
+        self.auction_log: list[dict] = []        # one row per auction pot and year (see auctions())
+        # Mesa DataCollector: one row per firm and year (see firm_panel())
+        fields = (["year", "profit_gbp", "capacity_mw", "retired_mw"] + [f"added_{r}_mw" for r in PANEL_ROUTES]
+                  + [f"cap_{t}_mw" for t in TECHS])
+        self.datacollector = mesa.DataCollector(
+            agent_reporters={k: (lambda a, k=k: a.panel.get(k, 0.0)) for k in fields})
 
     # ------------------------------------------------------------------ fleet
     def new_plant(self, owner, tech, zone, mw, online, retire=None, **kw):
@@ -155,9 +204,53 @@ class GBMarketModel(ModelBase):
         return p
 
     def _init_fleet(self):
+        """The fleet at the start: capacity by technology from config.INITIAL_FLEET_MW, distributed
+        over zones, vintages and support schemes by the fleet table (real stations; scripts/build_fleet.py)
+        where there is one for the start year, plus the contracted pipeline; otherwise, or with scenario
+        ``fleet: "random"``, the earlier rule (zone shares, two random vintages per zone)."""
+        table = None if self.scenario.get("fleet", "table") == "random" else self.data.fleet_table(self.start)
         mean_strike = self.legacy_cfd_strikes()
-        for tech, total in INITIAL_FLEET_MW.items():
-            if tech == "nuclear":
+        fleet = fleet_mw(self.start)
+        by_name = {g.name: g for g in self.gencos}
+        k = 0
+
+        def owner_of(name):                 # the plant's real owner if it is one of the model's firms
+            nonlocal k
+            k += 1
+            return by_name.get(name) or self.gencos[(k - 1) % len(self.gencos)]
+        for tech, total in fleet.items():
+            rows = None if table is None else table[table.tech == tech]
+            if tech == "nuclear" or rows is None or rows.empty:
+                continue
+            life = EXISTING_LIFE.get(tech, TECHS[tech].life)
+            for r in rows.itertuples():
+                if r.zone:
+                    zones = {r.zone: 1.0}
+                else:                               # no location in the source: the technology's main zones
+                    zs = self.data.zone_share(tech)
+                    zs = zs[zs > 0.10]
+                    zones = (zs / zs.sum()).to_dict()
+                online = int(r.online)
+                kw = {}
+                if r.support == "cfd":
+                    kw = dict(support="cfd", strike=float(r.strike_2012) * CPI_2012_TO_2024, cfd_end=int(r.support_end),
+                              cfd_paid_negative=bool(getattr(r, "paid_negative", 0)))
+                elif r.support == "ro":
+                    kw = dict(support="ro", ro_end=int(r.support_end))
+                    if tech == "biomass":           # then the low-carbon dispatchable CfD
+                        kw.update(strike=BIOMASS_CFD["strike_2012"] * CPI_2012_TO_2024, cfd_end=BIOMASS_CFD["end"],
+                                  cfd_paid_negative=False)
+                if tech in ("hydro", "pumped_hydro"):
+                    retire = 2100
+                else:
+                    retire = max(online + life - 1, self.start + EXISTING_MIN_YEARS - 1)
+                if tech in EXISTING_FLEET_EFFICIENCY:
+                    new, old = EXISTING_FLEET_EFFICIENCY[tech]
+                    kw["efficiency"] = new + (old - new) * min(max(self.start - online, 0) / (life - 1), 1.0)
+                for zone, s in zones.items():
+                    self.new_plant(owner_of(getattr(r, "owner", None)), tech, zone, total * r.share * s, online, retire, **kw)
+        for tech, total in fleet.items():
+            if tech == "nuclear" or (table is not None and (table.tech == tech).any()):
                 continue
             share = self.data.zone_share(tech)
             share = share[share > 0.02]
@@ -186,8 +279,96 @@ class GBMarketModel(ModelBase):
             if p.tech not in VRE_TECHS and p.support not in ("cfd", "ro"):
                 p.cm_legacy = {y: c for y, c in LEGACY_CM_PRICE.items() if y < self.start + 4 and p.active(y)}
         for i, (mw, on, ret, zone, av) in enumerate(NUCLEAR_UNITS):
+            if ret < self.start:
+                continue
             kw = dict(support="cfd", strike=92.50 * CPI_2012_TO_2024, cfd_end=on + 34) if on >= 2030 else {}
-            self.new_plant(self.gencos[i % 2], "nuclear", zone, mw, on, ret, availability=av, **kw)
+            self.new_plant(by_name.get(NUCLEAR_OWNER, self.gencos[i % 2]), "nuclear", zone, mw, on, ret, availability=av, **kw)
+        self._pathway_fleet(by_name)
+        # contracted pipeline: CfD awards not yet built at the start (both runs start with it)
+        pipe = None if table is None else self.data.pipeline_table(self.start)
+        for r in ([] if pipe is None else pipe.itertuples()):
+            t = TECHS[r.tech]
+            n = max(int(round(r.mw / t.chunk_mw)), 1)
+            # who holds the contracts is not in the sources used: projects go to the firms that invest in
+            # the technology, in proportion to what they already own of it (largest remainder first)
+            able = [g for g in self.gencos if r.tech in g.tech_preference] or self.gencos
+            own = np.array([sum(p.mw for p in self.plants if p.owner is g and p.tech == r.tech) + 1.0 for g in able])
+            quota = own / own.sum() * n
+            given = np.zeros(len(able))
+            for _ in range(n):
+                j = int(np.argmax(quota - given))
+                given[j] += 1
+                self.new_plant(able[j], r.tech, self.choose_zone(r.tech), r.mw / n,
+                               int(r.online), support="cfd", strike=float(r.strike_2012) * CPI_2012_TO_2024,
+                               cfd_end=int(r.support_end), route="pipeline",
+                               cfd_paid_negative=bool(getattr(r, "paid_negative", 0)))
+
+    def target_gw(self, tech):
+        """The government's capacity target path for wind or solar, {year: GW}: the FES pathway's
+        capacity (ukabm.drivers) if the scenario follows one, else config.CFD_TARGET_GW."""
+        return self.drivers.target_gw(tech) if self.drivers is not None else CFD_TARGET_GW[tech]
+
+    def _pathway_fleet(self, by_name):
+        """Nuclear and pumped-hydro capacity that the FES pathway has beyond the listed stations: decisions
+        of governments and regulated schemes (RAB, cap and floor), so given to both runs as committed
+        plant. Added in the year the pathway first exceeds what is there, in blocks of at least 400 MW."""
+        if self.drivers is None:
+            return
+        for tech, path, owner in (("nuclear", self.drivers.nuclear_mw, by_name.get(NUCLEAR_OWNER)),
+                                  ("pumped_hydro", self.drivers.pumped_hydro_mw, None)):
+            holders = [g for g in self.gencos if any(p.owner is g and p.tech == tech for p in self.plants)] or self.gencos
+            for y in range(max(self.start + 1, 2026), 2051):
+                have = sum(p.mw for p in self.plants if p.tech == tech and p.active(y))
+                gap = path(y) - have
+                if gap >= 400.0:
+                    g = owner or holders[y % len(holders)]
+                    self.new_plant(g, tech, self.choose_zone(tech), gap, y, route="pipeline")
+
+    def build_room(self, tech, online):
+        """MW of *tech* that can still be committed to come online in *online*: the build-rate limit
+        (config.PLANNER_BUILD_MW_PER_YEAR, the same as the planner's) less what is already due that
+        year. Unlimited for technologies without a limit or with scenario agent_build_limits false."""
+        limit = {**PLANNER_BUILD_MW_PER_YEAR, **(self.scenario.get("build_limits", {}) or {})}.get(tech)
+        if limit is None or not self.scenario.get("agent_build_limits", True):
+            return float("inf")
+        due = sum(p.mw for p in self.plants if p.tech == tech and p.online == online and p.online > self.start)
+        return max(limit - due, 0.0)
+
+    def dpa_round(self, year, price_fc):
+        """Government tender for contracted low-carbon dispatchable plant. Gas CCS and hydrogen power are
+        built in GB only under a bilateral contract (a Dispatchable Power Agreement; the hydrogen to
+        power business model), so with a FES pathway the government contracts the capacity its pathway
+        has in the delivery year, within the build-rate limit. A project is paid its missing money per
+        de-rated kW over its life (the availability payment), recorded like a Capacity Market agreement
+        and recovered through the levy. Firms that invest in the technology take the projects in turn."""
+        if (self.drivers is None or not self.policy.dpa_enabled
+                or self.scenario.get("government", DEFAULTS["government"]) == "fixed"):
+            return []
+        built = []
+        for tech in DPA_TECHS:
+            if tech in self.scenario.get("banned_techs", []):
+                continue
+            t = TECHS[tech]
+            dy = year + t.lead_time
+            have = sum(p.mw for p in self.plants if p.tech == tech and p.active(dy))
+            need = min(self.drivers.dispatchable_mw(tech, dy) - have, self.build_room(tech, dy))
+            n = int(need // t.chunk_mw)
+            able = [g for g in self.gencos if tech in g.tech_preference] or self.gencos
+            new = []
+            for i in range(n):
+                g = able[(self._pid + i) % len(able)]
+                r = g.hurdle.get(tech, g.wacc)
+                margin = self.expected_margin_per_mw(tech, price_fc, g, include_cm=False) / 1000
+                annuity = capex_kw(tech, dy, r) * r / (1 - (1 + r) ** -t.life)
+                pay = max(annuity + fom_kw(tech, dy) - margin, 0.0) / t.derating
+                new.append(self.new_plant(g, tech, self.choose_zone(tech), t.chunk_mw, dy, cm_price=pay, cm_start=dy,
+                                          cm_end=dy + t.life - 1, route="dpa"))
+            built += new
+            self.auction_log.append(dict(year=year, auction="dpa", tech=tech, delivery=dy, limit_mw=max(need, 0.0),
+                                         accepted_mw=sum(p.mw for p in new),
+                                         clearing=float(np.mean([p.cm_price for p in new])) if new else np.nan,
+                                         cap=np.nan, budget_gbp=np.nan, new_mw=sum(p.mw for p in new), bids_over_cap=0))
+        return built
 
     def legacy_cfd_strikes(self):
         """Capacity-weighted strike (GBP/MWh, 2024 prices) of CfD contracts delivering by the start year."""
@@ -205,18 +386,44 @@ class GBMarketModel(ModelBase):
         return [p for p in self.plants if p.active(year)]
 
     # ---------------------------------------------------------------- physics
-    def cf_profile(self, tech):
-        w, s = self.prof.wind_cf.values, self.prof.solar_cf.values
-        if tech == "wind_onshore":
-            return np.clip(w * 0.75, 0, 1)
-        if tech == "wind_offshore":
-            return np.clip(w * 1.10, 0, 1)
-        if tech == "solar":
-            return s
-        return None
+    def cf_key(self, tech, online=None):
+        """Annual capacity factor that a wind or solar plant coming online in *online* is built for
+        (config.NEW_BUILD_CF, scenario key ``new_build_cf``), or None for the measured fleet shape.
+        *online* None means a project decided this year. Plants online by the start year are the fleet
+        the profiles were measured on."""
+        path = self._new_build_cf.get(tech)
+        if not path:
+            return None
+        if online is None:
+            online = self.year + TECHS[tech].lead_time
+        if online <= self.start:
+            return None
+        ys = sorted(path)
+        return round(float(np.interp(online, ys, [path[y] for y in ys])), 3)
 
-    def capacity_factor(self, tech):
-        cf = self.cf_profile(tech)
+    def cf_profile(self, tech, online=None):
+        """Hourly capacity factor of a wind or solar plant (None for other technologies): the measured
+        shape of the weather year for the existing fleet; for new build the same shape raised to the
+        new-build annual capacity factor (see ``cf_key``) by a power transform, which lifts low and
+        medium output most, as larger rotors and higher hubs do, and keeps the values in [0, 1]."""
+        col = VRE_PROFILE.get(tech)
+        if col is None:
+            return None
+        base = self.prof[col].values
+        target = self.cf_key(tech, online)
+        if target is None:
+            return base
+        key = (tech, target)
+        if key not in self._cf_cache:
+            lo, hi = 0.05, 5.0                      # mean(base ** a) falls as a rises
+            for _ in range(50):
+                a = 0.5 * (lo + hi)
+                lo, hi = (a, hi) if float((base ** a).mean()) > target else (lo, a)
+            self._cf_cache[key] = base ** (0.5 * (lo + hi))
+        return self._cf_cache[key]
+
+    def capacity_factor(self, tech, online=None):
+        cf = self.cf_profile(tech, online)
         return float(cf.mean()) if cf is not None else TECHS[tech].availability
 
     def srmc(self, tech, year, carbon=None, efficiency=None):
@@ -242,14 +449,25 @@ class GBMarketModel(ModelBase):
         """
         g = self.scenario.get("ic_growth", 1.0) ** max(year - 2025, 0)
         caps = {k: v * g for k, v in self.data.interconnector_mw_by_market(year).items()}
+        if self.drivers is not None and year > 2030:     # beyond the project register: the pathway's capacity
+            up = max(self.drivers.interconnector_mw(year) / max(sum(caps.values()), 1.0), 1.0)
+            caps = {k: v * up for k, v in caps.items()}
         # ASSUMPTION: foreign prices are anchored on the SRMC of an existing-fleet GB CCGT and fall
         # 25 % relative to it by 2050 (continental decarbonisation).
         ref = self.srmc("ccgt", year, efficiency=float(np.mean(EXISTING_FLEET_EFFICIENCY["ccgt"])))
         decarb = 1 - 0.25 * min(max((year - 2025) / 25, 0), 1)
         shape = self.data.neighbour_price_shape
+        # a historical year run in money of the day on its own weather: the continental prices are the
+        # observed ones, converted at the year's exchange rate, not a level tied to the GB gas plant
+        fx = history_value("gbp_per_eur", year, "raw") if (
+            self.policy.history_basis == "nominal" and year == self.data.profile_year) else None
+        observed = self.data.neighbour_prices_eur if fx else None
         imports, exports = [], []
         for k, (mkt, mw) in enumerate(sorted(caps.items())):
-            fp = ref * decarb * IC_PRICE_LEVEL[mkt if mkt in IC_PRICE_LEVEL else "continent"] * shape[mkt].values
+            if observed is not None and mkt in observed:
+                fp = observed[mkt].values * fx
+            else:
+                fp = ref * decarb * IC_PRICE_LEVEL[mkt if mkt in IC_PRICE_LEVEL else "continent"] * shape[mkt].values
             imports.append(Block(-1 - k, fp + IC_SPREAD, IC_AVAILABILITY * mw))
             exports.append(Block(-11 - k, fp - IC_SPREAD, IC_AVAILABILITY * mw, demand_bid=True))
         return imports, exports, sum(caps.values()), ref
@@ -260,7 +478,7 @@ class GBMarketModel(ModelBase):
             if p.tech in STORAGE_TECHS:
                 continue
             t = TECHS[p.tech]
-            prof = self.cf_profile(p.tech)
+            prof = self.cf_profile(p.tech, p.online)
             if prof is None:
                 prof = t.availability if p.availability is None else p.availability
             avail = p.mw * prof
@@ -268,26 +486,79 @@ class GBMarketModel(ModelBase):
         return out
 
     def demand(self, year, price_forecast=None, residual=None):
-        base = self.prof.demand_mw.values * (1 + self.base_growth) ** (year - 2024)
+        if self.drivers is None:
+            growth = (1 + self.base_growth) ** (year - self.data.profile_year)
+        else:       # to 2025 at the base rate, then the pathway's demand other than EVs, heat pumps and electrolysis
+            growth = ((1 + self.base_growth) ** (min(year, 2025) - self.data.profile_year)
+                      * self.drivers.other_demand_index(year))
+        base = self.prof.demand_mw.values * growth
         heat = self.heat.hourly_load(year, self.prof) - self.heat.hourly_load(year, self.prof) * 0  # explicit
         heat_extra = heat * max(1 - 0.6e6 / max(self.heat.hp_homes, 1), 0)  # 2024 HPs already in base
         ev_sig = residual if residual is not None else price_forecast
-        ev_extra = self.ev.hourly_load(year, self.prof, ev_sig) * max(1 - 1.2e6 / self.ev.stock(year), 0)
+        ev_extra = self.ev.hourly_load(year, self.prof, ev_sig) * (1 - self.ev.share_in_profile(year))
         h2 = self.h2.hourly_load(year, price_forecast) if price_forecast is not None else 0 * base
         return base, heat_extra, ev_extra, h2
 
+    def _merge_blocks(self, plants, blocks):
+        """Merge plant offers that the clearing cannot tell apart: the same offer price and the same
+        availability shape (e.g. all CfD offshore wind of one vintage class). Returns the merged blocks
+        and, for each, the plant blocks in it with their shares, so dispatch can be split back pro rata.
+        Clearing the merged offers gives the same prices and totals with far fewer blocks to sort."""
+        pmap = {p.pid: p for p in plants}
+        groups = {}
+        for j, b in enumerate(blocks):
+            p = pmap[b.key]
+            prof = self.cf_profile(p.tech, p.online)
+            if prof is None:
+                shape = ("flat", TECHS[p.tech].availability if p.availability is None else p.availability)
+            else:
+                shape = ("profile", p.tech, self.cf_key(p.tech, p.online))
+            groups.setdefault((float(b.price), shape), []).append(j)
+        merged, members = [], []
+        for g, ((price, _), idx) in enumerate(groups.items()):
+            avail = sum(blocks[j].avail for j in idx)
+            mw = np.array([pmap[blocks[j].key].mw for j in idx])
+            merged.append(Block(MERGED_KEY + g, price, avail))
+            members.append((idx, mw / mw.sum()))
+        return merged, members
+
     def run_market(self, year, plants, record=True):
         self._tech_of = {p.pid: p.tech for p in plants}
-        blocks = self.blocks(plants, year)
+        plant_blocks = self.blocks(plants, year)
+        blocks, members = self._merge_blocks(plants, plant_blocks)
         ic_blocks, x_blocks, ic_cap, ref = self.interconnector_blocks(year)
         allb = blocks + ic_blocks + x_blocks
         x_max = sum(b.avail for b in x_blocks)          # export bids enter demand at full volume
         curve = merit_order(allb, self.H)                # offers are fixed within the year
         base, heat, ev0, _ = self.demand(year)
         d1 = base + heat + ev0
+        # de-rated supply for the scarcity mark-up: GB plant as offered (thermal at its availability, wind
+        # and solar at output), storage and interconnectors at their Capacity Market de-rating factors
+        firm = sum(np.broadcast_to(b.avail, (self.H,)) for b in plant_blocks) if plant_blocks else np.zeros(self.H)
+        firm = firm + sum(p.mw * TECHS[p.tech].derating for p in plants if p.tech in STORAGE_TECHS)
+        firm = firm + INTERCONNECTOR_DERATING * ic_cap
+        curve_mode = self.scarcity_mode is True
+
+        def clear(d, *a, **kw):                          # d includes the export bids (x_max)
+            if curve_mode:
+                kw["adder"] = scarcity_markup(firm - (d - x_max), SCARCITY_STEPS)
+            return _clear(d, *a, **kw)
         p1, _, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+        # output-limited CfDs: the plant may generate only a share of the year, and sells it in the
+        # dearest hours. Those are found from this first pass: its offer is raised to the price that
+        # is exceeded in that share of hours.
+        limited = {p.pid: min(CFD_MAX_LOAD_FACTOR[p.tech] / (p.availability or TECHS[p.tech].availability), 1.0)
+                   for p in plants if p.tech in CFD_MAX_LOAD_FACTOR and p.scheme(year) == "cfd"}   # share of hours
+        if limited:
+            for b in plant_blocks:
+                if b.key in limited:
+                    b.price = np.maximum(b.price, float(np.quantile(p1, 1.0 - limited[b.key])))
+            blocks, members = self._merge_blocks(plants, plant_blocks)
+            allb = blocks + ic_blocks + x_blocks
+            curve = merit_order(allb, self.H)
+            p1, _, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
         # flexibility reacts to pass-1 prices
-        vre = sum(np.broadcast_to(b.avail, (self.H,)) for b in blocks
+        vre = sum(np.broadcast_to(b.avail, (self.H,)) for b in plant_blocks
                   if self._tech_of.get(b.key) in VRE_TECHS)
         base, heat, ev, h2 = self.demand(year, p1, residual=d1 - vre)
         # storage: the fleet is dispatched in tranches, each a price-taker on the price left by the flexible
@@ -318,6 +589,12 @@ class GBMarketModel(ModelBase):
             price, disp, uns = clear(d2 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
         xj = [j for j, b in enumerate(allb) if b.key <= -11]
         export = x_max - disp[:, xj].sum(1)              # bought-back volume = export not taken
+        # back to one column per plant: a merged block's dispatch is shared in proportion to capacity
+        full = np.empty((self.H, len(plant_blocks) + len(ic_blocks) + len(x_blocks)))
+        for g, (idx, share) in enumerate(members):
+            full[:, idx] = disp[:, [g]] * share[None, :]
+        full[:, len(plant_blocks):] = disp[:, len(blocks):]
+        disp, allb = full, plant_blocks + ic_blocks + x_blocks
         # demand = everything GB generation/imports serve (incl. exports, net storage), for the network
         # stage; demand_domestic = GB final consumption, the volume policy costs are recovered from
         return dict(price=price, disp=disp, unserved=uns, blocks=allb, demand=d2 + export, export=export,
@@ -344,16 +621,19 @@ class GBMarketModel(ModelBase):
             rev = float((price * q).sum())
             var = self.plant_srmc(p, year) * e
             extra = 0.0
-            if p.support == "cfd" and year <= p.cfd_end:
-                diff = float(((p.strike - price) * q).sum())
+            scheme = p.scheme(year)
+            if scheme == "cfd":
+                paid = q if p.cfd_paid_negative else np.where(price < 0, 0.0, q)   # round 4 on: nothing at negative prices
+                diff = float(((p.strike - price) * paid).sum())
                 extra += diff
                 cfd_cost += diff
-            elif p.support == "ro" and year <= p.ro_end:
-                extra += self.policy.ro_value * e
-                ro_cost += self.policy.ro_value * e
+            elif scheme == "ro":
+                roc = self.policy.ro_value * RO_BANDS.get(p.tech, 1.0) * e
+                extra += roc
+                ro_cost += roc
             cm = p.cm_payment_price(year) * 1000 * p.mw * t.derating
             cm_cost += cm
-            profit = rev + extra + cm - var - t.fom * 1000 * p.mw
+            profit = rev + extra + cm - var - fom_kw(p.tech, p.online) * 1000 * p.mw
             acc.append((p, profit, cm))
             gen_by_tech[p.tech] = gen_by_tech.get(p.tech, 0) + e
             if t.fuel is not None:
@@ -373,7 +653,7 @@ class GBMarketModel(ModelBase):
                 cm = p.cm_payment_price(year) * 1000 * p.mw * TECHS[tech].derating
                 cm_cost += cm
                 cm_t += cm
-                acc.append((p, rev_p + cm - TECHS[tech].fom * 1000 * p.mw, cm))
+                acc.append((p, rev_p + cm - fom_kw(tech, p.online) * 1000 * p.mw, cm))
             gen_by_tech[tech] = float(np.clip(net, 0, None).sum())
             if tech == "battery" and tot > 0:
                 batt = dict(arbitrage=rev / tot, services=svc, cm=cm_t / tot)
@@ -454,17 +734,20 @@ class GBMarketModel(ModelBase):
         """What *genco* may know for a decision of *kind* (ukabm.observations.Observation)."""
         left = getattr(genco, "budget_left", genco.budget)
         traits = Traits(genco.name, genco.wacc, genco.expectation, genco.markup, genco.risk_aversion,
-                        genco.budget, left, tuple(genco.tech_preference))
+                        genco.budget, left, tuple(genco.tech_preference), genco.hurdle, genco.merchant_uplift)
         own = ()
         if kind in ("merchant_investment", "cfd_bid", "cm_bid"):
             own = tuple(PlantView.of(p) for p in self.plants
                         if p.owner is genco and p.retire >= self.year)
         if kind == "merchant_investment":
             banned = self.scenario.get("banned_techs", [])
+            # options: what the firm may build, can afford, and can still get built for its online year
+            # (the build-rate limit less what is already due then: public, like a connection queue)
             fields["options"] = tuple(
                 t for t in genco.tech_preference
                 if TECHS[t].investable and t not in banned and t != "nuclear"
-                and TECHS[t].capex * 1000 * TECHS[t].chunk_mw <= left)
+                and capex_kw(t, self.year + TECHS[t].lead_time) * 1000 * TECHS[t].chunk_mw <= left
+                and self.build_room(t, self.year + TECHS[t].lead_time) >= TECHS[t].chunk_mw)
         return Observation(kind=kind, traits=traits, market=self._market_info(genco), own=own, **fields)
 
     def forecast_horizons(self, offsets=(8, 13)):
@@ -488,7 +771,7 @@ class GBMarketModel(ModelBase):
                 before = sum(p.mw for p in self.plants if p.tech == tech and p.active(y0 - 5))
                 add = max(now - before, 0.0) / 5 * (h - y0)
                 if add > 0:
-                    extra.append(Plant(-1 - len(extra), self.gencos[0], tech, "GB", add, self.year, h + 50,
+                    extra.append(Plant(-1 - len(extra), self.gencos[0], tech, "GB", add, h, h + 50,
                                        support="cfd", cfd_end=h + 50))
             b, heat, ev, _ = self.demand(h)
             peak = float((b + heat + ev).max())
@@ -538,10 +821,12 @@ class GBMarketModel(ModelBase):
         if not self.policy.cfd_enabled:
             return []
         pots = self.government.round_settings(year, price_fc)
+        for tech, pot in pots.items():           # no more than can be built for the delivery year
+            pot.max_mw = min(pot.max_mw, self.build_room(tech, year + TECHS[tech].lead_time))
         bids, over_cap = [], {}
         for g in self.gencos:
             for tech in CFD_TECHS:
-                if tech in self.scenario.get("banned_techs", []):
+                if tech in self.scenario.get("banned_techs", []) or tech not in g.tech_preference:
                     continue
                 for _ in range(2):
                     s = g.cfd_bid(tech, price_fc)
@@ -573,12 +858,17 @@ class GBMarketModel(ModelBase):
             zone = self.choose_zone(tech)
             on = year + t.lead_time
             built.append(self.new_plant(g, tech, zone, t.chunk_mw, on, support="cfd",
-                                        strike=clearing[tech], cfd_end=on + 19))
+                                        strike=clearing[tech], cfd_end=on + 19, route="cfd"))
         self.last_cfd = clearing
         result = {tech: dict(max_mw=pot.max_mw, accepted_mw=mw[tech], over_cap=over_cap.get(tech, 0),
                              clearing=clearing.get(tech), cap=pot.cap, budget_gbp=pot.budget_gbp)
                   for tech, pot in pots.items()}
         self.government.observe(year, result)
+        for tech, r in result.items():
+            self.auction_log.append(dict(year=year, auction="cfd", tech=tech, delivery=year + TECHS[tech].lead_time,
+                                         limit_mw=r["max_mw"], accepted_mw=r["accepted_mw"], clearing=r["clearing"],
+                                         cap=r["cap"], budget_gbp=r["budget_gbp"], new_mw=r["accepted_mw"],
+                                         bids_over_cap=r["over_cap"]))
         budgets = [pot.budget_gbp for pot in pots.values() if pot.budget_gbp is not None]
         self.cfd_last = dict(awarded_mw=sum(mw.values()), budget_gbp=sum(budgets) if budgets else np.nan)
         return built
@@ -594,11 +884,12 @@ class GBMarketModel(ModelBase):
         """Expected annual gross margin (before FOM, excluding CM payments) of an existing plant, GBP/kW:
         the mean of its last two years, or, without history, its margin on the price forecast."""
         t = TECHS[p.tech]
+        fom = fom_kw(p.tech, p.online)
         if p.energy_history:
             net = float(np.mean([h for _, h in p.energy_history[-2:]]))
-            return net / (p.mw * 1000) + t.fom
+            return net / (p.mw * 1000) + fom
         if price_fc is None:
-            return t.fom
+            return fom
         if p.tech in STORAGE_TECHS:
             return self.expected_margin_per_mw(p.tech, price_fc, p.owner, include_cm=False) / 1000
         srmc = self.plant_srmc(p, self.year + 3)
@@ -607,8 +898,14 @@ class GBMarketModel(ModelBase):
 
     def cm_auction(self, year, price_fc=None, ahead=4):
         """T-4 (ahead=4) or T-1 (ahead=1) Capacity Market auction. The system operator
-        (ukabm.institutions.SystemOperator) sets the target; supported (CfD/RO) plant is outside the CM
-        but counts towards security of supply."""
+        (ukabm.institutions.SystemOperator) sets the target; plant still paid by a CfD or the RO in the
+        delivery year is outside the CM but counts towards security of supply.
+
+        Clearing: offers are taken in price order up to the quantity the demand curve buys at their
+        price, so the clearing price is where supply crosses the curve. Existing plant is divisible:
+        offers tied at the clearing price share what is left pro rata (GB's auction takes whole units
+        and settles ties by rule; pro rata is the neutral equivalent here). New-build blocks are taken
+        whole or not at all. Every accepted offer is paid the clearing price."""
         if not self.policy.cm_enabled:
             return []
         dy = year + ahead
@@ -618,14 +915,15 @@ class GBMarketModel(ModelBase):
             _, _, ic_cap, _ = self.interconnector_blocks(dy)
             offers.append((0.0, 0.45 * ic_cap, None))
         for p in self.plants:
-            if p.active(dy) and p.support not in ("cfd", "ro"):
+            if p.active(dy) and not p.supported(dy):
                 if p.tech in VRE_TECHS:
                     continue
-                if p.cm_held(dy):                      # already holds an agreement covering dy
+                free = 1.0 - p.cm_share(dy)            # the part without an agreement covering dy
+                if free <= 1e-9:
                     continue
                 t = TECHS[p.tech]
                 bid = p.owner.cm_bid(p, self.existing_gross_margin_kw(p, price_fc), new=False)
-                offers.append((min(bid, self.policy.cm_price_cap), p.mw * t.derating, p))
+                offers.append((min(bid, self.policy.cm_price_cap), p.mw * t.derating * free, p))
         # new-build bids are priced on the investment forecast (t+3, known fuel and carbon paths) when
         # given, not on the latest outturn year, which mis-prices plant delivered 4 years later after a
         # fuel-price spike
@@ -635,7 +933,8 @@ class GBMarketModel(ModelBase):
         batt = []
         for g in self.gencos:
             for tech in ("ocgt", "battery", "ccgt", "h2_turbine", "gas_ccs"):
-                if tech in self.scenario.get("banned_techs", []) or TECHS[tech].lead_time > ahead:
+                if (tech in self.scenario.get("banned_techs", []) or TECHS[tech].lead_time > ahead
+                        or tech not in g.tech_preference):
                     continue
                 if tech == "battery":
                     batt += [(g, k) for k in range(n_chunks)]
@@ -648,37 +947,78 @@ class GBMarketModel(ModelBase):
                         offers.append((bid * (1 + 0.03 * k), t.chunk_mw * t.derating, (g, tech)))
         offers += self._cm_battery_supply(batt, price_fc, dy)
         offers.sort(key=lambda x: x[0])
+        room = {}                                 # new build within the build-rate limit, cheapest first
+        kept = []
+        for o in offers:
+            if isinstance(o[2], tuple):
+                tech = o[2][1]
+                left = room.setdefault(tech, self.build_room(tech, dy))
+                if left < TECHS[tech].chunk_mw:
+                    continue
+                room[tech] = left - TECHS[tech].chunk_mw
+            kept.append(o)
+        offers = kept
         if ahead == 1 and target <= 0:          # nothing missing: no T-1 auction
             return []
         lo, hi, cap = target - 1500, target + 1500, self.policy.cm_price_cap
 
         def demand_price(q):  # linear sloping demand curve (PyPSA-GB parameters style)
             return float(np.clip(cap * (hi - q) / (hi - lo), 0, cap))
-        q, clearing, accepted = 0.0, 0.0, []
-        for pr, mw, who in offers:
-            # stop at the first offer above the demand curve, and at the end of the curve: zero-priced
-            # offers are not accepted beyond the quantity at which the demand curve reaches zero
-            if pr > demand_price(q + mw) or q + mw > hi:
-                clearing = max(pr, demand_price(q)) if not accepted else max(clearing, min(demand_price(q), pr))
+        def demanded(pr):     # MW the curve buys at price pr
+            return hi - pr * (hi - lo) / cap
+        q, clearing, accepted, i = 0.0, None, [], 0      # accepted: (who, share of the offer taken)
+        while i < len(offers):
+            pr = offers[i][0]
+            j = i
+            while j < len(offers) and offers[j][0] - pr < 1e-9:       # offers tied at this price
+                j += 1
+            room = demanded(pr) - q
+            if room <= 1e-6:                    # the curve crosses between two offers
+                clearing = demand_price(q)
                 break
-            q += mw
-            accepted.append(who)
-            clearing = max(clearing, pr)
-        else:
-            clearing = max(clearing, demand_price(q))
-        clearing = float(np.clip(max(clearing, demand_price(q)), 0, cap))
+            tied = offers[i:j]
+            total = sum(mw for _, mw, _ in tied)
+            if total <= room + 1e-6:            # all of them fit under the curve
+                accepted += [(who, 1.0) for _, _, who in tied]
+                q += total
+                i = j
+                continue
+            # the curve crosses within this price: existing plant shares the room pro rata, then
+            # new-build blocks are taken whole while they fit
+            existing_mw = sum(mw for _, mw, who in tied if not isinstance(who, tuple))
+            share = min(room / existing_mw, 1.0) if existing_mw > 0 else 0.0
+            accepted += [(who, share) for _, _, who in tied if not isinstance(who, tuple)]
+            q += share * existing_mw
+            for _, mw, who in tied:
+                if isinstance(who, tuple) and q + mw <= demanded(pr) + 1e-6:
+                    accepted.append((who, 1.0))
+                    q += mw
+            clearing = pr
+            break
+        if clearing is None:                    # every offer accepted: the price is the curve's
+            clearing = demand_price(q)
+        clearing = float(np.clip(clearing, 0, cap))
         new, batt_svc = [], None
-        for who in accepted:
-            if isinstance(who, Plant):
-                who.cm_price, who.cm_start, who.cm_end = clearing, dy, dy      # one-year agreement
+        for who, share in accepted:
+            if isinstance(who, Plant):          # one-year agreement for the share taken
+                who.cm_award(dy, clearing, share * (1.0 - who.cm_share(dy)))
             elif isinstance(who, tuple):
                 g, tech = who[:2]
                 if tech == "battery":
                     batt_svc = who[2]      # expected services of the marginal accepted battery chunk
                 new.append(self.new_plant(g, tech, self.choose_zone(tech), TECHS[tech].chunk_mw, dy,
-                                          cm_price=clearing, cm_start=dy, cm_end=dy + 14))
+                                          cm_price=clearing, cm_start=dy, cm_end=dy + 14, route="cm"))
         self.cm_log = getattr(self, "cm_log", [])
         self.cm_log.append(dict(year=dy, clearing=clearing, procured_mw=q, target_mw=target, peak=peak, n_offers=len(offers), offered=sum(o[1] for o in offers), ahead=ahead))
+        name = f"cm_t{ahead}"
+        self.auction_log.append(dict(year=year, auction=name, tech="all", delivery=dy, limit_mw=target,
+                                     accepted_mw=q, clearing=clearing, cap=cap, budget_gbp=np.nan,
+                                     new_mw=sum(p.mw for p in new), bids_over_cap=0))
+        for tech in sorted({p.tech for p in new}):
+            self.auction_log.append(dict(year=year, auction=name, tech=tech, delivery=dy, limit_mw=np.nan,
+                                         accepted_mw=sum(p.mw * TECHS[tech].derating for p in new if p.tech == tech),
+                                         clearing=clearing, cap=cap, budget_gbp=np.nan,
+                                         new_mw=sum(p.mw for p in new if p.tech == tech), bids_over_cap=0))
         if ahead != 4:
             return new
         self.cm_clearing = clearing
@@ -729,6 +1069,7 @@ class GBMarketModel(ModelBase):
     def step(self):
         y = self.year
         plants = self.active(y)
+        n_before = len(self.plants)
         res = self.run_market(y, plants)
         st = self.settle(y, plants, res)
         self._learn(y, plants)
@@ -803,25 +1144,71 @@ class GBMarketModel(ModelBase):
         for q in (5, 50, 95):
             rec[f"price_p{q:02d}"] = float(np.percentile(price, q))
         rec["cap_interconnector"] = res["ic_cap"] / 1e3
+        rec["cap_electrolyser"] = self.h2.capacity_mw(y) / 1e3
+        rec["peak_demand_gw"] = float((res["base"] + res["heat"] + res["ev"]).max()) / 1e3    # inflexible load
+        rec["hours_zero_or_less"] = int((price <= 0).sum())
         self.records.append(rec)
         self.hourly[y] = pd.DataFrame({"price": price, "demand": res["demand"], "heat": res["heat"],
                                        "ev": res["ev"], "h2": res["h2"], "export": res["export"],
                                        "load": res["base"] + res["heat"] + res["ev"]})   # inflexible load
+        self._firm_rows(y, plants, n_before)
+        self.datacollector.collect(self)
         self.year += 1
+
+    def _firm_rows(self, y, plants, n_before):
+        """This year's row of the firm panel for every firm: realised profit, operating capacity by
+        technology, capacity closed this year, and capacity committed this year by route (CfD award,
+        Capacity Market award, merchant decision)."""
+        for g in self.gencos:
+            own = [p for p in plants if p.owner is g]
+            row = dict(year=y, profit_gbp=float(sum(p.history[-1][1] for p in own if p.history and p.history[-1][0] == y)),
+                       capacity_mw=float(sum(p.mw for p in own)),
+                       retired_mw=float(sum(p.mw for p in own if p.retire == y)))
+            for tech in TECHS:
+                row[f"cap_{tech}_mw"] = float(sum(p.mw for p in own if p.tech == tech))
+            new = [p for p in self.plants[n_before:] if p.owner is g]
+            for r in PANEL_ROUTES:
+                row[f"added_{r}_mw"] = float(sum(p.mw for p in new if p.route == r))
+            g.panel = row
+
+    def firm_panel(self) -> pd.DataFrame:
+        """One row per firm and year, from the Mesa DataCollector: profit (GBP), operating capacity (MW,
+        total and by technology), MW closed, and MW committed that year by route."""
+        df = self.datacollector.get_agent_vars_dataframe().reset_index()
+        names = {g.unique_id: g.name for g in self.gencos}
+        df.insert(0, "firm", df["AgentID"].map(names))
+        df["year"] = df["year"].astype(int)
+        return df.drop(columns=[c for c in ("Step", "AgentID") if c in df]).sort_values(["year", "firm"]).reset_index(drop=True)
+
+    def auctions(self) -> pd.DataFrame:
+        """One row per auction pot and year. CfD rounds: one row per technology (volume limit, accepted
+        MW, clearing strike, cap, GBP budget). Capacity Market (cm_t4, cm_t1): a row with tech 'all'
+        (target, procured de-rated MW, clearing price, price cap, new-build MW) and one row per
+        new-build technology."""
+        cols = ["year", "auction", "tech", "delivery", "limit_mw", "accepted_mw", "clearing", "cap", "budget_gbp",
+                "new_mw", "bids_over_cap"]
+        return pd.DataFrame(self.auction_log, columns=cols)
 
     def invest(self, y):
         before = sum(p.mw for p in self.plants if p.online > y)
         price_fc = self.forecast(y + 3)
         self.cfd_round(y, price_fc)
+        self.dpa_round(y, price_fc)
         self.cm_auction(y, price_fc)
         if self.operator.t1:
             self.cm_auction(y, price_fc, ahead=1)
-        # merchant: sequential, re-forecast after each decision (captures others' pipeline)
+        # merchant: sequential, re-forecast after each decision (captures others' pipeline). The order
+        # in which firms are asked is drawn again before every decision, so no firm has the first call
+        # on every project of the year (scenario "merchant_order": "redraw" | "fixed", the earlier rule
+        # of one order per year, under which the first firm took projects until its NPV or budget ran out).
+        redraw = self.scenario.get("merchant_order", "redraw") == "redraw"
         order = list(self.rng.permutation(len(self.gencos)))
         budgets = {g.name: g.budget for g in self.gencos}
-        for _ in range(self.scenario.get("max_merchant_decisions", 6)):
+        for k in range(self.scenario.get("max_merchant_decisions", 6)):
             price_fc = self.forecast(y + 3)
             done = False
+            if redraw and k > 0:
+                order = list(self.rng.permutation(len(self.gencos)))
             for i in order:
                 g = self.gencos[i]
                 g.budget_left = budgets[g.name]
@@ -829,8 +1216,10 @@ class GBMarketModel(ModelBase):
                 if d and budgets[g.name] > 0:
                     tech, mw, npv = d
                     t = TECHS[tech]
-                    self.new_plant(g, tech, self.choose_zone(tech), mw, y + t.lead_time)
-                    budgets[g.name] -= t.capex * 1000 * mw
+                    if self.build_room(tech, y + t.lead_time) < mw:
+                        continue                    # nothing more of it can be built for that year
+                    self.new_plant(g, tech, self.choose_zone(tech), mw, y + t.lead_time, route="merchant")
+                    budgets[g.name] -= capex_kw(tech, y + t.lead_time) * 1000 * mw
                     done = True
                     break
             if not done:
@@ -885,9 +1274,9 @@ class GBMarketModel(ModelBase):
             if p.tech == "nuclear":
                 bids[:, j] = NUCLEAR_BM_BID
             elif p.tech in VRE_TECHS or p.tech == "hydro":
-                if p.support == "ro" and year <= p.ro_end:
-                    bids[:, j] = -self.policy.ro_value
-                elif p.support == "cfd" and year <= p.cfd_end:
+                if p.scheme(year) == "ro":
+                    bids[:, j] = -self.policy.ro_value * RO_BANDS.get(p.tech, 1.0)
+                elif p.scheme(year) == "cfd":
                     bids[:, j] = -(p.strike - price)     # > 0 above the strike: turn-down saves the payback
             else:
                 bids[:, j] = self.plant_srmc(p, year)
