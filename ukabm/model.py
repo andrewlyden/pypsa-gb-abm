@@ -21,14 +21,14 @@ import pandas as pd
 from .agents import GenCo, Plant
 from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
-                     BATTERY_FLEET_FLOOR_MW, holding_cost)
+                     BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
 from . import drivers as fes_drivers
 from .institutions import CFD_TECHS, SystemOperator, make_government
 from .observations import MarketInfo, Observation, Outcome, PlantView, Traits
-from .market import Block, clear as _clear, clear_holding, merit_order, scarcity_markup, storage_arbitrage
+from .market import Block, clear as _clear, clear_holding, commitment_tranches, merit_order, scarcity_markup, storage_arbitrage
 from .scenarios import IDEAL_TRAITS, validate as validate_scenario
 from .multienergy import HeatModule, GasNetworkModule, EVModule, HydrogenModule
 from . import network as netmod
@@ -169,6 +169,7 @@ class GBMarketModel(ModelBase):
         # "ordc" = the earlier VoLL x LoLP formula, False = none
         self.scarcity_mode = self.scenario.get("scarcity_adder", True)
         self.ancillary_mode = self.scenario.get("ancillary", "market")   # README item 56
+        self.inflexibility = bool(self.scenario.get("inflexibility", True))   # README item 57
         if self.ancillary_mode not in ("market", "pot"):
             raise ValueError(f"scenario ancillary must be 'market' or 'pot', not {self.ancillary_mode!r}")
         # the battery fleet's net margin (GBP/yr) in the reserve and response market last year, which
@@ -519,14 +520,101 @@ class GBMarketModel(ModelBase):
                 shape = ("flat", TECHS[p.tech].availability if p.availability is None else p.availability)
             else:
                 shape = ("profile", p.tech, self.cf_key(p.tech, p.online))
-            groups.setdefault((float(b.price), shape), []).append(j)
+            pol = ()
+            if self.inflexibility and (p.tech in INFLEXIBILITY["min_stable"] or p.tech in INFLEXIBILITY["start_cost"]):
+                c = self._policy(p, "commitment_policy")
+                pol = (float(c["bridge_factor"]), float(c["min_stable_discount"]))
+            groups.setdefault((float(b.price), shape, pol), []).append(j)
         merged, members = [], []
-        for g, ((price, _), idx) in enumerate(groups.items()):
+        for g, ((price, _, _), idx) in enumerate(groups.items()):
             avail = sum(blocks[j].avail for j in idx)
             mw = np.array([pmap[blocks[j].key].mw for j in idx])
             merged.append(Block(MERGED_KEY + g, price, avail))
             members.append((idx, mw / mw.sum()))
         return merged, members
+
+    @staticmethod
+    def start_cost(tech):
+        """GBP per MW started (config.INFLEXIBILITY)."""
+        return float(INFLEXIBILITY["start_cost"].get(tech, 0.0))
+
+    def _commit(self, plants, plant_blocks, blocks, members, disp1, p1, year, res_storage=None):
+        """README item 57: split each merged thermal block into commitment tranches
+        (market.commitment_tranches) from the pass-1 dispatch *disp1* (columns of *blocks* first) and
+        price *p1*, then commit more plant where the synchronous plant online falls short of the system
+        inertia requirement (config.INERTIA): the cheapest committable blocks with spare capacity are
+        kept on at minimum stable output, offered at MUST_RUN_OFFER (NESO keeps them on whatever the
+        price; they are made whole in settlement). Returns (tranche blocks, merged-block index of each
+        tranche, MW started by plant, MW forced online by plant and hour)."""
+        pmap = {p.pid: p for p in plants}
+        H = self.H
+        ms_all, sc_all = INFLEXIBILITY["min_stable"], INFLEXIBILITY["start_cost"]
+        inr = INERTIA
+        pf, hs = inr["power_factor"], inr["h_s"]
+        tech_of = [pmap[plant_blocks[members[g][0][0]].key].tech for g in range(len(blocks))]
+        online, plain = {}, {}
+        for g, b in enumerate(blocks):
+            tech = tech_of[g]
+            if tech in sc_all or tech in ms_all:
+                pol = self._policy(pmap[plant_blocks[members[g][0][0]].key], "commitment_policy")
+                online[g] = commitment_tranches(b.price, b.avail, disp1[:, g], p1, ms_all.get(tech, 0.0),
+                                                sc_all.get(tech, 0.0), INFLEXIBILITY["min_run_hours"],
+                                                float(pol["bridge_factor"]), float(pol["min_stable_discount"]))
+            else:
+                plain[g] = b
+        # inertia online: committed thermal at its committed MW, other synchronous plant at its output
+        required, contracted = self.operator.inertia_requirement(year)    # NESO's decision, MVA.s
+        have = np.full(H, contracted)
+        for g, b in enumerate(blocks):
+            tech = tech_of[g]
+            if tech not in hs:
+                continue
+            mw = online[g][2] if g in online else disp1[:, g]
+            have = have + hs[tech] * mw / pf
+        for tech in ("pumped_hydro",):
+            mw = sum(p.mw for p in plants if p.tech == tech)
+            have = have + hs.get(tech, 0.0) * 0.5 * mw / pf      # ASSUMPTION: half the fleet spinning (pump or turbine)
+        short = np.clip(required - have, 0.0, None)
+        forced = {}
+        if short.any():
+            order = sorted((g for g in online if tech_of[g] in inr["committable"]),
+                           key=lambda g: (inr["committable"].index(tech_of[g]), float(np.mean(blocks[g].price))))
+            for g in order:
+                if not short.any():
+                    break
+                tr, st, on = online[g]
+                spare = np.clip(np.broadcast_to(blocks[g].avail, (H,)) - on, 0.0, None)
+                add = np.minimum(spare, short * pf / hs[tech_of[g]])
+                if not add.any():
+                    continue
+                forced[g] = add
+                short = np.clip(short - add * hs[tech_of[g]] / pf, 0.0, None)
+        out, owner, starts, forced_pid = [], [], {}, {}
+        for g, b in enumerate(blocks):
+            if g in plain:
+                out.append(b)
+                owner.append(g)
+                continue
+            tr, st, on = online[g]
+            ms = ms_all.get(tech_of[g], 0.0)
+            if g in forced:     # forced-on MW: minimum stable output as must-run, the rest at cost
+                add = forced[g]
+                uncommitted = tr[-1]
+                tr = tr[:-1] + [(uncommitted[0], np.clip(uncommitted[1] - add, 0.0, None))]
+                tr.append((np.full(H, MUST_RUN_OFFER), max(ms, 1e-3) * add))
+                tr.append((np.broadcast_to(np.asarray(b.price, dtype=float), (H,)).copy(), (1 - max(ms, 1e-3)) * add))
+                tot = on + add
+                st = float(np.clip(np.diff(tot, prepend=tot[0]), 0.0, None).sum())
+            for price, avail in tr:
+                out.append(Block(b.key, price, avail))
+                owner.append(g)
+            idx, share = members[g]
+            for j, s in zip(idx, share):
+                pid = plant_blocks[j].key
+                starts[pid] = starts.get(pid, 0.0) + st * s
+                if g in forced:
+                    forced_pid[pid] = forced[g] * s
+        return out, owner, starts, forced_pid
 
     def run_market(self, year, plants, record=True):
         self._tech_of = {p.pid: p.tech for p in plants}
@@ -549,7 +637,7 @@ class GBMarketModel(ModelBase):
             if curve_mode:
                 kw["adder"] = scarcity_markup(firm - (d - x_max), SCARCITY_STEPS)
             return _clear(d, *a, **kw)
-        p1, _, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+        p1, disp1, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
         # output-limited CfDs: the plant may generate only a share of the year, and sells it in the
         # dearest hours. Those are found from this first pass: its offer is raised to the price that
         # is exceeded in that share of hours.
@@ -562,7 +650,15 @@ class GBMarketModel(ModelBase):
             blocks, members = self._merge_blocks(plants, plant_blocks)
             allb = blocks + ic_blocks + x_blocks
             curve = merit_order(allb, self.H)
-            p1, _, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+            p1, disp1, _ = clear(d1 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+        # README item 57: thermal plant commits each day on the pass-1 outcome and offers in tranches
+        # (minimum stable output below cost, committed capacity at cost, the rest with a start premium)
+        tranche_of, starts = None, {}
+        if self.inflexibility:
+            tblocks, tranche_of, starts, forced = self._commit(plants, plant_blocks, blocks, members, disp1, p1,
+                                                               year, res_storage=None)
+            allb = tblocks + ic_blocks + x_blocks
+            curve = merit_order(allb, self.H)
         # flexibility reacts to pass-1 prices
         vre = sum(np.broadcast_to(b.avail, (self.H,)) for b in plant_blocks
                   if self._tech_of.get(b.key) in VRE_TECHS)
@@ -594,6 +690,13 @@ class GBMarketModel(ModelBase):
             h2 = np.where(bad_h, 0.0, h2)
             d2 = base + heat + ev + h2 - net_st
             price, disp, uns = clear(d2 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+        if tranche_of is not None:                       # tranches back to their merged blocks
+            nt = len(tranche_of)
+            dm = np.zeros((self.H, len(blocks)))
+            for k, g in enumerate(tranche_of):
+                dm[:, g] += disp[:, k]
+            disp = np.concatenate([dm, disp[:, nt:]], axis=1)
+            allb = blocks + ic_blocks + x_blocks
         xj = [j for j, b in enumerate(allb) if b.key <= -11]
         export = x_max - disp[:, xj].sum(1)              # bought-back volume = export not taken
         # back to one column per plant: a merged block's dispatch is shared in proportion to capacity
@@ -605,6 +708,7 @@ class GBMarketModel(ModelBase):
         # demand = everything GB generation/imports serve (incl. exports, net storage), for the network
         # stage; demand_domestic = GB final consumption, the volume policy costs are recovered from
         return dict(price=price, disp=disp, unserved=uns, blocks=allb, demand=d2 + export, export=export,
+                    starts_mw=starts, forced_online=forced if self.inflexibility else {},
                     demand_domestic=base + heat + ev + h2,
                     base=base, heat=heat, ev=ev, h2=h2, storage=stor, ic_cap=ic_cap)
 
@@ -614,7 +718,7 @@ class GBMarketModel(ModelBase):
         anc = res.get("ancillary")
         pmap = {p.pid: p for p in plants}
         acc = []
-        cfd_cost = ro_cost = cm_cost = 0.0
+        cfd_cost = ro_cost = cm_cost = stability_cost = 0.0
         gen_by_tech, em = {}, 0.0
         gas_burn = 0.0
         for j, b in enumerate(res["blocks"]):
@@ -627,7 +731,7 @@ class GBMarketModel(ModelBase):
             t = TECHS[p.tech]
             e = q.sum()
             rev = float((price * q).sum())
-            var = self.plant_srmc(p, year) * e
+            var = self.plant_srmc(p, year) * e + self.start_cost(p.tech) * res.get("starts_mw", {}).get(p.pid, 0.0)
             extra = 0.0
             scheme = p.scheme(year)
             if scheme == "cfd":
@@ -639,6 +743,12 @@ class GBMarketModel(ModelBase):
                 roc = self.policy.ro_value * RO_BANDS.get(p.tech, 1.0) * e
                 extra += roc
                 ro_cost += roc
+            forced = res.get("forced_online", {}).get(p.pid)
+            if forced is not None:    # kept on for inertia (item 57): NESO makes good the loss at minimum output
+                ms = INFLEXIBILITY["min_stable"].get(p.tech, 0.0)
+                mw = float((np.clip(self.plant_srmc(p, year) - price, 0.0, None) * ms * forced).sum())
+                extra += mw
+                stability_cost += mw
             if anc is not None and p.pid in anc["revenue"]:     # reserve held on headroom, net of its cost
                 extra += anc["revenue"][p.pid] - anc["cost"][p.pid]
             cm = p.cm_payment_price(year) * 1000 * p.mw * t.derating
@@ -679,7 +789,7 @@ class GBMarketModel(ModelBase):
             p.history.append((year, profit))
             p.energy_history.append((year, profit - cm))
             p.loss_years = p.loss_years + 1 if profit < 0 else 0
-        return dict(cfd_cost=cfd_cost, ro_cost=ro_cost, cm_cost=cm_cost, gen=gen_by_tech,
+        return dict(cfd_cost=cfd_cost, ro_cost=ro_cost, cm_cost=cm_cost, stability_cost=stability_cost, gen=gen_by_tech,
                     emissions_t=em, gas_burn_twh=gas_burn / 1e6, battery=batt)
 
     def system_cost(self, year, plants, res):
@@ -698,6 +808,8 @@ class GBMarketModel(ModelBase):
                 c["trade"] += float((price * q).sum())
             else:                                               # export bid: exported = offered - bought back
                 c["trade"] -= float((price * (np.broadcast_to(b.avail, q.shape) - q)).sum())
+        for pid, mw in res.get("starts_mw", {}).items():      # start costs (README item 57)
+            c["fuel"] += self.start_cost(pmap[pid].tech) * mw
         for tech, net in res["storage"].items():
             c["fuel"] += TECHS[tech].vom * float(np.clip(net, 0, None).sum())
         c["unserved"] = float(res["unserved"].sum()) * self.policy.voll
@@ -729,10 +841,21 @@ class GBMarketModel(ModelBase):
         return BATTERY_TRADING_PER_MW_VRE * vre / max(fleet, BATTERY_FLEET_FLOOR_MW)
 
     # ------------------------------------------------ reserve and response market (README item 56)
-    def reserve_settings(self):
-        """config.RESERVE with the scenario's overrides (None when the requirement is switched off)."""
-        from .planner import reserve_settings
-        return reserve_settings(self)
+    def reserve_settings(self, year=None):
+        """NESO's reserve and response requirement for *year* (SystemOperator.reserve_requirement)."""
+        return self.operator.reserve_requirement(self.year if year is None else year)
+
+    def _policy(self, plant, kind, **kw):
+        """A plant owner's decision for this model year (README items 56-57), asked once per year and
+        cached: the market runs many times a year (forecasts) and the strategy is the year's."""
+        cache = self.__dict__.setdefault("_policy_cache", {})
+        key = (self.year, kind, id(plant.owner), plant.tech if kind == "commitment_policy" else plant.pid)
+        if key not in cache:
+            if kind == "commitment_policy":
+                cache[key] = plant.owner.commitment_policy(plant.tech, self.year)
+            else:
+                cache[key] = plant.owner.reserve_offer(plant, kw["holding_cost"], self.year)
+        return cache[key]
 
     def response_held(self, plants):
         """MW of each storage technology held for frequency response, which the energy market cannot use
@@ -745,8 +868,9 @@ class GBMarketModel(ModelBase):
         sto = [p for p in plants if p.tech in s["storage"] and p.mw > 0]
         if not sto:
             return {}
+        offer = {p.pid: self._policy(p, "reserve_offer", holding_cost=holding_cost(s, p.tech)) for p in sto}
         _, held, _ = clear_holding(np.array([s["response_mw"]]),
-                                   [Block(p.pid, holding_cost(s, p.tech), p.mw) for p in sto], s["shortfall_cost"])
+                                   [Block(p.pid, offer[p.pid], p.mw) for p in sto], s["shortfall_cost"])
         out = {}
         for k, p in enumerate(sto):
             out[p.tech] = out.get(p.tech, 0.0) + float(held[0, k])
@@ -780,10 +904,13 @@ class GBMarketModel(ModelBase):
                 vre = vre + avail
         sto = [p for p in plants if p.tech in s["storage"] and p.mw > 0]
         hc = {pid: holding_cost(s, pmap[pid].tech) for pid in list(gen_head) + [p.pid for p in sto]}
+        # each owner offers its plant's headroom (README item 56; rules: at the holding cost, which stays
+        # the resource cost whatever the offer)
+        bid = {pid: self._policy(pmap[pid], "reserve_offer", holding_cost=c) for pid, c in hc.items()}
         # response, held before the energy market on storage ratings (the same clearing as response_held)
         ids_f = [p.pid for p in sto]
         pf, held_f, short_f = clear_holding(np.full(H, s["response_mw"]),
-                                            [Block(p.pid, hc[p.pid], p.mw) for p in sto], s["shortfall_cost"])
+                                            [Block(p.pid, bid[p.pid], p.mw) for p in sto], s["shortfall_cost"])
         # reserve: thermal headroom, and storage headroom left after response and the energy market.
         # The energy market dispatched each technology's rating minus response held, pro rata by plant.
         left = {}
@@ -797,7 +924,7 @@ class GBMarketModel(ModelBase):
         ids_r = list(head_r)
         load = res["base"] + res["heat"] + res["ev"]
         req_r = s["vre_share"] * vre + s["load_share"] * load
-        pr, held_r, short_r = clear_holding(req_r, [Block(i, hc[i], head_r[i]) for i in ids_r],
+        pr, held_r, short_r = clear_holding(req_r, [Block(i, bid[i], head_r[i]) for i in ids_r],
                                             s["shortfall_cost"])
         revenue = {i: 0.0 for i in ids_r}
         cost = {i: 0.0 for i in ids_r}
@@ -1249,6 +1376,15 @@ class GBMarketModel(ModelBase):
             rec[f"battery_{k}_k_per_mw"] = v / 1e3
         # services paid to batteries (not yet passed to retail prices or the levy)
         rec["battery_services_bn"] = st["battery"]["services"] * sum(p.mw for p in plants if p.tech == "battery") / 1e9
+        if self.inflexibility:   # plant inflexibility and inertia (README item 57)
+            fo = res.get("forced_online", {})
+            tot = sum(fo.values()) if fo else np.zeros(self.H)
+            rec["inertia_forced_gw_mean"] = float(np.mean(tot)) / 1e3
+            rec["inertia_forced_hours"] = int((tot > 1.0).sum())
+            rec["starts_gw"] = sum(res.get("starts_mw", {}).values()) / 1e3
+            tech_of = {p.pid: p.tech for p in plants}
+            rec["start_cost_bn"] = sum(self.start_cost(tech_of[k]) * v for k, v in res.get("starts_mw", {}).items()) / 1e9
+            rec["stability_payments_bn"] = st["stability_cost"] / 1e9
         anc = res["ancillary"]
         if anc is not None:   # reserve and response market (README item 56)
             rec["response_price_mean"] = float(anc["price_response"].mean())

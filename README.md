@@ -92,14 +92,18 @@ Operating back-cast, each year on its own weather, fleet and prices; only 2025 w
 
 | model / outturn | 2021 | 2022 | 2023 | 2024 | 2025 |
 |---|---|---|---|---|---|
-| mean price against day-ahead baseload (£/MWh) | 115 / 127 | 191 / 212 | 97 / 97 | 80 / 76 | 86 / 84 |
-| wind and solar before curtailment (TWh) | 76 / 76 | 92 / 94 | 94 / 97 | 103 / 105 | 112 / 115 |
-| gas after redispatch (TWh) | 106 / 107 | 113 / 111 | 84 / 87 | 68 / 73 | 76 / 77 |
-| net imports (TWh) | 25 / 25 | −3 / −4 | 26 / 23 | 39 / 33 | 32 / 29 |
-| carbon intensity after redispatch, NESO basis (g/kWh) | 169 / 187 | 190 / 183 | 143 / 151 | 121 / 128 | 126 / 130 |
-| price p05 / p95 (£/MWh), model | 80 / 131 | 119 / 215 | 36 / 121 | 21 / 101 | 22 / 109 |
+| mean price against day-ahead baseload (£/MWh) | 105 / 127 | 179 / 212 | 89 / 97 | 71 / 76 | 79 / 84 |
+| wind and solar before curtailment (TWh) | 76 / 76 | 92 / 94 | 94 / 97 | 103 / 105 | 111 / 115 |
+| gas after redispatch (TWh) | 114 / 107 | 125 / 111 | 98 / 87 | 81 / 73 | 86 / 77 |
+| net imports (TWh) | 17 / 25 | −15 / −4 | 12 / 23 | 25 / 33 | 20 / 29 |
+| carbon intensity after redispatch, NESO basis (g/kWh) | 177 / 187 | 199 / 183 | 159 / 151 | 134 / 128 | 136 / 130 |
+| price p05 / p95 (£/MWh), model | 28 / 131 | 75 / 215 | 12 / 119 | 9 / 101 | 11 / 108 |
 | price p05 / p95 (£/MWh), outturn (Elexon MID) | 42 / 249 | 61 / 400 | 21 / 161 | 9 / 111 | 9 / 123 |
-| hours with a negative price | 0 / 33 | 0 / 66 | 0 / 214 | 0 / 248 | 0 / 244 |
+| hours with a negative price | 43 / 33 | 25 / 66 | 123 / 214 | 97 / 248 | 73 / 244 |
+
+Since item 57 (plant inflexibility, system inertia, battery charging out of demand) the cheap end of the
+price distribution and negative prices appear; net imports are now too low and gas too high after
+redispatch ([docs/calibration.md](docs/calibration.md)).
 
 The first auctions of a run that starts in 2025, against the auctions held ([results/auction_check.md](results/auction_check.md)):
 
@@ -567,13 +571,22 @@ reserve; stochastic or rolling dispatch for forecast error).
     margin in the market, which is near zero while the storage fleet exceeds the requirement, so
     response and reserve no longer drive battery investment unless they are scarce. The trading pot
     (intraday/BM) stays until item 58.
-57. **Forecast error and plant inflexibility.** Day-ahead forecasts of wind, solar and demand
-    (NESO forecast and outturn data) against which the day-ahead market clears; minimum stable
-    generation and start-up costs for thermal plant (a unit-commitment heuristic or a small MILP on
-    representative days); must-run behaviour that produces negative prices (the back-cast has none
-    against 33–248 hours a year in outturn, `results/backcast.md`). Needed before item 58 means
-    anything: without error and inflexibility, intraday and balancing collapse into day-ahead.
-58. **Intraday, Balancing Mechanism and imbalance settlement.** Re-clear on updated forecasts
+57. ✅ **Plant inflexibility and system inertia.** Done (forecast error moved to item 58): thermal
+    plant commits in running periods from the first clearing and bridges a gap at minimum stable
+    output when that costs less than a new start (`market.commitment_tranches`; maintainer's choice of
+    a merit-order heuristic over a unit-commitment MILP); start costs (`config.INFLEXIBILITY`). NESO's
+    minimum inertia (`config.INERTIA`: 120 GVA.s in 2025, 102 from 2027, less contracted synchronous
+    compensators; textbook inertia constants) keeps the cheapest gas on at minimum stable output as
+    must-run, made whole in settlement (maintainer's choice of an explicit requirement over a
+    calibrated must-run). The evaluator has the same unit commitment (PyPSA linearised) and inertia
+    constraint. The demand profiles no longer count battery charging twice (metered batteries,
+    35–60 % of capacity). Back-cast: negative-price hours 25–123 a year against 33–248 (none
+    before), p05 near outturn in 2023–2025, wholesale gas within 3 % in 2025; but net imports now 8–12
+    TWh low in 2023–2025 and gas after redispatch 7–13 % high. A lower requirement (demand-side
+    inertia) trades negative hours for better flows; nothing is fitted ([docs/calibration.md](docs/calibration.md)).
+58. **Forecast error, intraday, Balancing Mechanism and imbalance settlement.** Day-ahead forecasts of
+    wind, solar and demand (NESO forecast and outturn data) against which the day-ahead market
+    clears (moved from item 57). Re-clear on updated forecasts
     (intraday), then NESO balances the residual and network constraints in the BM (the network stage,
     settled instead of reported); a single imbalance price from the marginal BM actions; parties pay
     or receive it on their imbalance; BM and reserve costs recovered through BSUoS in retail tariffs.
@@ -586,6 +599,20 @@ reserve; stochastic or rolling dispatch for forecast error).
     replacing the assumed 10 % discount and fixing review finding B2 (PPA revenue settled).
 60. **Half-hourly resolution** (optional). GB settles in 30-minute periods; the market, storage
     dispatch and forecasts at half-hourly resolution, if items 57–58 show the hourly step matters.
+
+61. **Interconnector capacity markets.** Since 2021 Great Britain is outside EU day-ahead market
+    coupling. Capacity on the links to France, Belgium, the Netherlands and Denmark is sold in explicit
+    auctions (long-term, and day-ahead auctions that close before the power auctions), so traders fix
+    flows on a forecast of the price spread; the Norwegian and Irish links stay implicitly coupled.
+    Since then flows follow price far less closely, capacity is left unused despite large spreads and
+    flows sometimes run against the spread (Frontier Economics; Elia, 2024). The model treats every
+    border as perfectly coupled, which is the likely reason the back-cast exports too much in GB surplus
+    hours and has too few negative prices (item 57). Add: capacity holders who bid for capacity and
+    nominate flows on forecast spreads (needs the price forecasts with error of item 58), unused and
+    adverse flows as a result, congestion rents to interconnector owners (cap-and-floor regime, a
+    transfer), and a "recoupled" scenario (the 2025 UK–EU agreement to work towards it) to cost
+    decoupling in the gap. Later: neighbours' prices that respond to GB flows; interconnector
+    investment from rents instead of the FES path.
 
 *Decided by the maintainer (26 Nov 2026)*: the government agent gets several objectives, compared as
 levers (items 2, 6); the optimum becomes multi-energy with heat and hydrogen (items 14–15); validation

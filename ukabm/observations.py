@@ -119,6 +119,7 @@ class Observation:
     new: bool | None = None
     year: int | None = None
     options: tuple = ()              # candidate actions where the action space is a choice
+    holding_cost: float | None = None   # GBP/MW/h, the plant's own cost of holding reserve (reserve_offer)
 
     def to_dict(self) -> dict:
         """JSON-safe summary: arrays as mean / percentiles, tools and the generator left out."""
@@ -139,6 +140,7 @@ class Observation:
                     plant=None if self.plant is None else dict(tech=self.plant.tech, mw=self.plant.mw,
                                                                support=self.plant.support),
                     margin_per_kw=self.margin_per_kw, new=self.new, decision_year=self.year,
+                    holding_cost=self.holding_cost,
                     options=list(self.options))
 
 
@@ -153,6 +155,13 @@ class Continuous:
 
 
 @dataclass(frozen=True)
+class Policy:
+    """A strategy for the year, applied hour by hour by the market: named parameters, each within
+    (low, high). Further keys are allowed (e.g. a learned table) and are passed to the market unchecked."""
+    params: tuple                    # ((name, low, high), ...)
+
+
+@dataclass(frozen=True)
 class Choice:
     """One of the observation's ``options`` (or None for 'do nothing')."""
     allow_none: bool = True
@@ -164,6 +173,12 @@ ACTIONS = {
     "merchant_investment": Choice(),                   # (tech, MW, NPV) with tech in options, or None
     "cfd_bid": Continuous(0.0, 1e4, allow_none=True),  # strike GBP/MWh, None = abstain
     "cm_bid": Continuous(0.0, 1e4),                    # GBP/kW/yr de-rated (capped by the auction)
+    # README items 56-57 (agent-based markets): a plant's offer to hold reserve or response, GBP/MW/h,
+    # and a thermal technology's commitment strategy for the year (market.commitment_tranches):
+    # bridge a gap at minimum stable output if its loss <= bridge_factor x start cost; offer minimum
+    # stable output at offer - min_stable_discount x start cost / (min stable x gap hours)
+    "reserve_offer": Continuous(0.0, 1e4),
+    "commitment_policy": Policy((("bridge_factor", 0.0, 10.0), ("min_stable_discount", 0.0, 1.0))),
 }
 
 
@@ -174,6 +189,16 @@ def validate(kind: str, action, obs: Observation):
         if space.allow_none:
             return None
         raise ValueError(f"{kind}: None is not allowed")
+    if isinstance(space, Policy):
+        if not isinstance(action, dict):
+            raise ValueError(f"{kind}: a policy is a dict of parameters, not {type(action).__name__}")
+        for name, lo, hi in space.params:
+            if name not in action:
+                raise ValueError(f"{kind}: parameter {name!r} missing")
+            x = float(action[name])
+            if not np.isfinite(x) or not lo <= x <= hi:
+                raise ValueError(f"{kind}: {name} = {x} outside [{lo}, {hi}]")
+        return action
     if isinstance(space, Choice):
         tech = action[0]
         if tech not in obs.options:
