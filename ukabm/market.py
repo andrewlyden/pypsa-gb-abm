@@ -96,7 +96,8 @@ def clear(demand: np.ndarray, blocks: list[Block], voll: float = 6000.0,
     return price, dispatch, unserved
 
 
-def commitment_tranches(offer, avail, disp1, price1, min_stable: float, start_cost: float, min_run: int = 4):
+def commitment_tranches(offer, avail, disp1, price1, min_stable: float, start_cost: float, min_run: int = 4,
+                        bridge_factor: float = 1.0, min_stable_discount: float = 1.0):
     """Unit-commitment heuristic for one aggregated thermal block (README item 57).
 
     From a first clearing (*disp1*, *price1*), the block's running periods are the runs of hours in
@@ -111,6 +112,11 @@ def commitment_tranches(offer, avail, disp1, price1, min_stable: float, start_co
     * the rest of the committed MW, at the offer;
     * MW not committed, at offer + start_cost / R: a start recovered over R hours of running (the
       length of the running period, at least *min_run*).
+
+    *bridge_factor* and *min_stable_discount* are the owner's commitment policy (README item 57,
+    decisions.DecisionMaker.commitment_policy): a gap is bridged when its loss is at most bridge_factor x
+    start_cost, and minimum stable output is offered at offer - min_stable_discount x start_cost /
+    (min_stable x L). The defaults (1, 1) are the rules above.
 
     Returns ([(price[h], avail[h]), ...] tranches, MW started over the period, committed MW by hour).
     """
@@ -134,13 +140,13 @@ def commitment_tranches(offer, avail, disp1, price1, min_stable: float, start_co
             for k in range(len(segs) - 1):
                 g0, g1 = segs[k][1], segs[k + 1][0]
                 loss = min_stable * np.clip(o[g0:g1] - p[g0:g1], 0.0, None).sum()
-                if loss <= start_cost:
+                if loss <= bridge_factor * start_cost:
                     online[g0:g1] = min(level[k], level[k + 1])
                     L[g0:g1] = g1 - g0
     online = np.minimum(online, a)
     out = []
     if min_stable > 0:
-        out.append((o - start_cost / (min_stable * L), min_stable * online))
+        out.append((o - min_stable_discount * start_cost / (min_stable * L), min_stable * online))
     out.append((o.copy(), (1 - min_stable) * online))
     out.append((o + start_cost / R, np.clip(a - online, 0.0, None)))
     starts = float(np.clip(np.diff(online, prepend=online[0]), 0.0, None).sum())

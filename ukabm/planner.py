@@ -93,6 +93,13 @@ def reserve_settings(model) -> dict | None:
     return s
 
 
+def _neso_reserve(model, year):
+    """NESO's reserve and response requirement (SystemOperator.reserve_requirement), the one the agents'
+    market buys; config.RESERVE with the scenario's overrides for a model without a system operator."""
+    op = getattr(model, "operator", None)
+    return op.reserve_requirement(year) if op is not None else reserve_settings(model)
+
+
 def _zeros(a):
     """Zeros shaped like DataArray *a* (variable bounds can be -inf, so not a * 0)."""
     return a.copy(data=np.zeros(a.shape))
@@ -224,7 +231,9 @@ def _add_inertia(n, model, year):
     pf, hs = inr["power_factor"], inr["h_s"]
     snap = m["Generator-p"].lower.isel(name=0, drop=True)
     ns = len(n.snapshots)
-    const = inertia_level(inr["contracted_gva_s"], year) * 1e3
+    required, const = (model.operator.inertia_requirement(year) if hasattr(model, "operator") else
+                       (inertia_level(inr["requirement_gva_s"], year) * 1e3,
+                        inertia_level(inr["contracted_gva_s"], year) * 1e3))
     ps = n.storage_units.index[n.storage_units.carrier == "pumped_hydro"]
     const += hs.get("pumped_hydro", 0.0) * 0.5 * float(n.storage_units.loc[ps, "p_nom"].sum()) / pf
     lhs = 0
@@ -240,7 +249,7 @@ def _add_inertia(n, model, year):
         p = m["Generator-p"].sel(name=list(oth))
         lhs = lhs + (p * p.lower.copy(data=np.broadcast_to(c, (ns, len(oth))).copy())).sum("name")
     short = m.add_variables(lower=snap.copy(data=np.zeros(ns)), name="Inertia-shortfall")
-    req = inertia_level(inr["requirement_gva_s"], year) * 1e3 - const
+    req = required - const
     m.add_constraints(lhs + short >= snap.copy(data=np.full(ns, req)), name="Inertia")
     w = n.snapshot_weightings.objective.values.astype(float)
     m.add_objective(m.objective.expression + (short * snap.copy(data=w * INERTIA_SHORTFALL_COST)).sum(),
@@ -322,7 +331,7 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
         trade[name] = price
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        rs = reserve_settings(model)
+        rs = _neso_reserve(model, year)
 
         def extra(n_, s_):
             if rs:
@@ -528,7 +537,7 @@ def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: d
                   lifetime=step, **kw)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        rs = reserve_settings(model)
+        rs = _neso_reserve(model, model.year)
         status, cond = n.optimize(multi_investment_periods=True, solver_name="highs",
                                   solver_options=HIGHS_OPTIONS, progress=False,
                                   extra_functionality=(lambda n_, s_: _add_reserve(n_, rs)) if rs else None)

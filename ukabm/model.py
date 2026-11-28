@@ -520,9 +520,13 @@ class GBMarketModel(ModelBase):
                 shape = ("flat", TECHS[p.tech].availability if p.availability is None else p.availability)
             else:
                 shape = ("profile", p.tech, self.cf_key(p.tech, p.online))
-            groups.setdefault((float(b.price), shape), []).append(j)
+            pol = ()
+            if self.inflexibility and (p.tech in INFLEXIBILITY["min_stable"] or p.tech in INFLEXIBILITY["start_cost"]):
+                c = self._policy(p, "commitment_policy")
+                pol = (float(c["bridge_factor"]), float(c["min_stable_discount"]))
+            groups.setdefault((float(b.price), shape, pol), []).append(j)
         merged, members = [], []
-        for g, ((price, _), idx) in enumerate(groups.items()):
+        for g, ((price, _, _), idx) in enumerate(groups.items()):
             avail = sum(blocks[j].avail for j in idx)
             mw = np.array([pmap[blocks[j].key].mw for j in idx])
             merged.append(Block(MERGED_KEY + g, price, avail))
@@ -552,12 +556,15 @@ class GBMarketModel(ModelBase):
         for g, b in enumerate(blocks):
             tech = tech_of[g]
             if tech in sc_all or tech in ms_all:
+                pol = self._policy(pmap[plant_blocks[members[g][0][0]].key], "commitment_policy")
                 online[g] = commitment_tranches(b.price, b.avail, disp1[:, g], p1, ms_all.get(tech, 0.0),
-                                                sc_all.get(tech, 0.0), INFLEXIBILITY["min_run_hours"])
+                                                sc_all.get(tech, 0.0), INFLEXIBILITY["min_run_hours"],
+                                                float(pol["bridge_factor"]), float(pol["min_stable_discount"]))
             else:
                 plain[g] = b
         # inertia online: committed thermal at its committed MW, other synchronous plant at its output
-        have = np.full(H, inertia_level(inr["contracted_gva_s"], year) * 1e3)          # MVA.s
+        required, contracted = self.operator.inertia_requirement(year)    # NESO's decision, MVA.s
+        have = np.full(H, contracted)
         for g, b in enumerate(blocks):
             tech = tech_of[g]
             if tech not in hs:
@@ -567,7 +574,7 @@ class GBMarketModel(ModelBase):
         for tech in ("pumped_hydro",):
             mw = sum(p.mw for p in plants if p.tech == tech)
             have = have + hs.get(tech, 0.0) * 0.5 * mw / pf      # ASSUMPTION: half the fleet spinning (pump or turbine)
-        short = np.clip(inertia_level(inr["requirement_gva_s"], year) * 1e3 - have, 0.0, None)
+        short = np.clip(required - have, 0.0, None)
         forced = {}
         if short.any():
             order = sorted((g for g in online if tech_of[g] in inr["committable"]),
@@ -834,10 +841,21 @@ class GBMarketModel(ModelBase):
         return BATTERY_TRADING_PER_MW_VRE * vre / max(fleet, BATTERY_FLEET_FLOOR_MW)
 
     # ------------------------------------------------ reserve and response market (README item 56)
-    def reserve_settings(self):
-        """config.RESERVE with the scenario's overrides (None when the requirement is switched off)."""
-        from .planner import reserve_settings
-        return reserve_settings(self)
+    def reserve_settings(self, year=None):
+        """NESO's reserve and response requirement for *year* (SystemOperator.reserve_requirement)."""
+        return self.operator.reserve_requirement(self.year if year is None else year)
+
+    def _policy(self, plant, kind, **kw):
+        """A plant owner's decision for this model year (README items 56-57), asked once per year and
+        cached: the market runs many times a year (forecasts) and the strategy is the year's."""
+        cache = self.__dict__.setdefault("_policy_cache", {})
+        key = (self.year, kind, id(plant.owner), plant.tech if kind == "commitment_policy" else plant.pid)
+        if key not in cache:
+            if kind == "commitment_policy":
+                cache[key] = plant.owner.commitment_policy(plant.tech, self.year)
+            else:
+                cache[key] = plant.owner.reserve_offer(plant, kw["holding_cost"], self.year)
+        return cache[key]
 
     def response_held(self, plants):
         """MW of each storage technology held for frequency response, which the energy market cannot use
@@ -850,8 +868,9 @@ class GBMarketModel(ModelBase):
         sto = [p for p in plants if p.tech in s["storage"] and p.mw > 0]
         if not sto:
             return {}
+        offer = {p.pid: self._policy(p, "reserve_offer", holding_cost=holding_cost(s, p.tech)) for p in sto}
         _, held, _ = clear_holding(np.array([s["response_mw"]]),
-                                   [Block(p.pid, holding_cost(s, p.tech), p.mw) for p in sto], s["shortfall_cost"])
+                                   [Block(p.pid, offer[p.pid], p.mw) for p in sto], s["shortfall_cost"])
         out = {}
         for k, p in enumerate(sto):
             out[p.tech] = out.get(p.tech, 0.0) + float(held[0, k])
@@ -885,10 +904,13 @@ class GBMarketModel(ModelBase):
                 vre = vre + avail
         sto = [p for p in plants if p.tech in s["storage"] and p.mw > 0]
         hc = {pid: holding_cost(s, pmap[pid].tech) for pid in list(gen_head) + [p.pid for p in sto]}
+        # each owner offers its plant's headroom (README item 56; rules: at the holding cost, which stays
+        # the resource cost whatever the offer)
+        bid = {pid: self._policy(pmap[pid], "reserve_offer", holding_cost=c) for pid, c in hc.items()}
         # response, held before the energy market on storage ratings (the same clearing as response_held)
         ids_f = [p.pid for p in sto]
         pf, held_f, short_f = clear_holding(np.full(H, s["response_mw"]),
-                                            [Block(p.pid, hc[p.pid], p.mw) for p in sto], s["shortfall_cost"])
+                                            [Block(p.pid, bid[p.pid], p.mw) for p in sto], s["shortfall_cost"])
         # reserve: thermal headroom, and storage headroom left after response and the energy market.
         # The energy market dispatched each technology's rating minus response held, pro rata by plant.
         left = {}
@@ -902,7 +924,7 @@ class GBMarketModel(ModelBase):
         ids_r = list(head_r)
         load = res["base"] + res["heat"] + res["ev"]
         req_r = s["vre_share"] * vre + s["load_share"] * load
-        pr, held_r, short_r = clear_holding(req_r, [Block(i, hc[i], head_r[i]) for i in ids_r],
+        pr, held_r, short_r = clear_holding(req_r, [Block(i, bid[i], head_r[i]) for i in ids_r],
                                             s["shortfall_cost"])
         revenue = {i: 0.0 for i in ids_r}
         cost = {i: 0.0 for i in ids_r}

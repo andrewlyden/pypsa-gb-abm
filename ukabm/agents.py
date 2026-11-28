@@ -145,6 +145,13 @@ class GenCo(AgentBase):
     def cfd_bid(self, tech: str, forecast) -> float | None:
         return self._decide("cfd_bid", tech=tech, forecast=forecast)
 
+    def reserve_offer(self, plant: Plant, holding_cost: float, year: int) -> float:
+        return self._decide("reserve_offer", plant=PlantView.of(plant, with_history=False), tech=plant.tech,
+                            holding_cost=holding_cost, year=year)
+
+    def commitment_policy(self, tech: str, year: int) -> dict:
+        return self._decide("commitment_policy", tech=tech, year=year)
+
     def cm_bid(self, plant_or_tech, expected_margin_per_kw: float, new: bool) -> float:
         if new:
             return self._decide("cm_bid", tech=plant_or_tech, margin_per_kw=expected_margin_per_kw, new=True)

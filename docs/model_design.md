@@ -103,7 +103,20 @@ design and its history.
 
 ### Decision interface (`ukabm.decisions`)
 Every GenCo decision goes through a `DecisionMaker`: `offer_price`, `expected_carbon`,
-`merchant_investment`, `cfd_bid` and `cm_bid`. The model calls the GenCo, and the GenCo calls its
+`merchant_investment`, `cfd_bid`, `cm_bid`, and for the short-run markets `reserve_offer` (a plant's
+offer to hold reserve or response, item 56) and `commitment_policy` (item 57).
+
+Short-run market decisions are **policies for the year** (agreed with the maintainer, 28 Nov 2026): the
+agent returns the parameters of a strategy once a year (`observations.Policy`: named parameters with
+bounds; further keys, e.g. a learned table, pass through), and the market applies it hour by hour,
+vectorised. Rules return a formula's parameters, a Q-learner can return an hourly table, an LLM agent the
+parameters (one call a year). The model asks each owner once per year and caches the answer
+(`GBMarketModel._policy`), because the market also runs for forecasts. `commitment_policy`:
+`bridge_factor` (bridge a gap at minimum stable output if its loss is at most this times a start) and
+`min_stable_discount` (how far below cost minimum stable output is offered); rules 1 and 1. Offer blocks
+of owners with different commitment policies are not merged. NESO's requirements are the system
+operator's decisions: `SystemOperator.reserve_requirement` and `inertia_requirement` (rules: config),
+read by the agents' markets and the evaluator alike. The model calls the GenCo, and the GenCo calls its
 decision maker with itself (traits, and the year, fleet, policy and forecasting helpers through
 `agent.model`) and the call's arguments (price forecast, plant, technology). `RuleBased` holds the
 rules described above and is the default; results are identical to the code before the interface.

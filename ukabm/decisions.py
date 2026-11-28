@@ -4,7 +4,9 @@ The model asks the owning GenCo, and the GenCo asks its decision maker with an `
 (``ukabm.observations``): the firm's traits and own plants, public market information and analysis
 tools, and the fields of the decision (forecast, technology, plant ...). A decision maker never sees the
 model. Outputs are plain decisions (an offer price, an expected carbon price, a merchant investment, a
-CfD strike bid or a CM bid), checked against the declared action space (``observations.ACTIONS``).
+CfD strike bid, a CM bid, a reserve offer) or a policy for the year (a commitment strategy: named
+parameters the market applies hour by hour), checked against the declared action space
+(``observations.ACTIONS``).
 After settlement each year ``learn`` receives the firm's realised profit (the reward for learning agents).
 
 ``RuleBased`` holds the model's original rules. Other implementations (government and system-operator
@@ -65,6 +67,16 @@ class DecisionMaker:
         ``obs.margin_per_kw``) or one new-build block of ``obs.tech`` (``obs.new``)."""
         raise NotImplementedError
 
+    def reserve_offer(self, obs: "Observation") -> float:
+        """Offer (GBP/MW/h) to hold reserve or response on ``obs.plant`` in ``obs.year``; the plant's own
+        holding cost is ``obs.holding_cost`` (README item 56)."""
+        raise NotImplementedError
+
+    def commitment_policy(self, obs: "Observation") -> dict:
+        """Commitment strategy for the firm's ``obs.tech`` plant in ``obs.year`` (README item 57):
+        ``{"bridge_factor": ..., "min_stable_discount": ...}`` (observations.ACTIONS)."""
+        raise NotImplementedError
+
     def learn(self, outcome: "Outcome") -> None:
         """Called once a year after settlement with the firm's realised profit. Default: nothing."""
 
@@ -91,6 +103,14 @@ class RuleBased(DecisionMaker):
         # a fuelled plant on a CfD offers at cost: its contract limits its output (config.CFD_MAX_LOAD_FACTOR),
         # which the market stage applies
         return srmc * (1.0 + obs.traits.markup)
+
+    def reserve_offer(self, obs):
+        return obs.holding_cost                # competitive: offer at the cost of holding
+
+    def commitment_policy(self, obs):
+        # bridge a gap when that costs less than a new start; bid minimum stable output down to the
+        # price at which shutting down and restarting would cost the same
+        return {"bridge_factor": 1.0, "min_stable_discount": 1.0}
 
     def expected_carbon(self, obs):
         p = obs.market.policy

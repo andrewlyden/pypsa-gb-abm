@@ -107,3 +107,62 @@ def test_evaluator_commits_plant_for_inertia():
     total = lambda e: sum(e["costs"].values())
     assert total(on) >= total(off)                   # minimum output, starts and inertia cost something
     assert on["costs"]["fuel"] > off["costs"]["fuel"]
+
+
+# --------------------------------------------------------------- agents decide (README items 56-57)
+from ukabm import decisions as _decisions   # noqa: E402
+
+
+class NeverBridge(_decisions.ExpectationBids):
+    """Shuts down at every gap and bids minimum stable output at cost."""
+    name = "never_bridge"
+
+    def commitment_policy(self, obs):
+        return {"bridge_factor": 0.0, "min_stable_discount": 0.0}
+
+
+class MarkupReserve(_decisions.ExpectationBids):
+    """Offers reserve at twice its holding cost."""
+    name = "markup_reserve"
+
+    def reserve_offer(self, obs):
+        return 2.0 * obs.holding_cost
+
+
+_decisions.register("never_bridge", NeverBridge)
+_decisions.register("markup_reserve", MarkupReserve)
+
+
+def test_firms_commitment_policy_changes_starts_and_prices():
+    rules = GBMarketModel(end=2025, network_every=0)
+    res_r = rules.run_market(2025, rules.active(2025))
+    other = GBMarketModel({"decision_logic": "never_bridge"}, end=2025, network_every=0)
+    res_o = other.run_market(2025, other.active(2025))
+    assert sum(res_o["starts_mw"].values()) > sum(res_r["starts_mw"].values())   # more restarts
+    assert (res_o["price"] < 0).sum() <= (res_r["price"] < 0).sum()              # no below-cost bids
+
+
+def test_reserve_offers_are_the_firms_and_holding_cost_stays_the_resource_cost():
+    rules = GBMarketModel(end=2025, network_every=0)
+    pl = rules.active(2025)
+    a_r = rules.ancillary_market(2025, pl, rules.run_market(2025, pl))
+    mk = GBMarketModel({"decision_logic": "markup_reserve"}, end=2025, network_every=0)
+    pl2 = mk.active(2025)
+    a_m = mk.ancillary_market(2025, pl2, mk.run_market(2025, pl2))
+    assert a_m["price_response"].mean() == pytest.approx(2 * a_r["price_response"].mean())
+    assert sum(a_m["revenue"].values()) > 1.5 * sum(a_r["revenue"].values())
+    assert sum(a_m["cost"].values()) == pytest.approx(sum(a_r["cost"].values()), rel=0.05)
+
+
+def test_neso_sets_the_requirements_both_sides_read():
+    m = GBMarketModel(end=2025, network_every=0)
+    req, contracted = m.operator.inertia_requirement(2025)
+    assert req == pytest.approx(inertia_level(INERTIA["requirement_gva_s"], 2025) * 1e3)
+
+    class Relaxed(type(m.operator)):
+        def inertia_requirement(self, year):
+            return 0.0, 0.0
+    m.operator.__class__ = Relaxed
+    res = m.run_market(2025, m.active(2025))
+    assert res["forced_online"] == {}                 # nothing kept on when NESO requires no inertia
+    assert m.reserve_settings(2025) == m.operator.reserve_requirement(2025)
