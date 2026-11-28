@@ -124,6 +124,9 @@ INERTIA = dict(
 # 2024-2026): wind ~3.5-5 % of capacity and national demand ~600 MW, as mean absolute errors; for a
 # normal error the standard deviation is 1.25 x the mean absolute error. Solar and the
 # autocorrelation are ASSUMPTIONS. Wind errors apply to onshore and offshore alike (one GB error).
+# Intraday (README item 58): the error left in the forecast at intraday trading, as a share of the
+# day-ahead error's size (ASSUMPTION: forecasts a few hours ahead are about half as wrong).
+INTRADAY_ERROR_SHARE = 0.5
 FORECAST_ERROR = dict(demand_sd_mw=750.0, wind_sd_cf=0.06, solar_sd_cf=0.03, autocorrelation=0.9,
                       foreign_price_sd=0.10)   # neighbours' day-ahead price, share of price (ASSUMPTION)
 # Retail electricity price (GBP/MWh): wholesale + network + BSUoS + levies + supplier. The fixed network

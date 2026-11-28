@@ -186,6 +186,9 @@ ACTIONS = {
     # the day-ahead price)
     "da_position": Policy((("bias", -0.5, 0.5),)),
     "bm_policy": Policy((("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4))),
+    # intraday: the share of its expected deviation a wind or solar owner trades out intraday, and the
+    # mark-ups at which a firm offers its flexibility in the intraday auction
+    "intraday_policy": Policy((("trade_share", 0.0, 1.0), ("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4))),
     # README item 61: an interconnector trader's strategy on an explicitly allocated link: hold and
     # nominate share x capacity towards the dearer market when the forecast spread exceeds threshold
     "ic_nomination": Policy((("threshold", 0.0, 500.0), ("share", 0.0, 1.0))),

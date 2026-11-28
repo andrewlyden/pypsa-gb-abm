@@ -6,6 +6,22 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Short-run markets (roadmap group G, 28 Nov 2026; branches `roadmap/56-*` to `roadmap/58-59-intraday-volumes`)
+
+Coarse first versions of every item, each choice an agent decision through `DecisionMaker`:
+* reserve and response market (item 56);
+* plant inflexibility and inertia, with battery charging removed from the demand profiles (item 57);
+* forecast error, intraday, balancing, imbalance settlement and BSUoS (item 58);
+* explicit interconnector allocation (item 61);
+* suppliers, forwards and PPAs (item 59);
+* uncertain futures (item 35).
+
+The optimum is evaluated in two stages, with linearised unit commitment and the inertia constraint.
+The convergence benchmark keeps textbook conditions in the short-run markets.
+
+**Every annual result differs from the foundations model.** The gap is re-measured in `docs/gap.md`.
+The fixed network charge in the retail price drops from £70 to £58/MWh now that BSUoS is modelled.
+
 Changes on the branch `foundations/implementation` relative to `main` (merge commit 8cd61b6).
 
 **Breaking changes, in short.** A model built with default settings is a different model from the one

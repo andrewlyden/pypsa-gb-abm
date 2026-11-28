@@ -129,50 +129,54 @@ dispatch over 8,760 h, both holding the same reserve and response requirement
 ([method and results](docs/gap.md)). Present value of system cost 2025–2054, £bn, for the seed with
 the median gap; the baseline on seeds 1–3 [range], other runs on seed 1:
 
+**With the short-run markets (roadmap group G, 28 Nov 2026):** every item has a coarse first version,
+and every choice in it is an agent decision:
+* reserve and response;
+* inflexibility and inertia;
+* forecast error, intraday, balancing and BSUoS;
+* explicit interconnector allocation;
+* forwards and PPAs;
+* an uncertain future.
+
+The baseline is on seeds 1–3; each item switched off is on seed 1, against the baseline's £103bn on that
+seed.
+
 | run | optimal | agents | gap | of which investment / operation | gap % |
 |---|---|---|---|---|---|
-| baseline (full agents) | 417 | 500 | 83 [82–84] | 71 / 12 | 19.9 |
-| baseline, idealised agents | 419 | 510 | 91 | 78 / 13 | 21.6 |
-| baseline, onshore wind and solar held to FES levels | 434 | 498 | 65 | 53 / 12 | 14.9 |
-| baseline, no reserve requirement | 416 | 499 | 83 | 71 / 12 | 20.0 |
-| baseline, previous decision rules (fixed CfD volumes, CM formula, rule-based bids) | 417 | 479 | 62 | 50 / 13 | 14.9 |
-| no_cfd | 417 | 459 | 42 | 35 / 7 | 10.1 |
-| no_capacity_market | 416 | 494 | 79 | 67 / 11 | 18.9 |
-| heat_push | 501 | 568 | 67 | 53 / 14 | 13.3 |
-| high_carbon | 414 | 488 | 74 | 59 / 15 | 17.8 |
-| high_gas | 453 | 521 | 68 | 52 / 16 | 15.0 |
-| competitive_benchmark (convergence test) | 416 | 469 | 53 [53–56] | 34 / 19 | 12.8 |
+| baseline (full agents) | 420 | 528 | 108 [103–112] | 70 / 37 | 25.6 |
+| item 56 off: fixed ancillary pot | 428 | 525 | 96 | 64 / 33 | 22.5 |
+| intraday off | 429 | 532 | 103 | 65 / 38 | 24.0 |
+| item 57 off: no inflexibility | 421 | 506 | 85 | 62 / 24 | 20.3 |
+| item 58 off: no forecast error or balancing | 425 | 517 | 92 | 78 / 14 | 21.6 |
+| item 61 off: every link coupled (caveat in docs/gap.md) | 429 | 538 | 109 | 65 / 44 | 25.4 |
+| item 35 off: the central future | 427 | 528 | 101 | 61 / 40 | 23.6 |
+| competitive_benchmark (convergence test) | 424 | 472 | 49 [48–53] | 23 / 25 | 11.5 |
 
-* **The gap now measures the published pathway more than the market.** The government buys the FES
-  2025 pathway's wind, solar, gas CCS and hydrogen power; the optimum is a copperplate least-cost plan
-  at the model's carbon prices with no emissions limit. In 2050 the agents have 103 GW of offshore wind
-  against the optimum's 33 GW, 21 GW of hydrogen power against none and 36 GW of batteries against 5;
-  the optimum has more onshore wind and solar and 13 GW of OCGT. The agents' system emits about
-  130 Mt less over 2025–2054, so part of the gap buys decarbonisation the optimum does not choose.
-  A planner held to the agents' emissions (item 10a) is the next run.
-* **Firm traits move it by £8bn at most, because the firms do not decide the volumes.** Idealised
-  firms leave a larger gap (more merchant batteries at a 3.5 % hurdle rate).
-* **Without new CfDs the gap halves (£42bn), with higher emissions than the optimum**: firms build
-  onshore wind near the optimum's level but little solar. This reverses the first measurement, where
-  CfDs narrowed the gap; the difference is that the government now buys the pathway's volumes.
-* **Part of the gap is the planner's freedom**: held to the FES maxima for onshore wind and solar, it
-  builds 61 GW of offshore wind and the gap falls to £65bn. Neither side pays for network
-  reinforcement.
-* **Reserve and response do not move it** (£83.3bn without the requirement against £82.8bn with it, seed 1).
-* **Switching the defaults to the new decision rules raises the gap from £62bn to £83bn.** Under the
-  previous rules (fixed CfD volumes, the CM margin formula, rule-based bids) the agents also end with
-  about 106 GW of offshore wind, but no gas CCS or hydrogen power; the target-tracking government now
-  buys the FES pathway's 16 GW of gas CCS and 21 GW of hydrogen power in 2050, which the optimum does
-  not choose (12 GW of CCS, no hydrogen). The maintainer chose the new rules as the default (28 Nov
-  2026); the previous rules stay as a named run.
-* **The convergence test fails on this model: 12.8–13.5 % against the 3 % aim** (energy-only market,
-  idealised merchant firms held to the planner's build limits). The firms build 64 GW of batteries
-  against the optimum's 5, paid by fixed ancillary and trading pots that no market clears (items 56 and
-  58 replace them), and 78 against 123 GW of solar; operation is over a third of the gap. Until it
-  passes, read the headline gap as an upper bound on the cost of the market design.
+* **The gap rises from £83bn to £108bn, and almost all of the rise is operation** (£12bn to £37bn):
+  * the agents handle forecast error, commitment and balancing with heuristics, which the optimum
+    re-dispatches exactly;
+  * inflexibility (£18bn) and balancing (£11bn net) are the largest items;
+  * part of the inflexibility item comes from the yardstick, whose linearised unit commitment is
+    cheaper than any real schedule.
+* **Batteries fall to 16 GW in 2050** (36 GW on the foundations model; the optimum builds 5 GW), now that
+  a reserve market and balancing revenue replace the fixed pots.
+* **The convergence test still fails: 11.4–12.5 %**, with textbook conditions also in the short-run
+  markets. The merchant firms build 28 GW of batteries and 19 GW of CCGT against the optimum's 5 and 7,
+  and no gas CCS against 10 GW. Operation is half the gap. Until it passes, read the headline gap as an
+  upper bound on the cost of the market design.
+* **PPAs:** no PPA is signed under the default rules, so the PPA market fails the volume check. It is
+  on the list for the single re-calibration, with balancing premiums, the mean price (£45/MWh from
+  2035) and reserve sizing on forecast error.
+
+On the foundations model (before group G) the baseline gap was £83bn [82–84], 19.9 %. The scenario
+runs there (no_cfd £42bn, the pathway limits £65bn, the previous decision rules £62bn, and others)
+and what they show are in [docs/gap.md](docs/gap.md); they have not been re-run with the short-run
+markets.
 
 The first measurement (£32bn, 10 %, on the model before November 2026, with fixed CfD volumes and
 stylised firms) is kept in the history of [docs/gap.md](docs/gap.md); the numbers are not comparable.
+
+The figures below are from the foundations model and are not yet regenerated:
 
 ![gap over time](docs/figures/gap_over_time.svg)
 ![gap ladder](docs/figures/gap_ladder.svg)
@@ -604,6 +608,13 @@ reserve; stochastic or rolling dispatch for forecast error).
     real-time stage. Not yet: intraday as its own market, the network stage settled through the
     Balancing Mechanism, Balancing Mechanism premiums (rules offer at cost, so imbalance prices are
     too tame and battery trading revenue low: 2025 stack ~GBP 46k/MW against Modo's 73k).
+    *Intraday added (28 Nov, maintainer's request):* between day-ahead and balancing, on an intraday forecast
+    half as wrong (`INTRADAY_ERROR_SHARE`), wind and solar owners trade out a share of their expected
+    deviation (GenCo decision `intraday_policy`, rules: all of it) and demand its expected change; flexible
+    units clear it at one price; NESO balances only the rest (2025: imbalance sd 1.0 GW, from 2.1).
+    Commitment is final at the intraday stage: plant not committed day-ahead may start there (offer +
+    markup + start cost over the minimum run), and the optimum commits on the intraday forecast.
+    Electrolysers bid their capacity at their willingness to pay (part-load where marginal).
 59. ✅ (coarse) **Suppliers, forwards and futures, and an emergent PPA market** (reworks item 39).
     Built as a first version: three stylised `Supplier` agents (`config.SUPPLIERS`) with the decision
     `hedge_policy` (forward share, PPA share, PPA discount; rules 0.7, 0.15, 0.10); GenCos'
@@ -611,7 +622,13 @@ reserve; stochastic or rolling dispatch for forecast error).
     baseload forward clears each year (price = expected spot x (1 + slope x imbalance of hedging
     demand over supply), settled financially, zero-sum). The PPA discount and volume come from the
     suppliers; a firm building on a PPA gets a contracted plant whose output is settled at the PPA
-    price, paid by its supplier (fixes review finding B2). Not yet: season/month and peak products,
+    price, paid by its supplier (fixes review finding B2). Contract volumes: generators sell forward the
+    output of all plant without a CfD (RO plant too); each year's volume by venue is reported
+    (`vol_forward_twh`, `vol_ppa_twh`, `vol_route_to_market_twh`, `vol_intraday_twh`, `vol_balancing_twh`): in
+    2026 ~85 % of demand is contracted ahead (forwards 101 TWh, route to market 127 TWh of 271). Volumes
+    are an outcome of the agents' decisions and a check on the markets (docs/calibration.md, check 4),
+    never a target. The check fails for PPAs: no PPA is signed under the default rules (for the
+    re-calibration). Not yet: season/month and peak products,
     hedging that changes the cost of capital (item 37), retail books and tariffs, PPAs for existing
     plant. Original scope (needs items 35 and 37): Supplier agents with retail books hedge 12–18 months ahead in baseload and peak forward
     products (season, quarter, month), settled financially against day-ahead, and sign PPAs;
@@ -626,7 +643,10 @@ reserve; stochastic or rolling dispatch for forecast error).
     `ic_nomination` (threshold, share; rules: full capacity when the forecast spread beats the £12
     trading cost), flows fixed before the day-ahead auction; NO2 and SEM coupled; scenario
     `interconnector_allocation: coupled` recouples every link. 2025: negative-price hours 75 → 182
-    (outturn 244), imports 37 → 41.5 TWh (44); decoupling costs ~£0.12bn/yr. Not yet: long-term
+    (outturn 244), imports 37 → 41.5 TWh (44); decoupling costs ~£0.12bn/yr. With every link coupled,
+    the agents lose 0.1–0.4 TWh a year from 2040: the day-ahead market uses the full import capacity,
+    and reserve sized on wind and solar output leaves NESO too little headroom when the wind drops
+    (reserve sizing is for the re-calibration). Not yet: long-term
     capacity products, capacity prices and cap-and-floor rents, neighbours' prices responding.
     Original scope: Since 2021 Great Britain is outside EU day-ahead market
     coupling. Capacity on the links to France, Belgium, the Netherlands and Denmark is sold in explicit
