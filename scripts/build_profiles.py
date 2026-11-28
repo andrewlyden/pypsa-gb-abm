@@ -31,12 +31,16 @@ Definitions
 demand_mw
     GENERATION (generation mix: all GB generation + imports, including embedded wind and solar)
     - interconnector exports (negative flows in the demand data)
-    - pumped-storage pumping (net metered import of the pumped-storage BM units, B1610).
+    - pumped-storage pumping (net metered import of the pumped-storage BM units, B1610)
+    - battery charging (net metered import of the battery BM units, B1610; README roadmap item 57).
     This is the demand that the generation in the mix served, so a model calibrated against the mix
     balances; the model adds exports and storage charging itself. The mix counts pumped storage as
-    the net output of the fleet floored at zero, so pumping is the fleet's net import. Battery
-    charging is not removed: the mix has net battery discharge under OTHER, and no data on the
-    charging is used here.
+    the net output of the fleet floored at zero, so pumping is the fleet's net import; batteries are
+    treated the same way (the mix has their net discharge under OTHER). Only batteries with their own
+    BM unit are metered; embedded batteries without one charge inside NESO's demand and stay in it
+    (the share covered is reported in validation.csv, battery_metered_share).
+demand_incl_battery_mw
+    the earlier definition, without the battery charging removed (kept to show the change).
 demand_nd_embedded_mw
     ND + embedded wind + embedded solar (the narrower NESO definition; excludes station load).
 solar_cf
@@ -266,6 +270,33 @@ def elexon_pumped_storage(year: int) -> pd.Series:
     return (x["mwh"] * 2.0).groupby(t).sum()
 
 
+def battery_units() -> pd.DataFrame:
+    """Battery BM units from Elexon's reference list. Elexon has no battery fuel type: units are taken
+    when their name says battery, BESS or (energy) storage (pumped storage excluded), or when they are
+    of fuel type OTHER and can import about as much as they export (demand capacity at least 80 % of
+    generation capacity), as storage can. Some of the latter are aggregated flexible units of supplier
+    portfolios, which may include other flexible demand."""
+    ref = elexon_bmunits()
+    ref = ref[ref["elexonBmUnit"].notna()].copy()
+    g = pd.to_numeric(ref["generationCapacity"], errors="coerce").fillna(0.0)
+    dcap = pd.to_numeric(ref["demandCapacity"], errors="coerce").fillna(0.0)
+    named = ref["bmUnitName"].fillna("").str.contains(r"batter|bess|storage", case=False) & (ref["fuelType"] != "PS")
+    symmetric = (ref["fuelType"] == "OTHER") & (g > 1) & (dcap <= -0.8 * g)
+    out = ref[named | symmetric].drop_duplicates("elexonBmUnit").set_index("elexonBmUnit")
+    out["capacity_mw"] = g[named | symmetric].groupby(ref["elexonBmUnit"]).first()
+    return out
+
+
+def elexon_batteries(year: int) -> tuple[pd.Series, float]:
+    """Half-hourly net output (MW) of the metered battery fleet from B1610 (discharge minus charging),
+    and the capacity (MW) of the battery units with any metered volume in *year*."""
+    units = battery_units()
+    x = _b1610_long(date(year, 1, 1), date(year, 12, 31), sorted(units.index), name="elexon_b1610_battery")
+    t = pd.to_datetime(x["half_hour_end_utc"], utc=True) - pd.Timedelta(minutes=30)
+    active = x.loc[x["mwh"].abs() > 0, "bm_unit"].unique()
+    return (x["mwh"] * 2.0).groupby(t).sum(), float(units.loc[units.index.isin(active), "capacity_mw"].sum())
+
+
 def elexon_boav(year: int, units: list[str]) -> pd.DataFrame:
     """Half-hourly volume (MW, >= 0) by which each unit was turned down in the Balancing Mechanism.
 
@@ -413,6 +444,13 @@ def december_peaks(year: int, units: list[str]) -> pd.DataFrame:
 # ---------------------------------------------------------------------------------------------------
 # build one year
 # ---------------------------------------------------------------------------------------------------
+def desnz_battery_mw(year: int) -> float:
+    """UK battery capacity (MW) at the end of *year*, DESNZ DUKES Table 5.16 (data/history/gb_capacity.csv)."""
+    h = pd.read_csv(Path(__file__).resolve().parents[1] / "data" / "history" / "gb_capacity.csv")
+    v = h[(h["tech"] == "battery_uk") & (h["year"] == year)]["mw"]
+    return float(v.iloc[0]) if len(v) and float(v.iloc[0]) > 0 else float("nan")
+
+
 def build(year: int) -> dict:
     """Profiles, unit table, vintage table and validation figures of one weather year."""
     if year < FIRST_YEAR:
@@ -432,8 +470,12 @@ def build(year: int) -> dict:
     storage = elexon_pumped_storage(year).reindex(half).fillna(0.0)
     pumping = (-storage).clip(lower=0)
     pumping_neso = nd["PUMP_STORAGE_PUMPING"]
+    battery, battery_mw = elexon_batteries(year)
+    battery = battery.reindex(half).fillna(0.0)
+    charging = (-battery).clip(lower=0)
     f = pd.DataFrame(index=half)
-    f["demand_mw"] = mix["GENERATION"] - exports - pumping
+    f["demand_incl_battery_mw"] = mix["GENERATION"] - exports - pumping
+    f["demand_mw"] = f["demand_incl_battery_mw"] - charging
     f["demand_nd_embedded_mw"] = nd["ND"] + nd["EMBEDDED_WIND_GENERATION"] + nd["EMBEDDED_SOLAR_GENERATION"]
     f["solar_cf"] = (nd["EMBEDDED_SOLAR_GENERATION"] / nd["EMBEDDED_SOLAR_CAPACITY"]).clip(0, 1)
 
@@ -478,7 +520,8 @@ def build(year: int) -> dict:
     regional = ["wind_onshore_scot_cf", "wind_onshore_ew_cf", "wind_offshore_scot_cf", "wind_offshore_ew_cf"]
     prof = h[["demand_mw", "wind_onshore_cf", "wind_offshore_cf", "solar_cf"]].copy()
     prof["hour"], prof["doy"] = h.index.hour, h.index.day_of_year
-    prof[regional + ["demand_nd_embedded_mw"]] = h[regional + ["demand_nd_embedded_mw"]]
+    prof[regional + ["demand_nd_embedded_mw", "demand_incl_battery_mw"]] = h[regional + ["demand_nd_embedded_mw",
+                                                                                      "demand_incl_battery_mw"]]
     prof = prof.reset_index(drop=True)
 
     # --- unit table ---------------------------------------------------------------------------------
@@ -525,6 +568,8 @@ def build(year: int) -> dict:
         "demand_twh": twh(f["demand_mw"]), "demand_nd_embedded_twh": twh(f["demand_nd_embedded_mw"]),
         "demand_peak_gw": float(prof["demand_mw"].max()) / 1e3,
         "mix_generation_twh": twh(mix["GENERATION"]), "exports_twh": twh(exports), "pumping_twh": twh(pumping),
+        "battery_charging_twh": twh(charging), "battery_discharge_twh": twh(battery.clip(lower=0)),
+        "battery_metered_mw": battery_mw, "battery_metered_share": battery_mw / desnz_battery_mw(year),
         "pumping_neso_column_twh": twh(pumping_neso),
         "pumped_storage_output_twh": twh(storage.clip(lower=0)), "mix_storage_twh": twh(mix["STORAGE"]),
         "station_load_twh": twh(nd["TSD"] - nd["ND"] - pumping_neso - exports),

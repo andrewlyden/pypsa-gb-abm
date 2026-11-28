@@ -95,6 +95,35 @@ INFLEXIBILITY = dict(
     min_run_hours=4,
 )
 
+# System inertia (README item 57). NESO keeps enough synchronous plant online for the system's minimum
+# inertia; wind, solar and batteries (grid-following) provide none. Each hour, the inertia of the
+# synchronous plant online plus the zero-carbon providers it has contracted must reach the
+# requirement; if not, gas plant is committed at minimum stable output until it does (agents' market)
+# or the evaluator's unit commitment keeps it on. Inertia of a plant: h_s x MW online / power_factor.
+# requirement_gva_s: 140 GVA.s, lowered by NESO to 120 (the 2025 Frequency Risk and Control Report
+# reviewed a further cut to 102; Ofgem, 2026); the year of each step is an ASSUMPTION; flat after
+# 2027 (no further reduction assumed). contracted_gva_s: synchronous compensators and grid-forming
+# plant contracted by NESO: Stability Pathfinder phase 1 (12 synchronous compensators, ASSUMPTION
+# 12.5 GVA.s, online by 2022), phase 2 (6.75 GVA.s, NESO), the mid-term stability market from
+# 2027-28 (15 GVA.s, NESO tender). h_s: inertia constants on machine rating, typical textbook values
+# (Kundur, Power System Stability and Control, 1994: thermal units 2.5-6 s, hydro 2-4 s); ASSUMPTION.
+# Demand-side inertia is not counted (conservative). Linear between years, flat outside.
+INERTIA = dict(
+    requirement_gva_s={2021: 140.0, 2024: 120.0, 2027: 102.0},
+    contracted_gva_s={2021: 0.0, 2022: 12.5, 2025: 19.25, 2028: 34.25},
+    h_s={"nuclear": 5.0, "ccgt": 5.0, "ocgt": 5.0, "gas_ccs": 5.0, "h2_turbine": 5.0, "biomass": 4.0,
+         "coal": 4.0, "hydro": 3.0, "pumped_hydro": 3.0, "other": 3.0},
+    power_factor=0.85,
+    # technologies committed to meet a shortfall, in this order of preference within the merit order
+    committable=("ccgt", "gas_ccs", "h2_turbine", "biomass", "coal", "ocgt"),
+)
+
+
+def inertia_level(path: dict, year: int) -> float:
+    """Value of a {year: value} path in *year* (linear between points, flat outside)."""
+    ys = sorted(path)
+    return float(np.interp(year, ys, [path[y] for y in ys]))
+
 # Day-ahead offers of supported renewables, by the terms of their support. These are the rules of
 # PyPSA-GB's wholesale stage (scripts/market/curtailment_order.py, revenue_tracking.py), which follow
 # the contract terms:

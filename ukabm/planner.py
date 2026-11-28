@@ -24,7 +24,8 @@ import numpy as np
 import pandas as pd
 
 from .config import (capex_kw, fom_kw, CFD_TARGET_GW, PLANNER_EXTREME_DAYS, TECHS, STORAGE_TECHS, VRE_TECHS, SOCIAL_DISCOUNT_RATE,
-                     PLANNER_BUILD_MW_PER_YEAR, RESERVE, holding_cost)
+                     PLANNER_BUILD_MW_PER_YEAR, RESERVE, holding_cost,
+                     INFLEXIBILITY, INERTIA, inertia_level)
 from .costs import COMPONENTS, Unit, crf, fixed_costs, variable_cost
 
 log = logging.getLogger(__name__)
@@ -209,6 +210,52 @@ def _add_reserve(n, s):
     m.add_objective(m.objective.expression + cost, overwrite=True)
 
 
+INERTIA_SHORTFALL_COST = 100.0    # GBP per MVA.s per hour of inertia below the requirement (evaluator)
+
+
+def _add_inertia(n, model, year):
+    """System inertia requirement (config.INERTIA, README item 57) on the evaluator's network, which uses
+    linearised unit commitment: committable thermal plant contributes h / power factor per MW online
+    (its status times its rating), other synchronous plant per MW it generates, plus NESO's
+    contracted providers and half the pumped-storage fleet (as in the agents' market). A shortfall is
+    allowed at INERTIA_SHORTFALL_COST."""
+    m = n.model
+    inr = INERTIA
+    pf, hs = inr["power_factor"], inr["h_s"]
+    snap = m["Generator-p"].lower.isel(name=0, drop=True)
+    ns = len(n.snapshots)
+    const = inertia_level(inr["contracted_gva_s"], year) * 1e3
+    ps = n.storage_units.index[n.storage_units.carrier == "pumped_hydro"]
+    const += hs.get("pumped_hydro", 0.0) * 0.5 * float(n.storage_units.loc[ps, "p_nom"].sum()) / pf
+    lhs = 0
+    gens = n.generators
+    com = gens.index[gens.committable & gens.carrier.isin(list(hs))]
+    if len(com):
+        c = np.array([hs[x] / pf * gens.at[g, "p_nom"] for g, x in zip(com, gens.loc[com, "carrier"])])
+        st = m["Generator-status"].sel(name=list(com))
+        lhs = lhs + (st * st.lower.copy(data=np.broadcast_to(c, (ns, len(com))).copy())).sum("name")
+    oth = gens.index[~gens.committable & gens.carrier.isin(list(hs))]
+    if len(oth):
+        c = np.array([hs[x] / pf for x in gens.loc[oth, "carrier"]])
+        p = m["Generator-p"].sel(name=list(oth))
+        lhs = lhs + (p * p.lower.copy(data=np.broadcast_to(c, (ns, len(oth))).copy())).sum("name")
+    short = m.add_variables(lower=snap.copy(data=np.zeros(ns)), name="Inertia-shortfall")
+    req = inertia_level(inr["requirement_gva_s"], year) * 1e3 - const
+    m.add_constraints(lhs + short >= snap.copy(data=np.full(ns, req)), name="Inertia")
+    w = n.snapshot_weightings.objective.values.astype(float)
+    m.add_objective(m.objective.expression + (short * snap.copy(data=w * INERTIA_SHORTFALL_COST)).sum(),
+                    overwrite=True)
+
+
+def _start_cost(n, weights) -> float:
+    """Start-up cost of the committable plant over the solved snapshots, GBP (weighted to the year)."""
+    if "Generator-start_up" not in n.model.variables:
+        return 0.0
+    su = n.model["Generator-start_up"].solution
+    cost = n.generators.loc[su.coords["name"].values, "start_up_cost"].values
+    return float((su.values * cost[None, :]).sum() * weights)
+
+
 def _holding_cost(n, s, weights) -> float:
     """Cost of the reserve and response held over the solved snapshots, GBP (weighted to the year)."""
     tot = 0.0
@@ -239,6 +286,7 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     hours = np.arange(model.H) if hours is None else np.asarray(hours)
     w = model.H / len(hours)
     units = [u for u in units if u.active(year)]
+    flex = bool(getattr(model, "inflexibility", False))      # unit commitment and inertia (README item 57)
     n = pypsa.Network()
     n.set_snapshots(pd.RangeIndex(len(hours)))
     # objective and generator energy scale with the sampling weight; storage steps one hour per snapshot
@@ -257,8 +305,13 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
         else:
             u = Unit(tech, mw, online, year, eff, av)
             mc = model.srmc(tech, year, efficiency=eff)
+            uc = {}
+            if flex and (tech in INFLEXIBILITY["min_stable"] or tech in INFLEXIBILITY["start_cost"]):
+                # README item 57: the same minimum stable output and start costs as the agents' market
+                uc = dict(committable=True, p_min_pu=INFLEXIBILITY["min_stable"].get(tech, 0.0),
+                          start_up_cost=INFLEXIBILITY["start_cost"].get(tech, 0.0) * mw)
             n.add("Generator", name, bus="GB", carrier=tech, p_nom=mw, p_max_pu=_avail(model, u, hours),
-                  marginal_cost=mc)
+                  marginal_cost=mc, **uc)
         info[name] = (tech, eff)
     trade = {}
     for name, p_nom, price, sign in _trade_and_h2(model, year, hours):
@@ -270,8 +323,15 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         rs = reserve_settings(model)
+
+        def extra(n_, s_):
+            if rs:
+                _add_reserve(n_, rs)
+            if flex:
+                _add_inertia(n_, model, year)
         status, cond = n.optimize(solver_name="highs", solver_options=HIGHS_OPTIONS, progress=False,
-                                  extra_functionality=(lambda n_, s_: _add_reserve(n_, rs)) if rs else None)
+                                  extra_functionality=extra if (rs or flex) else None,
+                                  linearized_unit_commitment=flex)
     if status != "ok":
         raise RuntimeError(f"evaluator dispatch failed in {year}: {status} {cond}")
     short = _shortfall_mwh(n, w) if rs else 0.0
@@ -304,6 +364,7 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     # reserve not held is costed with unserved energy (it is a reliability shortfall)
     c["unserved"] = shed * model.policy.voll + (short * rs["shortfall_cost"] if rs else 0.0)
     c["fuel"] += _holding_cost(n, rs, w) if rs else 0.0     # holding reserve, as in the agents' market
+    c["fuel"] += _start_cost(n, w) if flex else 0.0         # starts (README item 57)
     return {"costs": c, "gen": gen, "unserved_mwh": shed, "emissions_t": em, "reserve_shortfall_mwh": short}
 
 
