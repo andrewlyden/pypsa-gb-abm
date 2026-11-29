@@ -20,7 +20,14 @@ linked to [PyPSA-GB](https://github.com/andrewlyden/PyPSA-GB), with heat, gas, E
 * [Architecture, agents, annual loop, extension hooks](model_design.md)
 * [Assumptions & limitations](assumptions.md)
 
-## 3. Optimal versus emergent
+## 3. The question: the mix of planning and markets
+GB mixes central decisions (CfD volumes, the Capacity Market target, network and spatial plans, hydrogen
+allocation) with market ones (investment, dispatch, trading, household heating). The project asks how the
+split of each decision between central bodies and market actors, within and across electricity, heat and
+hydrogen, shapes cost, bills, emissions, security of supply and who bears risk:
+[research question](research_question.md). [Self-dispatch](self_dispatch.md) is the first row moved.
+
+### Optimal versus emergent (the gap to the all-central corner)
 How far the system the agents build is from the least-cost plan, where the gap comes from, and which
 market designs close it: [the gap](gap.md). On the current model (illustrative) the baseline costs about
 £83bn (20 %) more than the optimum over 2025–54, mostly in what is built. The government now buys the FES

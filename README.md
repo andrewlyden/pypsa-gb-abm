@@ -7,6 +7,16 @@ least-cost plan for the same system. It is linked to [PyPSA-GB](https://github.c
 for the zonal network and for market rules and data, and has **multi-energy coupling** to heat
 (household heat-pump agents), gas networks, EVs and hydrogen.
 
+**Research question** ([docs/research_question.md](docs/research_question.md)): *in GB's mix of planning
+and markets across electricity, heat and hydrogen, how does the split of each decision between central
+bodies and market actors, within and across energy vectors, shape cost, bills, emissions, security of
+supply and who bears risk, and which split works best?* GB is neither planned nor a market: the
+government sets CfD volumes from a pathway, NESO sets the Capacity Market target and plans the network
+and (from 2026) siting, and firms invest, bid, self-dispatch and trade. Every one of those choices is an
+agent decision here, so each can be moved between central and market by changing that agent's rule: in
+effect, the market arrangements reviewed in REMA together with the planning side. The least-cost plan
+(the all-central corner) is one reference point; the gap to it is one of five metrics.
+
 > ⚠️ Research prototype. The operating model is calibrated on 2025 and checked on 2021–2024; the first
 > auctions and the 2030–2050 fleet are compared with the auctions held and with published pathways, and
 > nothing is fitted to them ([how parameters are set and checked](docs/calibration.md)). Numbers are not
@@ -16,7 +26,8 @@ for the zonal network and for market rules and data, and has **multi-energy coup
   [assumptions & limitations](docs/assumptions.md)
 * Evidence: [calibration and checks](docs/calibration.md) · [parameter register](docs/parameters.md) ·
   [data register and licences](docs/data.md)
-* Optimal vs emergent: [the gap](docs/gap.md) · [roadmap: what the model is missing](docs/roadmap.md)
+* Question: [the mix of planning and markets](docs/research_question.md) · [the gap to the all-central
+  corner](docs/gap.md) · [self-dispatch](docs/self_dispatch.md) · [roadmap: what the model is missing](docs/roadmap.md)
 * Reviews: [foundations review](docs/review_2026-11_foundations.md) (how the model compares with other
   approaches; a table at its top says what was done about each finding) · [code review](docs/review_2026-11.md)
 * Research: [literature review](docs/research/literature_review.md) ·
@@ -264,7 +275,15 @@ The central gas path includes the 2026 spike (£55/MWh_th in 2026, £63 in 2027,
 
 **Next (priority order)**
 
-The project's focus is the gap between the optimal and the emergent system ([docs/gap.md](docs/gap.md)):
+**Since 29 Nov 2026 the work is ordered by the research question** ([docs/research_question.md](docs/research_question.md)):
+(1) finish self-dispatch and Phase A; (2) foundations: a metrics table for every run (items 13, 40), the
+planner held to the same target (10a), convergence below 3 % (7, 42); (3) the rows of the planning and
+markets matrix as agent rules: risk (37), what is built and firm capacity (2, 5, 6, 22), where and the
+network (Phase B); (4) multi-energy: the planner with heat and hydrogen (14, 15), a hydrogen market with
+allocation rounds as a government rule, siloed or joint planning across vectors; (5) the matrix
+experiments (20–22). The item list below keeps its numbers.
+
+Before that, the project's focus was the gap between the optimal and the emergent system ([docs/gap.md](docs/gap.md)):
 how large it is, where it comes from, and which market designs and plans close it. The first measurement
 showed that the model cannot yet say where the gap comes from, because the CfD volume, the Capacity
 Market target and the carbon price are fixed parameters rather than decisions anyone makes. The roadmap
@@ -653,6 +672,15 @@ years and from ETYS capability by FES pathway in future years. It runs every hou
 their whole strike (PyPSA-GB's convention). 2025: £1.1bn against NESO's £1.29bn excluding premia.
 Study and status: [docs/network_study.md](docs/network_study.md). Next: interconnector counter-trading,
 and the premia (the maintainer's decision).
+
+62. **Self-dispatch** (in progress on `roadmap/self-dispatch`, 29 Nov 2026; [docs/self_dispatch.md](docs/self_dispatch.md)).
+    GB firms self-commit and self-schedule; the day-ahead stage was a pool. *Stage 1 done:* each firm
+    commits its thermal plant on its own day-ahead price forecast (error from GB forecasting studies) and
+    trades the residual on the exchange at a margin (decision `exchange_policy`); `dispatch: "central"`
+    keeps the pool. Back-cast 2021–2025: +2.0–2.6 % on the year's system cost (US evidence 0.5–4 %).
+    *Next:* stage 2, NIV-chasing traders in balancing (Cary and Morstyn 2026), with the intraday share of
+    forecast error re-set on 2025 Elexon imbalance volume; stage 3, vertical integration and the
+    suppliers' long bias.
 
 61. ✅ (coarse) **Interconnector capacity markets.** Built as a first version: one
     `InterconnectorTrader` agent per explicitly allocated link (FR, BE, NL, DK1, DE) with the decision
