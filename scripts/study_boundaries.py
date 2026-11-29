@@ -232,10 +232,13 @@ FUTURE = {"full 20 zones": None,
           "+ B7": ["B2", "B4", "B6", "B7"],
           "+ B7 + B8": ["B2", "B4", "B6", "B7", "B8"],
           "+ B7 + B8 + EC5": ["B2", "B4", "B6", "B7", "B8", "EC5"],
-          "+ B5 + B7 + B8 + EC5": ["B2", "B4", "B5", "B6", "B7", "B8", "EC5"]}
+          "+ B5 + B7 + B8 + EC5": ["B2", "B4", "B5", "B6", "B7", "B8", "EC5"],
+          "B2+B4+B5+B6+B7 (6 zones)": ["B2", "B4", "B5", "B6", "B7"],
+          "Scottish links exact, England copperplate": "scot",
+          "English links exact, Scotland copperplate": "eng"}
 
 
-def future(years):
+def future(years, only=None):
     """Redispatch the baseline agents' fleet in future years: the full 20-zone network against networks
     reduced to a few ETYS boundaries (every other link unconstrained; each boundary limited to the
     available capacity of the links crossing it). Samples one week a month (the redispatch is per hour)."""
@@ -266,7 +269,10 @@ def future(years):
         hrs_all = np.concatenate([np.arange(d * 24, d * 24 + 168) for d in range(0, 365 - 7, 30)])[:12 * 168]
         hrs_all = hrs_all[hrs_all < H]
         for label, groups in FUTURE.items():
+            if only and label not in only:
+                continue
             cost = down = 0.0
+            link_stats = {}
             for k in range(0, len(hrs_all), 168):
                 hrs = hrs_all[k:k + 168]
                 sched = res["disp"][np.ix_(hrs, cols)]
@@ -277,7 +283,14 @@ def future(years):
                 lpu = m.data.link_availability(y, links, hrs)
                 lk = links.copy()
                 bnds = []
-                if groups is not None:
+                if isinstance(groups, str):        # keep one half of the network exact, relax the other
+                    scot = set(SCOT)
+                    for _, l in lk.iterrows():
+                        inside = (l.bus0 in scot or l.bus1 in scot) if groups == "scot" else not (l.bus0 in scot and l.bus1 in scot)
+                        if not inside:
+                            lpu[l["name"]] = 1.0
+                            lk.loc[lk.name == l["name"], "p_nom"] = l.p_nom * 20.0
+                elif groups is not None:
                     for g in groups:
                         side = ETYS[g] if ETYS[g] != "SE" else [z for z in zones if z not in ("Z14", "Z15")]
                         s = set(side)
@@ -292,12 +305,110 @@ def future(years):
                                         offers, bids, lk, lpu, injection=inj, boundaries=bnds or None)
                 cost += float(out["cost_h"].sum())
                 down += float(out["down"].sum())
+                if groups is None:                 # full network: which links bind, and their congestion rent
+                    zp = out["zonal_price"]
+                    li = lk.set_index("name")
+                    for c in out["flows"].columns:
+                        f = out["flows"][c].values
+                        cap_h = li.loc[c, "p_nom"] * np.asarray(lpu[c])
+                        rent = np.abs(f * (zp[li.loc[c, "bus1"]].values - zp[li.loc[c, "bus0"]].values))
+                        st = link_stats.setdefault(c, [0, 0.0, li.loc[c, "bus0"], li.loc[c, "bus1"]])
+                        st[0] += int((np.abs(f) >= 0.97 * cap_h).sum())
+                        st[1] += float(rent.sum())
             scale = H / len(hrs_all)
+            if link_stats:
+                ls = pd.DataFrame([dict(year=y, link=c, bus0=v[2], bus1=v[3], at_limit=round(v[0] / len(hrs_all), 3),
+                                        rent_bn=round(v[1] * scale / 1e9, 3)) for c, v in link_stats.items()])
+                ls = ls.sort_values("rent_bn", ascending=False)
+                f2 = ROOT / "results" / "study_boundaries_links.csv"
+                old = pd.read_csv(f2) if f2.exists() else pd.DataFrame()
+                pd.concat([old[old.year != y] if len(old) else old, ls], ignore_index=True).to_csv(f2, index=False)
+                print(ls.head(12).to_string(), flush=True)
             row = dict(year=y, config=label, cost_bn=round(cost * scale / 1e9, 3), turn_down_twh=round(down * scale / 1e6, 2))
             rows.append(row)
             print(row, flush=True)
     out = pd.DataFrame(rows)
-    out.to_csv(ROOT / "results" / "study_boundaries_future.csv", index=False)
+    f = ROOT / "results" / "study_boundaries_future.csv"
+    if only and f.exists():
+        old = pd.read_csv(f)
+        out = pd.concat([old[~(old.config.isin(out.config) & old.year.isin(out.year))], out], ignore_index=True)
+    out.to_csv(f, index=False)
+    print(out.to_string())
+
+
+# ------------------------------------------------------------------ step 4: pricing of balancing actions
+THERMAL = ("ccgt", "ocgt", "biomass", "gas_ccs", "coal", "h2_turbine")
+PRICING = {
+    "model conventions": {},
+    "CfD bid = whole strike": {"cfd_strike": True},
+    "+ thermal offers +10 %": {"cfd_strike": True, "offer_markup": 0.10},
+    "+ thermal bids return 90 % of fuel": {"cfd_strike": True, "offer_markup": 0.10, "bid_discount": 0.10},
+}
+
+
+def pricing(year, groups=("NKILGRMO", "SSE_SP2", "SSEN_S", "SCOTEX", "HARSPNBLY", "SSHARN3")):
+    """Redispatch the year (NESO limits on the given groups) under balancing price conventions taken
+    from PyPSA-GB (scripts/market/cfd_bm_bids.py, market_utils._compute_component_prices;
+    config/defaults/base/market/balancing.yaml): CfD units bid their whole strike to be turned down (2024
+    BM acceptances on CfD wind averaged GBP 64.6/MWh, near strike); thermal offers at cost x 1.10 and bids
+    returning 90 % of the fuel saved."""
+    from ukabm import network as netmod
+    m, res, plants = market(year)
+    H = m.H
+    idx = pd.Timestamp(f"{year}-01-01") + pd.to_timedelta(np.arange(H), unit="h")
+    neso = pd.read_csv(ROOT / "data" / "outturn" / "neso_da_constraint_limits.csv", parse_dates=["hour"], index_col="hour")
+    cols = [j for j, b in enumerate(res["blocks"]) if b.key > 0]
+    blocks = [res["blocks"][j] for j in cols]
+    pmap = {p.pid: p for p in plants}
+    tech = np.array([pmap[b.key].tech for b in blocks])
+    is_cfd = np.array([pmap[b.key].scheme(year) == "cfd" and pmap[b.key].tech in ("wind_onshore", "wind_offshore", "solar")
+                       for b in blocks])
+    strike = np.array([float(pmap[b.key].strike or 0.0) for b in blocks])
+    bc = lambda v: np.broadcast_to(v, (H,))
+    zones = list(m.data.buses["name"])
+    links = m.data.links_for_year(year)
+    bnds = [_boundary(g, neso, idx, zones) for g in groups]
+    cross = set()
+    for _, side, _ in bnds:
+        s = set(side)
+        cross |= {l["name"] for _, l in links.iterrows() if (l.bus0 in s) != (l.bus1 in s)}
+    target = pd.read_csv(ROOT / "data" / "outturn" / "neso_thermal_constraints.csv", index_col="year").loc[year]
+    rows = []
+    th = np.isin(tech, THERMAL)
+    for label, opt in PRICING.items():
+        cost = down = 0.0
+        for mo in range(12):
+            hrs = np.flatnonzero(idx.month == mo + 1)
+            sched = res["disp"][np.ix_(hrs, cols)]
+            avail = np.stack([bc(b.avail)[hrs] for b in blocks], 1)
+            offers = np.stack([bc(b.price)[hrs] for b in blocks], 1)
+            bids = m.bm_bids(plants, blocks, res["price"][hrs], year)
+            if opt.get("cfd_strike"):          # paid the whole strike per MWh turned down, while the contract pays
+                pr = np.asarray(res["price"][hrs])[:, None]
+                bids[:, is_cfd] = np.where(pr >= 0, -strike[None, is_cfd], 0.0)
+            if opt.get("offer_markup"):
+                offers[:, th] = offers[:, th] * (1 + opt["offer_markup"])
+            if opt.get("bid_discount"):
+                bids[:, th] = bids[:, th] * (1 - opt["bid_discount"])
+            offers = np.maximum(offers, bids)
+            lpu = m.data.link_availability(year, links, hrs)
+            lk = links.copy()
+            for name in cross:
+                lpu[name] = 1.0
+                lk.loc[lk.name == name, "p_nom"] = lk.loc[lk.name == name, "p_nom"] / 0.6
+            inj = m.interconnector_injection(year, res, hrs)
+            out = netmod.redispatch(m.data, plants, blocks, (res["demand"] - res["export"])[hrs], sched, avail,
+                                    offers, bids, lk, lpu, injection=inj,
+                                    boundaries=[(n_, side, lim[hrs]) for n_, side, lim in bnds])
+            cost += float(out["cost_h"].sum())
+            down += float(out["down"].sum())
+        row = dict(pricing=label, cost_bn=round(cost / 1e9, 3), turn_down_twh=round(down / 1e6, 2),
+                   neso_cost_bn=round(float(target.thermal_cost_bn), 3),
+                   neso_cost_excl_premia_bn=1.29 if year == 2025 else None)
+        rows.append(row)
+        print(row, flush=True)
+    out = pd.DataFrame(rows)
+    out.to_csv(ROOT / "results" / f"study_boundaries_pricing_{year}.csv", index=False)
     print(out.to_string())
 
 
@@ -305,7 +416,10 @@ if __name__ == "__main__":
     step, year = sys.argv[1], int(sys.argv[2])
     if step == "configs":
         configs(year, only=sys.argv[3:] or None)
+    elif step == "pricing":
+        pricing(year)
     elif step == "future":
-        future([year] + [int(a) for a in sys.argv[3:]])
+        ys = [year] + [int(a) for a in sys.argv[3:] if a.isdigit()]
+        future(ys, only=[a for a in sys.argv[3:] if not a.isdigit()] or None)
     else:
         {"sides": sides}[step](year)

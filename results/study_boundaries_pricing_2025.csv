@@ -1,0 +1,5 @@
+pricing,cost_bn,turn_down_twh,neso_cost_bn,neso_cost_excl_premia_bn
+model conventions,1.021,13.93,1.831,1.29
+CfD bid = whole strike,1.205,13.93,1.831,1.29
++ thermal offers +10 %,1.302,10.43,1.831,1.29
++ thermal bids return 90 % of fuel,1.308,10.42,1.831,1.29

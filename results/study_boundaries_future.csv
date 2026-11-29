@@ -1,0 +1,25 @@
+year,config,cost_bn,turn_down_twh
+2030,full 20 zones,1.24,15.72
+2030,B2+B4+B6 (4 zones),1.108,14.57
+2030,+ B7,1.109,14.57
+2030,+ B7 + B8,1.109,14.57
+2030,+ B7 + B8 + EC5,1.109,14.57
+2030,+ B5 + B7 + B8 + EC5,1.239,15.69
+2035,full 20 zones,4.187,61.82
+2035,B2+B4+B6 (4 zones),2.134,50.52
+2035,+ B7,2.781,55.4
+2035,+ B7 + B8,2.781,55.42
+2035,+ B7 + B8 + EC5,2.781,55.42
+2035,+ B5 + B7 + B8 + EC5,3.423,60.45
+2040,full 20 zones,10.043,96.48
+2040,B2+B4+B6 (4 zones),6.879,77.47
+2040,+ B7,7.753,84.82
+2040,+ B7 + B8,7.753,84.83
+2040,+ B7 + B8 + EC5,7.753,84.83
+2040,+ B5 + B7 + B8 + EC5,8.65,90.28
+2035,B2+B4+B5+B6+B7 (6 zones),3.423,60.46
+2035,"Scottish links exact, England copperplate",3.201,59.27
+2035,"English links exact, Scotland copperplate",3.22,54.93
+2040,B2+B4+B5+B6+B7 (6 zones),8.65,90.28
+2040,"Scottish links exact, England copperplate",8.314,87.68
+2040,"English links exact, Scotland copperplate",8.621,90.27
