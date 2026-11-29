@@ -101,37 +101,86 @@ def residual_acceptance(Ps, cum, own_now, vol, need, p, side):
     return np.clip(np.asarray(need, dtype=float)[:, None] - ahead, 0.0, vol[:, None])
 
 
-def pay_as_bid_markup(cost, p, accepted, grid) -> float:
-    """The markup that maximises sum_h |price - cost| x accepted MW (a pay-as-bid profit)."""
-    profit = (np.abs(p - np.asarray(cost, dtype=float)[:, None]) * accepted).sum(0)
-    return float(np.asarray(grid)[int(np.argmax(profit))])
+def pay_as_bid_markup(cost, p, accepted, grid, per_hour: bool = False, block: int = 1):
+    """The markup that maximises the pay-as-bid profit |price - cost| x accepted MW: summed over the hours
+    (one markup for the year) or, *per_hour*, an array with one markup per hour; with *block* > 1 the markup is
+    held for blocks of that many hours (block 24: one markup a day, as GB CCGTs reprice a few times a day)."""
+    profit = np.abs(p - np.asarray(cost, dtype=float)[:, None]) * accepted
+    g = np.asarray(grid, dtype=float)
+    if per_hour:
+        if block <= 1:
+            return g[np.argmax(profit, axis=1)]
+        H = profit.shape[0]
+        idx = np.arange(H) // block
+        sums = np.zeros((idx[-1] + 1, profit.shape[1]))
+        np.add.at(sums, idx, profit)
+        return g[np.argmax(sums, axis=1)][idx]
+    return float(g[int(np.argmax(profit.sum(0)))])
 
 
-def equilibrium(groups, fixed_P, fixed_Q, need, side, decide, rounds=12, damping=0.5, tol=0.01):
+# standard normal quantiles at 10, 30, 50, 70 and 90 % (equal-weight scenarios of the forecast error)
+_Z = np.array([-1.2816, -0.5244, 0.0, 0.5244, 1.2816])
+
+
+def need_scenarios(need) -> np.ndarray:
+    """What a group can forecast of the hour's need at gate closure, as scenarios [H, S]: persistence around the
+    mean, mu + rho x (last hour's need - mu), with rho the need's lag-1 autocorrelation (clipped to [0, 1]), and
+    the residual uncertainty sqrt(1 - rho^2) x sd(need) spread over five equal-weight quantiles; clipped at 0."""
+    x = np.asarray(need, dtype=float)
+    if len(x) < 3 or float(np.std(x)) <= 1e-9:
+        return x[:, None].copy()
+    mu, sd = float(np.mean(x)), float(np.std(x))
+    rho = float(np.clip(np.corrcoef(x[:-1], x[1:])[0, 1], 0.0, 1.0)) if np.std(x[:-1]) > 0 else 0.0
+    mean = np.concatenate([[mu], mu + rho * (x[:-1] - mu)])
+    return np.clip(mean[:, None] + np.sqrt(max(1.0 - rho ** 2, 0.0)) * sd * _Z[None, :], 0.0, None)
+
+
+def price_at(cost, markup, side, mode):
+    """The group's price at *markup* (scalar or per hour)."""
+    c = np.asarray(cost, dtype=float)
+    mk = np.asarray(markup, dtype=float)
+    if side == "offer":
+        return c * (1 + mk) if mode == "share" else c + mk
+    return c * (1 - mk) if mode == "share" else c - mk
+
+
+def equilibrium(groups, fixed_P, fixed_Q, need, side, decide, rounds=12, damping=0.5, tol=0.01, per_hour=False):
     """Pay-as-bid equilibrium of the strategic *groups* in one direction (``side`` "offer" or "bid").
 
     groups: dicts with ``cost``, ``vol`` ([H]), ``mode`` ("share" or "abs"), ``grid``; fixed_P, fixed_Q
     ([H, K] or None): the non-strategic blocks; need: [H] MW needed this way; decide(k, group, prices,
     accepted) -> markup: the group's decision maker. Every round each group sees its residual demand at the
     others' current prices; all move a share *damping* of the way to their decisions. Stops when no markup
-    moves by more than *tol* of its grid's range. Returns (markups, rounds)."""
+    moves by more than *tol* of its grid's range.
+
+    One markup per group for the year by default. *per_hour*: a markup for each hour, chosen against the
+    acceptance the group can expect at gate closure, over the scenarios of the need it can forecast
+    (``need_scenarios``), not the need itself. Returns (markups: [n] or [n, H], rounds)."""
     H = len(need)
     n = len(groups)
-    m = np.zeros(n)
+    m = np.zeros((n, H)) if per_hour else np.zeros(n)
     if n == 0:
         return m, 0
     vols = [np.broadcast_to(np.asarray(g["vol"], dtype=float), (H,)) for g in groups]
     cands = [candidate_prices(g["cost"], g["grid"], side, g["mode"]) for g in groups]
     rng = np.array([max(float(np.max(g["grid"])), 1e-9) for g in groups])
+    scen = need_scenarios(need) if per_hour else None
     for it in range(1, rounds + 1):
-        now = [candidate_prices(g["cost"], [m[k]], side, g["mode"])[:, 0] for k, g in enumerate(groups)]
+        now = [np.broadcast_to(price_at(g["cost"], m[k], side, g["mode"]), (H,)) for k, g in enumerate(groups)]
         P = np.column_stack(([fixed_P] if fixed_P is not None else []) + now)
         Q = np.column_stack(([fixed_Q] if fixed_Q is not None else []) + vols)
         Ps, cum = stack(P if side == "offer" else -P, Q)
-        dec = np.array([decide(k, g, cands[k], residual_acceptance(Ps, cum, now[k], vols[k], need, cands[k], side))
-                        for k, g in enumerate(groups)])
+        dec = []
+        for k, g in enumerate(groups):
+            if per_hour:   # expected acceptance over the scenarios of the need
+                acc = np.mean([residual_acceptance(Ps, cum, now[k], vols[k], scen[:, s], cands[k], side)
+                               for s in range(scen.shape[1])], axis=0)
+            else:
+                acc = residual_acceptance(Ps, cum, now[k], vols[k], need, cands[k], side)
+            dec.append(decide(k, g, cands[k], acc))
+        dec = np.array(dec, dtype=float).reshape(m.shape)
         new = m + damping * (dec - m)
-        moved = np.max(np.abs(new - m) / rng)
+        moved = float(np.max(np.abs(new - m) / (rng[:, None] if per_hour else rng)))
         m = new
         if moved < tol:
             return m, it

@@ -1132,11 +1132,15 @@ class GBMarketModel(ModelBase):
                 groups.append(dict(cost=cost, vol=v, mode="abs" if sto else "share",
                                    grid=np.linspace(0, 100, 26) if sto else np.linspace(0, 1.0, 26)))
 
+            period_m = self.scenario.get("bm_markup_period", "day")
+            per_hour = period_m in ("hour", "day")
+
             def decide(k, g, prices, accepted, side=side):
                 owner, tech = keys[k]
-                market = dict(side=side, mode=g["mode"], grid=g["grid"], cost=g["cost"], prices=prices, accepted=accepted)
+                market = dict(side=side, mode=g["mode"], grid=g["grid"], cost=g["cost"], prices=prices, accepted=accepted,
+                              period=period_m)
                 return owner.bm_markup(tech, year, market)
-            m, _ = equilibrium(groups, fP, fQ, need, side, decide)
+            m, _ = equilibrium(groups, fP, fQ, need, side, decide, per_hour=per_hour)
             new = list(blocks)
             sto_mk = {}
             for (owner, tech), mk, g in zip(keys, m, groups):
@@ -1151,7 +1155,9 @@ class GBMarketModel(ModelBase):
                 b = blocks[k]
                 new[k] = Block(b.key, np.asarray(b.price, dtype=float) + (mk if side == "offer" else -mk), b.avail)
             self._bm_markups = getattr(self, "_bm_markups", {})
-            self._bm_markups[(year, side)] = {f"{o.name}/{t}": float(x) for (o, t), x in zip(keys, m)}
+            self._bm_markups[(year, side)] = {f"{o.name}/{t}": float(np.median(x)) for (o, t), x in zip(keys, m)}
+            self.__dict__.setdefault("_bm_markups_h", {})[(year, side)] = {f"{o.name}/{t}": np.asarray(x)
+                                                                           for (o, t), x in zip(keys, m)}
             out.append(new)
         return out[0], out[1]
 
@@ -2710,7 +2716,7 @@ class GBMarketModel(ModelBase):
         thermal = ("ccgt", "ocgt", "gas_ccs", "h2_turbine", "coal", "biomass")
         zone = [(zmap or {}).get(pmap[b.key].zone, pmap[b.key].zone) for b in blocks]
         offers, bids = offers.copy(), bids.copy()
-        log_mk = {}
+        log_mk, log_h = {}, {}
         # the largest markup considered (a share of cost on thermal offers, GBP/MWh otherwise): a pivotal unit has
         # no competitive limit, so this stands in for regulation until Ofgem's licence conditions are modelled
         cap_s, cap_a = self.scenario.get("constraint_markup_cap", (1.5, 150.0))
@@ -2746,21 +2752,27 @@ class GBMarketModel(ModelBase):
                                        grid=np.linspace(0, cap_s, 31) if share else np.linspace(0, cap_a, 31)))
                 fP = price_all[:, fixed] if fixed else None
                 fQ = vol_all[:, fixed] if fixed else None
+                v_by = {key: g["vol"] for key, g in zip(keys, groups)}
 
-                def decide(k, g, prices, accepted, side=side, keys=keys):
+                period_m = self.scenario.get("bm_markup_period", "day")
+                per_hour = period_m in ("hour", "day")
+
+                def decide(k, g, prices, accepted, side=side, keys=keys, per_hour=per_hour):
                     owner, tech = keys[k]
                     market = dict(side=side, mode=g["mode"], grid=g["grid"], cost=g["cost"], prices=prices,
-                                  accepted=accepted)
+                                  accepted=accepted, period=period_m)
                     return owner.bm_markup(tech, y, market)
-                m, _ = equilibrium(groups, fP, fQ, need, side, decide)
+                m, _ = equilibrium(groups, fP, fQ, need, side, decide, per_hour=per_hour)
                 for (owner, tech), mk, g in zip(keys, m, groups):
                     for j in members[(owner, tech)]:
                         if side == "offer":
                             offers[:, j] = offers[:, j] * (1 + mk) if g["mode"] == "share" else offers[:, j] + mk
                         else:
                             bids[:, j] = bids[:, j] - mk
-                    log_mk[f"{z}/{side}/{owner.name}/{tech}"] = float(mk)
+                    log_mk[f"{z}/{side}/{owner.name}/{tech}"] = float(np.median(mk))
+                    log_h[f"{z}/{side}/{owner.name}/{tech}"] = (np.asarray(mk), need.copy(), v_by.get((owner, tech)))
         self._constraint_markups = log_mk
+        self._constraint_markups_h = log_h      # per group: (markup by hour, zone need by hour, group volume by hour)
         return np.maximum(offers, bids), bids
 
     def network_boundaries(self, y, links, hours):

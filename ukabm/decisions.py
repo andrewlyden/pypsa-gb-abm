@@ -168,11 +168,15 @@ class RuleBased(DecisionMaker):
         return {"threshold": obs.srmc if obs.srmc is not None else 12.0, "share": 1.0}
 
     def bm_markup(self, obs):
-        # pay-as-bid: an accepted offer is paid as offered, so choose the markup with the most profit,
-        # sum over hours of (price - cost) x the MW NESO would accept at that price
+        # pay-as-bid: an accepted offer is paid as offered, so choose the markup with the most profit, (price -
+        # cost) x the MW NESO would accept at that price: hour by hour against the acceptance expected at gate
+        # closure (bm_market["period"] "hour", bid-offer prices are set per settlement period), or one markup
+        # summed over the year ("year")
         from .bm_equilibrium import pay_as_bid_markup
         b = obs.bm_market
-        return pay_as_bid_markup(b["cost"], b["prices"], b["accepted"], b["grid"])
+        period = b.get("period")
+        return pay_as_bid_markup(b["cost"], b["prices"], b["accepted"], b["grid"], per_hour=period in ("hour", "day"),
+                                 block=24 if period == "day" else 1)
 
     def niv_policy(self, obs):
         # the measured response of balancing positions to the expected imbalance price (config.NIV_TRADING)

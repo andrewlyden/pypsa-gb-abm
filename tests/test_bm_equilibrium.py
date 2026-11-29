@@ -46,3 +46,56 @@ def test_bid_side_markups_are_discounts():
                        np.full((H, 1), 20.0), np.full((H, 1), 1000.0), need, "bid", _decide)
     # a monopoly bidder pays as little as it can while still being taken ahead of the 20 bids: discount up to 30
     assert 25.0 <= m[0] <= 30.0
+
+
+# ------------------------------------------------------------------ per-period markups (bm_markup_period "hour")
+def test_need_forecast_is_persistence_with_residual_spread():
+    from ukabm.bm_equilibrium import need_scenarios
+    rng = np.random.default_rng(1)
+    x = np.zeros(2000)
+    for h in range(1, 2000):
+        x[h] = 0.9 * x[h - 1] + rng.normal(0, 50)
+    need = np.clip(300 + x, 0, None)
+    sc = need_scenarios(need)
+    assert sc.shape == (2000, 5) and (sc >= 0).all()
+    mid = sc[1:, 2]                                  # the median scenario follows last hour's need
+    assert np.corrcoef(mid, need[:-1])[0, 1] > 0.99
+    spread = sc[:, 4] - sc[:, 0]
+    assert 0 < np.median(spread) < 2.6 * need.std()
+
+
+def test_group_marks_up_more_in_hours_it_is_pivotal():
+    """Hours in which the zone needs more than the rivals have (and the forecast sees it coming) carry higher
+    markups than slack hours."""
+    H = 240
+    tight = (np.arange(H) // 24) % 2 == 0              # alternate days: tight, slack (persistent within a day)
+    need = np.where(tight, 180.0, 40.0)
+    groups = [dict(cost=np.full(H, 40.0), vol=np.full(H, 100.0), mode="share", grid=np.linspace(0, 0.6, 31))
+              for _ in range(2)]
+    dec = lambda k, g, p, acc: pay_as_bid_markup(g["cost"], p, acc, g["grid"], per_hour=True)
+    m, _ = equilibrium(groups, np.full((H, 1), 60.0), np.full((H, 1), 1000.0), need, "offer", dec, per_hour=True)
+    assert m.shape == (2, H)
+    assert m[:, tight].mean() > m[:, ~tight].mean() + 0.1
+    # one markup for the year: the old behaviour, a single number per group
+    m1, _ = equilibrium(groups, np.full((H, 1), 60.0), np.full((H, 1), 1000.0), need, "offer", _decide)
+    assert np.ndim(m1) == 1 and len(m1) == 2
+
+
+def test_bm_markup_accepts_one_value_per_hour():
+    from ukabm.observations import Observation, validate
+    obs = Observation(kind="bm_markup", traits=None, market=None)
+    assert len(validate("bm_markup", np.array([0.1, 0.2, 0.0]), obs)) == 3
+    with pytest.raises(ValueError):
+        validate("bm_markup", np.array([0.1, -0.2]), obs)
+
+
+def test_daily_markup_is_one_price_per_day():
+    """Block 24: one markup a day (GB CCGTs reprice a few times a day, not every period; Elexon BOD 2025)."""
+    H, grid = 48, np.linspace(0, 1, 11)
+    cost = np.full(H, 40.0)
+    p = cost[:, None] * (1 + grid[None, :])
+    acc = np.ones((H, len(grid)))
+    acc[:24, 6:] = 0.0                 # day 1: accepted only up to a markup of 0.5
+    m = pay_as_bid_markup(cost, p, acc, grid, per_hour=True, block=24)
+    assert m.shape == (H,) and len(set(m[:24])) == 1 and len(set(m[24:])) == 1
+    assert m[0] == 0.5 and m[24] == 1.0
