@@ -77,11 +77,12 @@ class PlantView:
     cfd_paid_negative: bool = False
     ppa_price: float = 0.0             # fixed-price pay-as-produced PPA (README item 59), GBP/MWh
     ppa_end: int = 0
+    cfd_start: int = 0                 # first year the CfD pays (0: from the start)
 
     def scheme(self, year):
         """The support that pays the plant in *year*: "ro", "cfd" or None (as Plant.scheme)."""
         from .agents import support_scheme
-        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year)
+        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year, self.cfd_start)
 
     @classmethod
     def of(cls, p, with_history: bool = True) -> "PlantView":
@@ -90,7 +91,8 @@ class PlantView:
                    tuple(p.history) if with_history else (), tuple(p.energy_history) if with_history else (),
                    getattr(p, "cfd_paid_negative", False),
                    float(p.ppa_price or 0.0) if getattr(p, "ppa_buyer", "") else 0.0,
-                   int(p.ppa_end or 0) if getattr(p, "ppa_buyer", "") else 0)
+                   int(p.ppa_end or 0) if getattr(p, "ppa_buyer", "") else 0,
+                   int(getattr(p, "cfd_start", 0) or 0))
 
 
 @dataclass(frozen=True)

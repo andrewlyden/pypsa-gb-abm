@@ -19,11 +19,11 @@ from .observations import PlantView, validate
 AgentBase = mesa.Agent
 
 
-def support_scheme(support, strike, cfd_end, ro_end, year):
+def support_scheme(support, strike, cfd_end, ro_end, year, cfd_start=0):
     """See Plant.scheme."""
     if support == "ro" and year <= ro_end:
         return "ro"
-    if year <= cfd_end and (support == "cfd" or (support == "ro" and strike > 0)):
+    if cfd_start <= year <= cfd_end and (support == "cfd" or (support == "ro" and strike > 0)):
         return "cfd"
     return None
 
@@ -59,6 +59,9 @@ class Plant:
     ppa_price: float = 0.0              # README item 59: PPA price (GBP/MWh of output), buyer and last year
     ppa_buyer: str = ""
     ppa_end: int = 0
+    # first year the CfD pays (0: from the start). A plant built before its contract starts is merchant
+    # until then (scripts/build_fleet.py: Seagreen, Moray West, Dogger Bank A in 2025)
+    cfd_start: int = 0
 
     def active(self, year):
         return self.online <= year <= self.retire
@@ -66,8 +69,9 @@ class Plant:
     def scheme(self, year):
         """The support that pays the plant in *year*: "ro", "cfd" or None. A plant on the Renewables
         Obligation that also has a strike and a CfD end year moves to that CfD when its certificates
-        end (the biomass conversions; config.BIOMASS_CFD)."""
-        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year)
+        end (the biomass conversions; config.BIOMASS_CFD). A CfD plant before its contract's first
+        year (cfd_start) is merchant: None."""
+        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year, self.cfd_start)
 
     def supported(self, year):
         """True while a CfD or the Renewables Obligation still pays the plant in *year*."""

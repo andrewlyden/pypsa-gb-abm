@@ -210,12 +210,15 @@ def test_cfd_units_bid_their_strike_by_default():
     plants = m.active(2025)
     blocks = [SimpleNamespace(key=p.pid) for p in plants]
     bids = m.bm_bids(plants, blocks, np.array([60.0, -5.0]), 2025)
-    cfd = [j for j, p in enumerate(plants) if p.support == "cfd" and p.tech.startswith("wind") and p.cfd_end >= 2025]
+    cfd = [j for j, p in enumerate(plants) if p.scheme(2025) == "cfd" and p.tech.startswith("wind")]
     assert cfd
     for j in cfd:
         p = plants[j]
         assert bids[0, j] == pytest.approx(-p.strike)
         assert bids[1, j] == pytest.approx(-p.strike if p.cfd_paid_negative else 0.0)
+    # a plant whose CfD has not started yet bids as merchant
+    later = [j for j, p in enumerate(plants) if p.support == "cfd" and p.tech.startswith("wind") and p.cfd_start > 2025]
+    assert later and all((bids[:, j] == 0.0).all() for j in later)
 
 
 def test_bm_bid_prices_by_support():
@@ -232,10 +235,12 @@ def test_bm_bid_prices_by_support():
         elif p.tech.startswith("wind") and p.support == "ro":
             # RO: the certificates lost, banding x ROC value (config.RO_BANDS), for at most 20 years
             assert np.allclose(bids[:, j], -m.policy.ro_value * RO_BANDS[p.tech] if 2025 <= p.ro_end else 0.0)
-        elif p.tech.startswith("wind") and p.support == "cfd" and p.cfd_end >= 2025:
+        elif p.tech.startswith("wind") and p.scheme(2025) == "cfd":
             assert np.allclose(bids[:, j], -(p.strike - 60.0))
+        elif p.tech.startswith("wind") and p.support == "cfd" and p.cfd_start > 2025:
+            assert np.allclose(bids[:, j], 0.0)       # contract not started: merchant (Seagreen, Moray West)
     # above the strike the CfD bid is positive: turning down saves the payback
-    cfd = [j for j, p in enumerate(plants) if p.support == "cfd" and p.tech.startswith("wind") and p.cfd_end >= 2025]
+    cfd = [j for j, p in enumerate(plants) if p.scheme(2025) == "cfd" and p.tech.startswith("wind")]
     hi = m.bm_bids(plants, blocks, np.full(4, 500.0), 2025)
     assert cfd and all(np.allclose(hi[:, j], 500.0 - plants[j].strike) and hi[0, j] > 0 for j in cfd)
 
