@@ -111,6 +111,7 @@ Detail lives in the linked docs; this page is the index of evidence.
 | Flows against the price difference after decoupling | 13.8 % (Q1 2021), 8.7 % (Q2 2021); 2–4.5 % when coupled | Guo & Newbery, EPRG 2102 | source | check for traders |
 | Flows by link, 2025 (import/export TWh) | France 22.6/0.7; NSL 9.4/0.5; Nemo 3.7/1.8; BritNed 2.9/2.5; Viking 4.8/2.2; Ireland 0.5/7.2 | Elexon FUELHH | data | check |
 | French links in GB-negative hours | still importing about 1.1 GW | Elexon FUELHH, MID | data | check |
+| Flows against the price difference, 2025 (all flowing hours; spread above £5 in brackets) | France 16.5 % (12.1); Norway 13.6 % (10.6); Belgium 27.5 % (23.2); Netherlands 30.6 % (25.5); Denmark 23.3 % (17.8). Model: 19.6 / 16.8 / 43.8 / 51.2 / 42.0 % | Elexon FUELHH, MID, ENTSO-E neighbour prices | data | check: Belgium, Netherlands, Denmark flow against price about 1.6x too often in the model (open) |
 
 ## 8. Negative prices and renewable bidding
 
@@ -140,6 +141,23 @@ Detail lives in the linked docs; this page is the index of evidence.
 |---|---|---|---|---|
 | Dynamic Reserve Setting targets the 0.997 quantile of upward reserve error | z = 2.75 | NESO | source | `RESERVE.forecast_z` |
 | Imbalance volume (NIV) standard deviation | 0.60 GW hourly (2025) | Elexon | data | `INTRADAY_ERROR_SHARE` 0.31 |
+
+## Back-cast checks after the gap hunt (29 Nov 2026; model / outturn)
+
+All fixes of 29 Nov in (`roadmap/constraint-volume`), seed 42, network stage every hour:
+
+| | 2021 | 2022 | 2023 | 2024 | 2025 |
+|---|---|---|---|---|---|
+| negative-price hours (MID; 2025 day-ahead about 190) | 0 / 33 | 7 / 66 | 63 / 214 | 110 / 248 | 212 / 244 |
+| imports (TWh) | 34.6 / 29.2 | 23.1 / 16.2 | 38.9 / 33.5 | 45.3 / 43.9 | 43.6 / 44.0 |
+| exports (TWh) | 17.6 / 4.4 | 36.0 / 20.4 | 24.2 / 10.1 | 19.0 / 10.6 | 23.3 / 14.8 |
+| mean price (£/MWh; MID) | 101 / 115 | 176 / 198 | 87 / 94 | 67 / 71 | 74 / 80 |
+| constraint cost at cost (£bn; NESO incl. premia) | 0.20 / 0.84 | 0.84 / 1.71 | 0.40 / 0.98 | 1.28 / 1.48 | 1.14 / 1.83 |
+| wind turned down (TWh; NESO all turn-down) | 1.6 / 3.3 | 4.6 / 4.7 | 3.1 / 5.1 | 10.8 / 11.0 | 9.5 / 12.5 |
+
+Open after these checks: exports too high (French exports follow from GB prices about 6 % low in 2023–25);
+Belgium, Netherlands and Denmark flow against price too often; constraint cost at cost below NESO in 2021–23
+(premia, within-day volume).
 
 ## Open questions the evidence does not yet settle
 
