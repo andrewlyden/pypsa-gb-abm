@@ -8,6 +8,31 @@ All notable changes to this project are recorded here. The format follows
 
 ### Self-dispatch (29 Nov 2026; branch `roadmap/self-dispatch`)
 
+* **Constraint actions from behaviour:** `constraint_offers` ("cost" default, "observed", "equilibrium").
+  The equilibrium is a pay-as-bid equilibrium within each network zone: each firm marks up against the
+  volume only its zone can provide. 2025: CCGT offers at 1.27 x SRMC against 1.29 measured, and constraint
+  cost £1.71bn against £1.83bn. Provisional: the model has about two thirds of the real-time constraint
+  volume. `Policy.bm_tclc` (Ofgem's TCLC as full compliance, off by default) and `constraint_markup_cap`.
+* **Stage 3:**
+  * suppliers buy their forecast plus a 55 MW long bias day-ahead and hold it to real time (Ofgem 2018);
+  * EDF, SSE, Drax and ScottishPower hedge their own supply books from their own generation, off the forward
+    market (an upper bound), with dispatch unchanged;
+  * new decision `supply_policy`; scenario keys `supplier_long_bias` and `vertical_integration`.
+* **F1 metrics table** (`ukabm/metrics.py`, `docs/metrics.md`): every run reports
+  * system cost;
+  * consumer bills (wholesale, levy, BSUoS, fixed charges, household bill);
+  * emissions;
+  * security of supply;
+  * risk (CfD output share, return cover of new build, consumer risk share across seeds).
+
+  Gap batches write `results/gap_metrics.csv`.
+* **Planner held to the agents' target** (README item 10a):
+  * `planner_target` ("none" | "emissions" | "emissions_period" | "pathway") and `planner_emissions`
+    ("realised" | "evaluated");
+  * emissions as a PyPSA CO2 GlobalConstraint, the pathway as minimum capacities;
+  * 2025–2035, seed 1: the pathway explains 43 % of the gap; against the pathway corner the investment gap
+    is about zero.
+
 * **Stage 1:** firms commit thermal plant on their own day-ahead price forecasts and trade the residual
   on the exchange (decision `exchange_policy`); scenario key `dispatch` ("self" default, "central").
 * **Stage 2:**
