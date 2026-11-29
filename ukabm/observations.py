@@ -204,7 +204,8 @@ ACTIONS = {
     # self-dispatch stage 2: an imbalance trader's position per GBP/MWh of expected spread between the
     # imbalance and day-ahead prices, its largest position, and the spread it needs before trading
     # the markup on a technology's cost of flexibility in the Balancing Mechanism (a share of the cost for
-    # thermal plant, GBP/MWh for storage), chosen against its residual demand (bm_market)
+    # thermal plant, GBP/MWh otherwise), chosen against its residual demand (bm_market): one value for the year,
+    # or an array with one value per hour (bm_market["period"] == "hour")
     "bm_markup": Continuous(0.0, 1e4),
     "niv_policy": Policy((("response_mw_per_gbp", 0.0, 1e3), ("cap_mw", 0.0, 1e4), ("trading_cost", 0.0, 1e3))),
     # (self-dispatch stage 2: offer_share and bid_share scale the offer; storage's markup and discount are
@@ -249,6 +250,11 @@ def validate(kind: str, action, obs: Observation):
         tech = action[0]
         if tech not in obs.options:
             raise ValueError(f"{kind}: {tech!r} is not one of the options {obs.options}")
+        return action
+    if np.ndim(action) > 0:          # one value per hour (e.g. bm_markup by period)
+        x = np.asarray(action, dtype=float)
+        if not np.isfinite(x).all() or (x < space.low).any() or (x > space.high).any():
+            raise ValueError(f"{kind}: values outside [{space.low}, {space.high}]")
         return action
     x = float(action)
     if not np.isfinite(x) or not space.low <= x <= space.high:
