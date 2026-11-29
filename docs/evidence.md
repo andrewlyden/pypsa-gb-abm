@@ -126,6 +126,9 @@ Detail lives in the linked docs; this page is the index of evidence.
 | CCGTs in GB-negative hours, 2025 | 2.7 GW (model 0.3) | Elexon FUELHH | data | motivated CHP must-run |
 | CHP CCGTs | Grain 1,404, VPI Immingham 1,252, Saltend 1,200, Fellside 105 MW | DUKES 5.11 (CHP flag) | source | `support: chp` |
 | Who sets GB negative prices | not found in any source | – | – | open |
+| Depth of negative prices, 2025 | MID: 488 negative half-hours, mean −£10.8, 10th percentile −£26, min −£103. Model: 212 negative hours, all at −£0.5 (merchant wind's offer less its £1 REGO); with REGO at 0 the model has 4 | Elexon MID; model | data | open: the count matches only through near-zero offers; the depth is missing (candidate: embedded benefits, untested) |
+| 2025 price decomposition (no network) | all fixes £74.2; SEM back in day-ahead +£3.3; central dispatch +£3.1; traders at £12 +£0.9; NESO actions in day-ahead 0 | model | data (model) | the 6 % shortfall against MID is SEM intraday-only and self-dispatch over-commitment |
+| Day-ahead baseload price | 2021–25: £127.5 / 211.8 / 97.3 / 75.7 / 83.9 (nominal) | data/history/annual_inputs.csv | source | comparator besides MID (MID 2025: £79.9) |
 
 ## 9. PPAs and contracts ([calibration.md](calibration.md))
 
