@@ -271,6 +271,41 @@ periods (redress: Beatrice £33.1m, SSE Foyers £9.8m, Drax pumped storage £6.1
 * `Policy.bm_tclc` is off by default: the rule is enforced after the fact and selectively, and full
   compliance is a lever. Enforcement as an expected cost needs an Ofgem agent (roadmap).
 
+### Per-period markups
+
+Bid-offer prices in the Balancing Mechanism are set for each settlement period, an hour or so before
+delivery. So the markups are now chosen hour by hour (scenario `bm_markup_period`: `"hour"`, the default,
+or `"year"` for one markup a year).
+
+**How a group chooses each hour's markup:**
+* It does not know the hour's need for certain. It forecasts it at gate closure from the hour before:
+  the need persists, with the autocorrelation the need series shows, around its mean.
+* The rest is uncertain, so the group weighs five equally likely values of the need.
+* For each candidate price it counts the MW NESO would accept, given its rivals' current prices for that
+  hour, averaged over the five values.
+* It picks the price with the largest expected profit, (price − cost) × accepted MW.
+* All groups iterate as before, hour by hour.
+
+**What it changes (2025, seed 42, network stage on, `constraint_offers: "equilibrium"`):**
+
+| | one markup a year | a markup per hour | outturn |
+|---|---|---|---|
+| constraint cost (at cost: £1.14bn) | £1.81bn | £1.53bn | £1.83bn (NESO) |
+| premia over cost | £0.67bn | £0.39bn | £0.54bn (LCP) |
+| CCGT offer markup, median | 0.28 | 0.00 | 0.29 measured (FTI) |
+| wind bid markup, median | £10/MWh | £0 | – |
+| system BM, short / long spread | +12 / −11 | +9 / −7 | +22 / −18 |
+
+* **Per hour, most hours are competitive.** Rivals can undercut each other hour by hour, so the median
+  markup is zero. The premia come from the hours in which a group is pivotal on the forecast need, where
+  it prices up to the cap.
+* **One markup a year fits the measured levels better** (1.28 against 1.29, £1.81bn against £1.83bn). A
+  yearly markup cannot be undercut hour by hour, so it behaves like a price firms stick to. That is closer
+  to how often GB bid-offer prices actually change. It is not evidence that firms reprice every hour.
+* **Which is right is open.** Evidence on how often units change their bid-offer prices would settle it
+  (Elexon bid-offer data). Until then both are options. The default is "hour", as agreed.
+
+
 ## Stage 3: suppliers' long bias and vertical integration
 
 ### Suppliers' long bias
