@@ -204,9 +204,12 @@ def test_network_sample_default_is_every_hour_and_weeks_option():
     assert len(h2) == 12 * 168 and np.isclose(w2.sum(), m2.H)
 
 
-def test_cfd_units_bid_their_strike_by_default():
-    """PyPSA-GB's convention: a CfD unit bids its whole strike while the contract pays."""
-    m = GBMarketModel(end=2025, network_every=0)
+def test_cfd_units_bid_their_strike_under_the_strike_option():
+    """PyPSA-GB's convention (scenario cfd_bm_bid "strike"): a CfD unit bids its whole strike while the contract
+    pays, and every wind unit also loses its REGOs (config.REGO_PRICE)."""
+    from ukabm.config import REGO_PRICE
+    rego = REGO_PRICE[2025]
+    m = GBMarketModel({"cfd_bm_bid": "strike"}, end=2025, network_every=0)
     plants = m.active(2025)
     blocks = [SimpleNamespace(key=p.pid) for p in plants]
     bids = m.bm_bids(plants, blocks, np.array([60.0, -5.0]), 2025)
@@ -214,15 +217,17 @@ def test_cfd_units_bid_their_strike_by_default():
     assert cfd
     for j in cfd:
         p = plants[j]
-        assert bids[0, j] == pytest.approx(-p.strike)
-        assert bids[1, j] == pytest.approx(-p.strike if p.cfd_paid_negative else 0.0)
+        assert bids[0, j] == pytest.approx(-p.strike - rego)
+        assert bids[1, j] == pytest.approx((-p.strike if p.cfd_paid_negative else 0.0) - rego)
     # a plant whose CfD has not started yet bids as merchant
     later = [j for j, p in enumerate(plants) if p.support == "cfd" and p.tech.startswith("wind") and p.cfd_start > 2025]
-    assert later and all((bids[:, j] == 0.0).all() for j in later)
+    assert later and all(np.allclose(bids[:, j], -rego) for j in later)
 
 
 def test_bm_bid_prices_by_support():
-    m = GBMarketModel({"cfd_bm_bid": "contract_value"}, end=2025, network_every=0)
+    from ukabm.config import REGO_PRICE
+    rego = REGO_PRICE[2025]
+    m = GBMarketModel(end=2025, network_every=0)            # default: CfD units bid their contract value
     plants = m.active(2025)
     blocks = [SimpleNamespace(key=p.pid) for p in plants]
     price = np.full(4, 60.0)
@@ -232,17 +237,17 @@ def test_bm_bid_prices_by_support():
             assert (bids[:, j] == -300.0).all()
         elif p.tech == "ccgt":
             assert np.allclose(bids[:, j], m.plant_srmc(p, 2025)) and bids[0, j] > 0
-        elif p.tech.startswith("wind") and p.support == "ro":
-            # RO: the certificates lost, banding x ROC value (config.RO_BANDS), for at most 20 years
-            assert np.allclose(bids[:, j], -m.policy.ro_value * RO_BANDS[p.tech] if 2025 <= p.ro_end else 0.0)
+        elif p.tech.startswith("wind") and p.scheme(2025) == "ro":
+            # RO: the certificates lost, banding x ROC value (config.RO_BANDS), and the REGOs
+            assert np.allclose(bids[:, j], -m.policy.ro_value * RO_BANDS[p.tech] - rego)
         elif p.tech.startswith("wind") and p.scheme(2025) == "cfd":
-            assert np.allclose(bids[:, j], -(p.strike - 60.0))
-        elif p.tech.startswith("wind") and p.support == "cfd" and p.cfd_start > 2025:
-            assert np.allclose(bids[:, j], 0.0)       # contract not started: merchant (Seagreen, Moray West)
+            assert np.allclose(bids[:, j], -(p.strike - 60.0) - rego)
+        elif p.tech.startswith("wind"):
+            assert np.allclose(bids[:, j], -rego)    # merchant, or contract not started (Seagreen, Moray West)
     # above the strike the CfD bid is positive: turning down saves the payback
     cfd = [j for j, p in enumerate(plants) if p.scheme(2025) == "cfd" and p.tech.startswith("wind")]
     hi = m.bm_bids(plants, blocks, np.full(4, 500.0), 2025)
-    assert cfd and all(np.allclose(hi[:, j], 500.0 - plants[j].strike) and hi[0, j] > 0 for j in cfd)
+    assert cfd and all(np.allclose(hi[:, j], 500.0 - plants[j].strike - rego) and hi[0, j] > 0 for j in cfd)
 
 
 def test_network_stage_2025_constraint_cost_and_post_bm_mix():

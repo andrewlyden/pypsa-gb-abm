@@ -27,7 +27,7 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, INTRADAY_ONLY_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS,
                      FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
-                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, INTEGRATED_SUPPLY)
+                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, INTEGRATED_SUPPLY, IC_NOMINATION_COST, REGO_PRICE)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
@@ -1197,7 +1197,7 @@ class GBMarketModel(ModelBase):
             f_fc = fp * (1 + sd * err)
             trader = self.traders.setdefault(name, InterconnectorTrader(
                 self, name, decider=self.scenario.get("trader_logic", "rules")))
-            pol = trader.ic_nomination(year, IC_SPREAD)
+            pol = trader.ic_nomination(year, IC_NOMINATION_COST)   # capacity cost is sunk at nomination
             thr, share = float(pol["threshold"]), float(pol["share"])
             fc_ic[k] = Block(imp.key, f_fc + thr, cap)
             fc_x[k] = Block(exp.key, f_fc - thr, xcap, demand_bid=True)
@@ -2674,10 +2674,17 @@ class GBMarketModel(ModelBase):
             if p.tech == "nuclear":
                 bids[:, j] = NUCLEAR_BM_BID
             elif p.tech in VRE_TECHS or p.tech == "hydro":
+                rego = float(REGO_PRICE[min(max(int(year), min(REGO_PRICE)), max(REGO_PRICE))])   # lost REGOs too
                 if p.scheme(year) == "ro":
-                    bids[:, j] = -self.policy.ro_value * RO_BANDS.get(p.tech, 1.0)
+                    bids[:, j] = -self.policy.ro_value * RO_BANDS.get(p.tech, 1.0) - rego
+                elif p.scheme(year) != "cfd":
+                    bids[:, j] = -rego
                 elif p.scheme(year) == "cfd":
-                    if self.scenario.get("cfd_bm_bid", "strike") == "strike":
+                    # default "contract_value": a CfD unit turned down keeps its day-ahead sale and loses the difference
+                    # payment, strike - price (2025 Elexon BOAV: Moray East, AR2 at GBP 78, was turned down 1.75 TWh,
+                    # like the merchant farms beside it; Beatrice at GBP 175 hardly at all). "strike": PyPSA-GB's
+                    # convention (2024 accepted CfD bids averaged GBP 64.6, an average over high strikes)
+                    if self.scenario.get("cfd_bm_bid", "contract_value") == "strike":
                         # PyPSA-GB's convention (scripts/market/cfd_bm_bids.foregone_rate, bid basis
                         # "strike"): a CfD unit bids its whole strike while the contract pays (2024 BM
                         # acceptances on CfD wind averaged GBP 64.6/MWh, near strike); nothing in hours
@@ -2686,6 +2693,7 @@ class GBMarketModel(ModelBase):
                         bids[:, j] = np.where(pays, -p.strike, 0.0)
                     else:
                         bids[:, j] = -(p.strike - price)  # > 0 above the strike: turn-down saves the payback
+                    bids[:, j] = bids[:, j] - rego
             else:
                 bids[:, j] = self.plant_srmc(p, year)
         return bids

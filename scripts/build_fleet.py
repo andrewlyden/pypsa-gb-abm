@@ -92,7 +92,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-CHP_MIN_STABLE = 0.45     # = ukabm.config.INFLEXIBILITY["min_stable"]["ccgt"] (kept here: the script runs standalone)
+# heat-led share of a CHP CCGT that runs whatever the power price: GB's lowest half-hourly CCGT output in 2025 was
+# 1.2 GW (NESO data via pv-magazine, "How Britain became Europe's solar sink", Jun 2026) against 3.96 GW of CHP
+# CCGT in DUKES 5.11, so heat-led must-run is at most 1.2 / 3.96 = 0.30 (the plants can turn down further on
+# auxiliary boilers than their minimum stable output, 0.45)
+CHP_MIN_STABLE = 0.30
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data" / "fleet"

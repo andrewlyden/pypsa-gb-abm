@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .config import (DEFAULTS, CFD_FROM_AR4_OFFER, MERCHANT_RENEWABLE_OFFER, MUST_RUN_OFFER, RO_BANDS, STORAGE_TECHS,  # noqa: F401
-                     TECHS, VRE_TECHS, capex_kw, fom_kw, SELF_DISPATCH, NIV_TRADING)
+                     TECHS, VRE_TECHS, capex_kw, fom_kw, SELF_DISPATCH, NIV_TRADING, REGO_PRICE)
 from . import config as _config
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -141,13 +141,16 @@ class RuleBased(DecisionMaker):
         roc = p.ro_value * RO_BANDS.get(plant.tech, 1.0)       # GBP/MWh of certificates
         scheme = plant.scheme(year)
         if plant.tech in VRE_TECHS or plant.tech == "hydro":   # by the terms of the support (config.RO_BANDS)
+            # plus the REGO earned per MWh generated (config.REGO_PRICE)
+            ys = sorted(REGO_PRICE)
+            rego = float(REGO_PRICE[min(max(int(year), ys[0]), ys[-1])]) if year is not None else 0.0
             if scheme == "ro":
-                return -roc
+                return -roc - rego
             if scheme == "cfd":
-                return -plant.strike if plant.cfd_paid_negative else CFD_FROM_AR4_OFFER
+                return -plant.strike - rego if plant.cfd_paid_negative else CFD_FROM_AR4_OFFER - rego
             if plant.ppa_end >= year and plant.ppa_price > 0:   # paid the PPA price per MWh generated
-                return min(MERCHANT_RENEWABLE_OFFER, -plant.ppa_price)
-            return MERCHANT_RENEWABLE_OFFER
+                return min(MERCHANT_RENEWABLE_OFFER, -plant.ppa_price) - rego
+            return MERCHANT_RENEWABLE_OFFER - rego
         if plant.tech in ("other", "nuclear") or getattr(plant, "must_run", False):
             return MUST_RUN_OFFER           # waste, CHP and nuclear plant runs whatever the price
         if scheme == "ro":

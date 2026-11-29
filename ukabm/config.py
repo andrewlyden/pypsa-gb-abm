@@ -287,6 +287,18 @@ BIOMASS_CFD = {"end": 2030, "strike_2012": 109.90}
 # sells that output in the dearest hours of the year (GBMarketModel.run_market).
 CFD_MAX_LOAD_FACTOR = {"biomass": 0.27}
 MERCHANT_RENEWABLE_OFFER = 0.5      # GBP/MWh
+# Renewable Energy Guarantees of Origin: a wind or solar generator earns one per MWh, so it runs until the price
+# falls below minus their value (offer = -REGO on top of its support terms). GBP/MWh by year, approximate path:
+# under GBP 1 while European GoOs counted (to Mar 2023); above GBP 15 by Oct 2023; below GBP 1 by Apr 2025 and
+# GBP 0.3-2 later in 2025 (Cornwall Insight, "The rise and fall of REGO prices"; Good Energy; TotalEnergies;
+# Drax). Later years: the 2025 level.
+REGO_PRICE = {2021: 0.5, 2022: 1.0, 2023: 12.0, 2024: 8.0, 2025: 1.0}
+# The variable cost an explicit interconnector capacity holder needs to cover before nominating: capacity is
+# use-it-or-lose-it with no compensation (JAO daily allocation rules, e.g. GB-BE Art. 35), so its price is sunk
+# at nomination; what remains is losses (ASSUMPTION: about 2.5 % of an GBP 80/MWh price). Was the full
+# IC_SPREAD (GBP 12) until 29 Nov 2026. Check: flows against the price difference 9-14 % of hours after
+# decoupling (Guo and Newbery, EPRG 2102).
+IC_NOMINATION_COST = 2.0
 CFD_FROM_AR4_OFFER = 0.0            # GBP/MWh
 
 # Scarcity mark-up on the day-ahead price as the de-rated margin falls: the stepped curve PyPSA-GB

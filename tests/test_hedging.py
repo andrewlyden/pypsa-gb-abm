@@ -75,6 +75,8 @@ def test_ppa_plant_offers_below_zero_and_unsupported_wind_counts_as_route_to_mar
     g = m.gencos[0]
     p = m.sign_ppa(g, "solar", 20.0, 2025, np.full(m.H, 70.0), terms)
     offer = g.offer_price(p, 0.0, p.online)
-    assert offer == pytest.approx(-p.ppa_price)
+    from ukabm.config import REGO_PRICE
+    rego = REGO_PRICE[min(max(p.online, min(REGO_PRICE)), max(REGO_PRICE))]
+    assert offer == pytest.approx(-p.ppa_price - rego)                 # plus the REGO it earns per MWh
     rec = m.records[-1]
     assert rec["vol_route_to_market_twh"] >= rec.get("vol_ppa_twh", 0.0)

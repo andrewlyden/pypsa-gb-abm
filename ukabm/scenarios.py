@@ -45,7 +45,7 @@ SCENARIO_KEYS = {
     "network_sample": "network stage hours: 'year' (every hour; default), 'weeks' (a week a month) or 'stratified' (wind-stratified sample)",
     "constraint_offers": "network stage offers and bids: 'cost' (default), 'observed' (gas offers x 1.29, config.BM_OFFERS) or 'equilibrium' (pay-as-bid equilibrium within each zone; docs/self_dispatch.md)",
     "constraint_markup_cap": "constraint_offers 'equilibrium': largest markup considered, (share of cost on thermal offers, GBP/MWh otherwise); default (1.5, 150)",
-    "cfd_bm_bid": "what a CfD unit bids to be turned down: 'strike' (default, PyPSA-GB) or 'contract_value' (strike - price)",
+    "cfd_bm_bid": "what a CfD unit bids to be turned down: 'contract_value' (default: strike - price, the difference payment it loses) or 'strike' (PyPSA-GB's convention)",
     "reserve": "overrides of config.RESERVE; `scale` multiplies the requirement (0 = off)",
     "supplier_logic": "decision maker of the supplier agents (default rules; item 59)",
     "uncertain_future": "draw gas and carbon price shocks the agents do not foresee (default true; item 35)",

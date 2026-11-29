@@ -41,8 +41,8 @@ def test_boundary_model_limits_flows_and_merges_zones():
     hours = np.arange(48)
     lk, lpu, bnds = m.network_boundaries(2030, links, hours)
     names = [b for b, _, _ in bnds]
-    assert names == ["B2", "B4", "B6", "B9"]
+    assert names == ["B2", "B4", "B6", "B7a", "B9"]
     assert (lk.loc[lk.p_nom > 0, "p_nom"] >= 1e5).all()             # links never bind
-    assert len(set(m._zone_map.values())) == 5                       # five zones
+    assert len(set(m._zone_map.values())) == 6                       # six zones (B7a added 29 Nov 2026)
     for _, _, lim in bnds:
         assert len(lim) == 48 and (lim > 0).all()

@@ -31,7 +31,7 @@ def test_fleet_table_shares_and_owners():
     firms = pd.read_csv(FLEET / "firms.csv")
     assert set(t.owner) <= set(firms.firm)
     assert set(firms.type) <= set(FIRM_TYPES) and len(firms) == firms.firm.nunique() == 12
-    assert set(t.support) <= {"merchant", "cfd", "ro"}
+    assert set(t.support) <= {"merchant", "cfd", "ro", "chp"}          # chp: heat-led must-run CCGT
     cfd = t[t.support == "cfd"]
     assert (cfd.strike_2012 > 0).all() and (cfd.support_end >= 2025).all()
 
