@@ -64,7 +64,12 @@ SCENARIO_KEYS = {
     "build_limits": "MW a year by technology, overriding config.PLANNER_BUILD_MW_PER_YEAR for the planner and the firms",
     "agent_build_limits": "firms face the planner's build-rate limits per technology and year (default true)",
     "firms": "firms: real (default: data/fleet/firms.csv, with their actual plants) | stylised (five firm types)",
+    "planner_target": ("the gap's planner held to the agents' target (README item 10a): none (default, least cost) | "
+                       "emissions (a CO2 budget over the horizon = the agents' realised emissions) | emissions_period "
+                       "(the same as a cap in each period after the first) | pathway (at least the government's "
+                       "pathway capacity of wind, solar, gas CCS and hydrogen power in each period)"),
 }
+PLANNER_TARGETS = ("none", "emissions", "emissions_period", "pathway")   # the values of planner_target
 _SUBTABLES = {
     "policy": {f.name for f in dataclasses.fields(Policy)},
     "fuels": {f.name for f in dataclasses.fields(Fuels)},
@@ -82,6 +87,8 @@ def validate(scenario: dict) -> dict:
         bad = sorted(set(scenario.get(table) or {}) - allowed)
         if bad:
             raise ValueError(f"unknown key(s) {bad} in scenario['{table}']; valid keys: {sorted(allowed)}")
+    if scenario.get("planner_target", "none") not in PLANNER_TARGETS:
+        raise ValueError(f"planner_target must be one of {PLANNER_TARGETS}, not {scenario['planner_target']!r}")
     return scenario
 
 

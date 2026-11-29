@@ -165,7 +165,8 @@ class LeastCost(TargetTracking):
         for y in years:
             b, heat, ev, _ = m.demand(y)
             loads[y] = np.asarray(b + heat + ev, dtype=float)
-        p = plan(m, loads, every_nth_day=self.params.get("planner_every_nth_day", 7))
+        # the unconstrained least-cost plan, whatever planner_target the gap's own planner is held to
+        p = plan(m, loads, every_nth_day=self.params.get("planner_every_nth_day", 7), target="none")
         for tech in CFD_TECHS:
             built = p.built_mw[tech].cumsum() if tech in p.built_mw else pd.Series(0.0, index=years)
             path = {}

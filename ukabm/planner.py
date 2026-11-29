@@ -13,6 +13,15 @@
 Both are copperplate, like the wholesale market in the agent model. Both hold the same reserve and
 response requirement (config.RESERVE, README item 9), the services the agents' batteries are paid for
 outside the hourly market.
+
+The planner can be held to the same target as the agents' system (README item 10a; scenario key
+``planner_target``, or the ``target`` argument of ``plan``):
+
+* ``"none"`` (default): least cost, no emissions or capacity target beyond the carbon price.
+* ``"emissions"``: a CO2 budget over the horizon equal to the agents' realised emissions (each period
+  year standing for the years of its period), a PyPSA ``GlobalConstraint`` on primary energy.
+* ``"emissions_period"``: the same, as a cap in each period after the first.
+* ``"pathway"``: at least the capacity the government targets in each period (``pathway_minimum_mw``).
 """
 from __future__ import annotations
 
@@ -23,10 +32,11 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from .config import (capex_kw, fom_kw, CFD_TARGET_GW, PLANNER_EXTREME_DAYS, TECHS, STORAGE_TECHS, VRE_TECHS, SOCIAL_DISCOUNT_RATE,
+from .config import (DEFAULTS, capex_kw, fom_kw, CFD_TARGET_GW, PLANNER_EXTREME_DAYS, TECHS, STORAGE_TECHS, VRE_TECHS, SOCIAL_DISCOUNT_RATE,
                      PLANNER_BUILD_MW_PER_YEAR, RESERVE, holding_cost,
                      INFLEXIBILITY, INERTIA, inertia_level)
 from .costs import COMPONENTS, Unit, crf, fixed_costs, variable_cost
+from .scenarios import PLANNER_TARGETS
 
 log = logging.getLogger(__name__)
 # one thread per solve: gap runs are parallelised across processes
@@ -447,6 +457,73 @@ class Plan:
     units: list = field(default_factory=list)  # new-build Units (online = period)
     objective: float = float("nan")
     hours: np.ndarray | None = None
+    target: str = "none"                       # planner_target the plan was held to (README item 10a)
+    emissions_t: dict = field(default_factory=dict)       # {period: tCO2 a year} in the planner's own dispatch
+    emissions_cap_t: dict = field(default_factory=dict)   # {period: tCO2 a year} the agents' emissions (cap)
+    co2_price: dict = field(default_factory=dict)         # {period: GBP/t} shadow price of the cap, period money
+    pathway_target_mw: dict = field(default_factory=dict)  # {tech: {period: MW}} the government's pathway
+    pathway_min_mw: dict = field(default_factory=dict)     # {tech: {period: MW}} the minimum imposed (reachable)
+    capacity_mw: dict = field(default_factory=dict)        # {tech: {period: MW}} existing + built, active
+
+
+def planner_target(model, target: str | None = None) -> str:
+    """The target the planner is held to: *target*, else the scenario's ``planner_target`` (default none)."""
+    t = model.scenario.get("planner_target", "none") if target is None else target
+    if t not in PLANNER_TARGETS:
+        raise ValueError(f"planner_target must be one of {PLANNER_TARGETS}, not {t!r}")
+    return t
+
+
+def pathway_minimum_mw(model, periods) -> dict:
+    """{tech: {period: MW}}: the capacity the government targets in each period, which the pathway-matched
+    planner must at least reach. Wind and solar: the government's target path (``model.target_gw``, the
+    FES pathway, with the scenario's ``cfd_targets_gw``), as TargetTracking uses it. Gas CCS and hydrogen
+    power: the pathway's capacity that the government tenders for (``GBMarketModel.dpa_round``), under the
+    same conditions. Nuclear and pumped hydro are not here: both runs get them as committed plant.
+
+    A government that tracks no pathway sets no minimum: no CfDs (``policy.cfd_enabled`` false), the
+    ``fixed`` government (a fixed volume a year) and the ``least_cost`` one (which tracks the unconstrained
+    plan) for wind and solar; ``fixed`` and no FES pathway for gas CCS and hydrogen power."""
+    from .institutions import CFD_TECHS
+    from .model import DPA_TECHS
+    sc = model.scenario
+    gov = sc.get("government", DEFAULTS["government"])
+    out = {}
+    if model.policy.cfd_enabled and gov not in ("fixed", "least_cost"):
+        paths = {t: model.target_gw(t) for t in CFD_TECHS}
+        paths.update(sc.get("cfd_targets_gw", {}) or {})
+        for tech, path in paths.items():
+            ys = sorted(path)
+            out[tech] = {p: 1000 * float(np.interp(p, ys, [path[y] for y in ys])) for p in periods}
+    drivers = getattr(model, "drivers", None)
+    if drivers is not None and model.policy.dpa_enabled and gov != "fixed":
+        for tech in DPA_TECHS:
+            out[tech] = {p: drivers.dispatchable_mw(tech, p) for p in periods}
+    banned = set(sc.get("banned_techs", []) or [])
+    return {t: v for t, v in out.items() if t not in banned}
+
+
+def _co2_rate(tech, eff=None) -> float:
+    """tCO2 per MWh of electricity, as the evaluator and the agents' market count it."""
+    t = TECHS[tech]
+    return 0.0 if t.fuel is None else t.co2_t_per_mwh_fuel / (eff or t.efficiency)
+
+
+def _add_pathway(n, mins):
+    """Minimum active capacity by technology and period (the pathway-matched planner): existing plant
+    plus the new-build assets active in the period. *mins*: {tech: {period: MW}}, already reachable."""
+    m = n.model
+    g = n.generators
+    for tech, by_period in mins.items():
+        for p, mw in by_period.items():
+            act = n.get_active_assets("Generator", p)
+            names = g.index[(g.carrier == tech) & act.reindex(g.index).fillna(False).values.astype(bool)]
+            ext = [x for x in names if g.at[x, "p_nom_extendable"]]
+            fixed = float(g.loc[[x for x in names if not g.at[x, "p_nom_extendable"]], "p_nom"].sum())
+            if mw <= fixed + 1e-6 or not ext:
+                continue
+            m.add_constraints(m["Generator-p_nom"].sel(name=ext).sum() >= mw - fixed,
+                              name=f"Pathway-{tech}-{p}")
 
 
 def reference_net_load(model, period: int, load: np.ndarray) -> np.ndarray:
@@ -503,12 +580,21 @@ def sample_weights(model, loads: dict, every: int = 7, extreme: int | None = Non
 
 
 def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: dict | None = None,
-         every_nth_day: int = 7, extreme_days: int | None = None) -> Plan:
+         every_nth_day: int = 7, extreme_days: int | None = None, target: str | None = None,
+         emissions: dict | None = None) -> Plan:
     """Least-cost capacity expansion over investment periods = sorted(loads) (e.g. 2025, 2030, ...),
     starting from model.initial_fleet. loads: {period: hourly inflexible load (MW)}. Solved on a
-    stratified sample of days (``sample_days``)."""
+    stratified sample of days (``sample_days``).
+
+    *target* (default: the scenario's ``planner_target``, else "none") holds the plan to the agents'
+    target (README item 10a; see the module docstring). *emissions*: {period: tCO2 a year}, the agents'
+    realised emissions, needed by the emissions targets and ignored otherwise."""
     import pypsa
     _quiet()
+    target = planner_target(model, target)
+    if target.startswith("emissions"):
+        if emissions is None or any(p not in emissions for p in loads):
+            raise ValueError(f"planner_target {target!r} needs the agents' emissions in every period {sorted(loads)}")
     limits = dict(PLANNER_BUILD_MW_PER_YEAR if build_limits is None else build_limits)
     limits.update(model.scenario.get("build_limits", {}) or {})       # the scenario's limits bind both runs
     periods = sorted(loads)
@@ -553,7 +639,9 @@ def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: d
                   efficiency_store=e, efficiency_dispatch=e, marginal_cost=TECHS[tech].vom, build_year=by, lifetime=life,
                   cyclic_state_of_charge=True, cyclic_state_of_charge_per_period=True)
         else:
+            # efficiency enters only the CO2 cap (primary energy = output / efficiency); costs are in srmc
             n.add("Generator", name, bus="GB", carrier=tech, p_nom=mw, build_year=by, lifetime=life,
+                  efficiency=eff or TECHS[tech].efficiency,
                   p_max_pu=per_period(lambda p: _avail(model, u, hours, w)),
                   marginal_cost=per_period(lambda p: model.srmc(tech, p, efficiency=eff)))
     due = {}                                  # contracted pipeline: MW by (tech, online year)
@@ -587,7 +675,7 @@ def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: d
             else:
                 u = Unit(tech, 1.0, p, p)
                 n.add("Generator", name, bus="GB", carrier=tech, p_nom_extendable=True, p_nom_max=cap,
-                      capital_cost=cc,
+                      capital_cost=cc, efficiency=t.efficiency,
                       build_year=p, lifetime=t.life, p_max_pu=per_period(lambda q: _avail(model, u, hours, w)),
                       marginal_cost=per_period(lambda q: model.srmc(tech, q)))
     # trade and electrolysers: one asset per period (capacity and prices change by period)
@@ -597,14 +685,46 @@ def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: d
             kw = dict(p_max_pu=0.0, p_min_pu=-1.0) if sign < 0 else {}
             n.add("Generator", f"{name}_{p}", bus="GB", p_nom=p_nom, marginal_cost=mc, build_year=p,
                   lifetime=step, **kw)
+    # README item 10a: hold the plan to the agents' target
+    years_w = n.investment_period_weightings["years"]
+    cap_t, targets, mins = {}, {}, {}
+    if target.startswith("emissions"):
+        cap_t = {p: float(emissions[p]) for p in periods}
+        for tech in sorted(set(n.generators.carrier) - {""}):
+            n.add("Carrier", tech, co2_emissions=TECHS[tech].co2_t_per_mwh_fuel if TECHS[tech].fuel else 0.0)
+        # PyPSA weights each period's emissions by its years, so a period's cap is years x the annual cap
+        if target == "emissions":           # one budget over the horizon (each period year for its period)
+            n.add("GlobalConstraint", "co2_budget", type="primary_energy", carrier_attribute="co2_emissions",
+                  sense="<=", constant=sum(years_w[p] * cap_t[p] for p in periods))
+        else:                               # a cap in each period in which the planner can build
+            for p in periods[1:]:
+                n.add("GlobalConstraint", f"co2_cap_{p}", type="primary_energy", carrier_attribute="co2_emissions",
+                      sense="<=", constant=years_w[p] * cap_t[p], investment_period=p)
+    elif target == "pathway":
+        targets = pathway_minimum_mw(model, periods)
+        g = n.generators
+        for tech, by_period in targets.items():
+            mins[tech] = {}
+            for p in periods:
+                act = n.get_active_assets("Generator", p).reindex(g.index).fillna(False).values.astype(bool)
+                sel = g[(g.carrier == tech) & act]
+                reach = float(sel.p_nom.where(~sel.p_nom_extendable.astype(bool), sel.p_nom_max).sum())
+                mins[tech][p] = min(by_period[p], reach)       # no more than the build limits allow
+    rs = None
+
+    def extra(n_, s_):
+        if rs:
+            _add_reserve(n_, rs)
+        if mins:
+            _add_pathway(n_, mins)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         rs = _neso_reserve(model, model.year)
         status, cond = n.optimize(multi_investment_periods=True, solver_name="highs",
                                   solver_options=HIGHS_OPTIONS, progress=False,
-                                  extra_functionality=(lambda n_, s_: _add_reserve(n_, rs)) if rs else None)
+                                  extra_functionality=extra if (rs or mins) else None)
     if status != "ok":
-        raise RuntimeError(f"planner failed: {status} {cond}")
+        raise RuntimeError(f"planner failed (planner_target {target!r}): {status} {cond}")
     built = pd.DataFrame(0.0, index=periods, columns=list(NEW_TECHS))
     units = []
     for df in (n.generators, n.storage_units):
@@ -615,4 +735,29 @@ def plan(model, loads: dict, rate: float = SOCIAL_DISCOUNT_RATE, build_limits: d
                 continue
             built.loc[int(p), tech] += mw
             units.append(Unit(tech, mw, int(p), int(p) + TECHS[tech].life - 1))
-    return Plan(periods, built, units, float(n.objective), hours)
+    # the plan's own annual emissions by period (generator weightings: the sample stands for the year)
+    g = n.generators
+    rate_t = np.array([_co2_rate(c, e) if c else 0.0 for c, e in zip(g.carrier, g.efficiency)])
+    per = n.snapshots.get_level_values(0)
+    e_t = (n.generators_t.p[g.index].values * rate_t[None, :]).sum(axis=1) * n.snapshot_weightings.generators.values
+    emis = {p: float(e_t[per == p].sum()) for p in periods}
+    # shadow price of the cap in each period's money: the objective counts a period's GBP with its
+    # discount weight, the constraint its tonnes with its years
+    co2 = {}
+    gc = n.global_constraints
+    for p in periods:
+        name = "co2_budget" if "co2_budget" in gc.index else f"co2_cap_{p}"
+        if name in gc.index:
+            co2[p] = abs(float(gc.at[name, "mu"])) * years_w[p] / n.investment_period_weightings.at[p, "objective"]
+    cap_mw = {}
+    for df in (n.generators, n.storage_units):
+        p_opt = df.p_nom_opt
+        for p in periods:
+            act = n.get_active_assets("Generator" if df is n.generators else "StorageUnit", p).reindex(df.index)
+            act = act.fillna(False).values.astype(bool)
+            for tech, mw in p_opt[act].groupby(df.carrier[act]).sum().items():
+                if tech:
+                    cap_mw.setdefault(tech, {})[p] = float(mw)
+    return Plan(periods, built, units, float(n.objective), hours, target=target, emissions_t=emis,
+                emissions_cap_t=cap_t, co2_price=co2, pathway_target_mw=targets, pathway_min_mw=mins,
+                capacity_mw=cap_mw)
