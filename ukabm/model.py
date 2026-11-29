@@ -2220,6 +2220,68 @@ class GBMarketModel(ModelBase):
                         if p.owner is g and p.history and p.history[-1][0] == year}
             g.decider.learn(Outcome(year=year, profit=float(sum(by_plant.values())), by_plant=by_plant))
 
+    CLOSABLE = ("ccgt", "ocgt", "biomass", "battery", "gas_ccs", "h2_turbine")
+
+    def closures(self, y, plants):
+        """Plant that close at the end of year *y*. A plant comes up for closure after two loss-making years
+        without a Capacity Market agreement in the next four; its owner then decides (``closure``) on its expected
+        gross margin over the coming years against its fixed costs. Scenario "closure_logic": "forward" (default)
+        or "losses" (the earlier rule: every plant that came up closes).
+
+        Forward: the margin is the mean over the forecasts for y+1 and y+3, with the plant already closing
+        out of the fleet. Owners decide in turn, worst expected margin first, and the forecasts are run again
+        after each CLOSURE_BATCH_MW of closures, so each owner sees the closures announced before it (as merchant
+        investment re-forecasts after each project): many plant with the same losses do not all leave at once
+        when the market they would leave is short. Returns the MW closed."""
+        cands = [p for p in plants if p.tech in self.CLOSABLE and p.loss_years >= 2 and p.retire > y
+                 and not any(p.cm_held(z) for z in range(y + 1, y + 5))]
+        if not cands:
+            return 0.0
+        if self.scenario.get("closure_logic", "forward") == "losses":
+            for p in cands:
+                p.retire = y
+            return float(sum(p.mw for p in cands))
+        batch = float(self.scenario.get("closure_batch_mw", self.CLOSURE_BATCH_MW))
+        closed = 0.0
+        self.__dict__.setdefault("closure_log", [])
+        while cands:
+            fc = {k: self.forecast(k) for k in (y + 1, y + 3)}
+            m = {p.pid: float(np.mean([self.going_forward_margin_kw(p, fc[k], k) for k in fc])) for p in cands}
+            cands.sort(key=lambda p: m[p.pid] - fom_kw(p.tech, p.online))
+            this, stay = 0.0, []
+            for p in cands:
+                if this < batch and p.owner.closure(p, m[p.pid], y):
+                    p.retire = y
+                    this += p.mw
+                    self.closure_log.append(dict(year=y, pid=p.pid, tech=p.tech, mw=p.mw, margin_kw=m[p.pid],
+                                                 fom_kw=fom_kw(p.tech, p.online)))
+                else:
+                    stay.append(p)
+            closed += this
+            if this == 0.0 or len(stay) == len(cands):
+                break
+            # owners decided after the batch limit wait for the next forecast
+            cands = [p for p in stay]
+        return closed
+
+    CLOSURE_BATCH_MW = 2000.0
+
+    def going_forward_margin_kw(self, p, price, year):
+        """Expected gross margin of existing plant *p* in *year* on the hourly *price* forecast, GBP/kW/yr, before
+        fixed costs and excluding Capacity Market payments: energy (storage: arbitrage and services), plus what its
+        technology earned in balancing last year, plus Renewables Obligation certificates where it holds them."""
+        t = TECHS[p.tech]
+        if p.tech in STORAGE_TECHS:
+            return self.expected_margin_per_mw(p.tech, price, p.owner, include_cm=False, fleet_year=year,
+                                               extra_mw=0.0) / 1000
+        srmc = self.plant_srmc(p, year)
+        if p.scheme(year) == "ro":
+            srmc = srmc - self.policy.ro_value * RO_BANDS.get(p.tech, 1.0)
+        avail = p.availability if p.availability is not None else t.availability
+        m = float(np.clip(np.asarray(price) - srmc, 0, None).sum()) * avail
+        m += getattr(self, "rt_margin_per_mw", {}).get(p.tech, 0.0)
+        return m / 1000
+
     def existing_gross_margin_kw(self, p, price_fc):
         """Expected annual gross margin (before FOM, excluding CM payments) of an existing plant, GBP/kW:
         the mean of its last two years, or, without history, its margin on the price forecast."""
@@ -2450,14 +2512,8 @@ class GBMarketModel(ModelBase):
         gasr = self.gas.update(y, self.heat.gas_homes, float(np.mean(self.heat.heat_mwh)), st["gas_burn_twh"])
         gas_retail = self.fuels.price("gas", y) + gasr["gas_network_tariff"] + 12 + reb * 0.35
         hr = self.heat.update(y, elec_retail, gas_retail, self.policy.hp_grant)
-        # retirements
-        retired = 0.0
-        for p in plants:
-            t = TECHS[p.tech]
-            if (p.tech in ("ccgt", "ocgt", "biomass", "battery", "gas_ccs", "h2_turbine") and p.loss_years >= 2
-                    and not any(p.cm_held(z) for z in range(y + 1, y + 5))):
-                p.retire = y
-                retired += p.mw
+        # closures (agent decision ``closure``)
+        retired = self.closures(y, plants)
         # investment
         invested = self.invest(y)
         fwd = self.forward_trade(y)            # next year's forward (README item 59)
@@ -2542,7 +2598,18 @@ class GBMarketModel(ModelBase):
             rec["battery_bm_k_per_mw"] = (self.bm_net_battery or 0.0) / max(nb, 1.0) / 1e3
             idr = bal.get("intraday")
             if idr is not None:
-                rec["intraday_price_mean"] = float(np.mean(idr["price_imbalance"]))
+                pid_ = np.asarray(idr["price_imbalance"])
+                rec["intraday_price_mean"] = float(np.mean(pid_))
+                rec["intraday_price_p05"] = float(np.percentile(pid_, 5))
+                rec["intraday_price_p50"] = float(np.percentile(pid_, 50))
+                rec["intraday_price_p95"] = float(np.percentile(pid_, 95))
+                rec["intraday_price_negative_hours"] = int((pid_ < 0).sum())
+                # Elexon's spread is system price - MID, and MID is near-delivery intraday trading (EPEX half-hour
+                # to 4-hour products traded within 8 hours of the submission deadline; the day-ahead auction is
+                # excluded: Elexon MIDS review 2023), so the like-for-like model spread is against the intraday price
+                sp_id = np.asarray(ip) - pid_
+                rec["imbalance_spread_id_short"] = float(sp_id[imb_v > 1].mean()) if (imb_v > 1).any() else 0.0
+                rec["imbalance_spread_id_long"] = float(sp_id[imb_v < -1].mean()) if (imb_v < -1).any() else 0.0
             # volume by venue (TWh): what was contracted ahead and what was traded near delivery
             rec["vol_intraday_twh"] = (sum(d["up"] + d["down"] for d in idr["bm"].values())
                                        + sum(abs(v[0]) for v in idr["vre_imbalance"].values())) / 1e6 if idr else 0.0

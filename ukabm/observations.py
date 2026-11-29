@@ -186,6 +186,8 @@ ACTIONS = {
     "merchant_investment": Choice(),                   # (tech, MW, NPV) with tech in options, or None
     "cfd_bid": Continuous(0.0, 1e4, allow_none=True),  # strike GBP/MWh, None = abstain
     "cm_bid": Continuous(0.0, 1e4),                    # GBP/kW/yr de-rated (capped by the auction)
+    # whether an existing plant closes at the end of the year (1) or stays open (0)
+    "closure": Policy((("close", 0.0, 1.0),)),
     # README items 56-57 (agent-based markets): a plant's offer to hold reserve or response, GBP/MW/h,
     # and a thermal technology's commitment strategy for the year (market.commitment_tranches):
     # bridge a gap at minimum stable output if its loss <= bridge_factor x start cost; offer minimum

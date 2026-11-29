@@ -46,6 +46,8 @@ SCENARIO_KEYS = {
     "constraint_offers": "network stage offers and bids: 'cost' (default), 'observed' (gas offers x 1.29, config.BM_OFFERS) or 'equilibrium' (pay-as-bid equilibrium within each zone; docs/self_dispatch.md)",
     "constraint_markup_cap": "constraint_offers 'equilibrium': largest markup considered, (share of cost on thermal offers, GBP/MWh otherwise); default (1.5, 150)",
     "bm_markup_period": "pay-as-bid equilibrium markups (BM regime best_response, constraint_offers equilibrium): 'day' (default: one markup a day, as GB CCGTs reprice a few times a day, Elexon BOD 2025), 'hour' (per hour, against the need forecast at gate closure) or 'year'",
+    "closure_logic": "plant closure (decision closure): 'forward' (default: plant that come up after two loss-making years close only if their expected margin over the coming years, with the closures already announced, does not cover their fixed costs) or 'losses' (the earlier rule: they all close)",
+    "closure_batch_mw": "MW of closures between re-forecasts in closure_logic 'forward' (default 2000)",
     "cfd_bm_bid": "what a CfD unit bids to be turned down: 'contract_value' (default: strike - price, the difference payment it loses) or 'strike' (PyPSA-GB's convention)",
     "reserve": "overrides of config.RESERVE; `scale` multiplies the requirement (0 = off)",
     "supplier_logic": "decision maker of the supplier agents (default rules; item 59)",

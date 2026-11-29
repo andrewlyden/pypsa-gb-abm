@@ -254,6 +254,12 @@ class GenCo(AgentBase):
     def intraday_policy(self, tech: str, year: int) -> dict:
         return self._decide("intraday_policy", tech=tech, year=year)
 
+    def closure(self, plant, expected_margin_per_kw: float, year: int) -> bool:
+        """Close *plant* at the end of *year*? (decision ``closure``)"""
+        d = self._decide("closure", plant=PlantView.of(plant), tech=plant.tech, margin_per_kw=expected_margin_per_kw,
+                         year=year)
+        return float(d["close"]) >= 0.5
+
     def cm_bid(self, plant_or_tech, expected_margin_per_kw: float, new: bool) -> float:
         if new:
             return self._decide("cm_bid", tech=plant_or_tech, margin_per_kw=expected_margin_per_kw, new=True)

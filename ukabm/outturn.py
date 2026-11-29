@@ -18,13 +18,21 @@ CONSTRAINTS = OUTTURN.with_name("gb_constraints.csv")   # hand-entered from cite
 METRICS = [
     # the model clears a day-ahead market: the day-ahead baseload price is its like-for-like comparator
     ("price, mean vs day-ahead baseload (GBP/MWh)", "price_mean", "power_day_ahead_nominal"),
-    ("price, time-weighted mean vs MID (GBP/MWh)", "price_mean", "price_mid_mean"),
-    # not like-for-like: the model weights by GB demand, MID by its own traded volume
-    ("price, model demand-weighted vs MID volume-weighted (GBP/MWh)", "price_twa", "price_mid_volume_weighted"),
-    ("price p05 (GBP/MWh)", "price_p05", "price_mid_p05"),
-    ("price p50 (GBP/MWh)", "price_p50", "price_mid_p50"),
-    ("price p95 (GBP/MWh)", "price_p95", "price_mid_p95"),
-    ("negative-price hours", "hours_negative", "price_mid_negative_hours"),
+    # MID (Elexon Market Index Data) is near-delivery intraday trading: EPEX half-hour to 4-hour products traded
+    # within 8 hours of the submission deadline, the day-ahead auction excluded (Elexon MIDS review 2023). Its
+    # like-for-like model price is the intraday price; the day-ahead rows against MID are kept as before, labelled
+    ("intraday price, mean vs MID (GBP/MWh)", "intraday_price_mean", "price_mid_mean"),
+    ("intraday price p05 vs MID (GBP/MWh)", "intraday_price_p05", "price_mid_p05"),
+    ("intraday price p50 vs MID (GBP/MWh)", "intraday_price_p50", "price_mid_p50"),
+    ("intraday price p95 vs MID (GBP/MWh)", "intraday_price_p95", "price_mid_p95"),
+    ("intraday negative-price hours vs MID", "intraday_price_negative_hours", "price_mid_negative_hours"),
+    ("day-ahead price, time-weighted mean vs MID (not like-for-like) (GBP/MWh)", "price_mean", "price_mid_mean"),
+    ("day-ahead price, model demand-weighted vs MID volume-weighted (not like-for-like) (GBP/MWh)", "price_twa",
+     "price_mid_volume_weighted"),
+    ("day-ahead price p05 vs MID (not like-for-like) (GBP/MWh)", "price_p05", "price_mid_p05"),
+    ("day-ahead price p50 vs MID (not like-for-like) (GBP/MWh)", "price_p50", "price_mid_p50"),
+    ("day-ahead price p95 vs MID (not like-for-like) (GBP/MWh)", "price_p95", "price_mid_p95"),
+    ("day-ahead negative-price hours vs MID (not like-for-like)", "hours_negative", "price_mid_negative_hours"),
     ("carbon intensity, NESO basis (g/kWh)", "intensity_neso_g_kwh", "ci_neso_genweighted"),
     ("carbon intensity, NESO basis, after BM redispatch (g/kWh)", "intensity_neso_post_bm_g_kwh", "ci_neso_genweighted"),
     ("carbon intensity, direct combustion (g/kWh)", "intensity_g_kwh", None),
@@ -60,8 +68,11 @@ METRICS = [
     ("imbalance price p05 (GBP/MWh)", "imbalance_price_p05", "sp_p05"),
     ("imbalance price p95 (GBP/MWh)", "imbalance_price_p95", "sp_p95"),
     # self-dispatch stage 2 (docs/self_dispatch.md): imbalance price against the market price by direction
-    ("imbalance price - day-ahead, system short (GBP/MWh; Elexon: - MID)", "imbalance_spread_short", "sp_mid_short"),
-    ("imbalance price - day-ahead, system long (GBP/MWh; Elexon: - MID)", "imbalance_spread_long", "sp_mid_long"),
+    # like-for-like: Elexon's system price - MID against the model's imbalance price - intraday price
+    ("imbalance price - intraday, system short (GBP/MWh; Elexon: system price - MID)", "imbalance_spread_id_short", "sp_mid_short"),
+    ("imbalance price - intraday, system long (GBP/MWh; Elexon: system price - MID)", "imbalance_spread_id_long", "sp_mid_long"),
+    ("imbalance price - day-ahead, system short (not like-for-like; Elexon: - MID)", "imbalance_spread_short", "sp_mid_short"),
+    ("imbalance price - day-ahead, system long (not like-for-like; Elexon: - MID)", "imbalance_spread_long", "sp_mid_long"),
 ]
 
 

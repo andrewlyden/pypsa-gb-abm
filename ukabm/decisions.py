@@ -68,6 +68,12 @@ class DecisionMaker:
         ``obs.margin_per_kw``) or one new-build block of ``obs.tech`` (``obs.new``)."""
         raise NotImplementedError
 
+    def closure(self, obs: "Observation") -> dict:
+        """Whether to close ``obs.plant`` at the end of ``obs.year``: ``{"close": 0 or 1}``. ``obs.margin_per_kw`` is
+        the plant's expected gross margin (GBP/kW/yr, before fixed costs and excluding Capacity Market
+        payments) over the coming years, on the model's forecasts with the closures already announced."""
+        raise NotImplementedError
+
     def reserve_offer(self, obs: "Observation") -> float:
         """Offer (GBP/MW/h) to hold reserve or response on ``obs.plant`` in ``obs.year``; the plant's own
         holding cost is ``obs.holding_cost`` (README item 56)."""
@@ -278,6 +284,11 @@ class RuleBased(DecisionMaker):
         cf = obs.market.capacity_factor(obs.tech)
         lcoe = (capex_kw(obs.tech, online, r) * 1000 * crf + fom_kw(obs.tech, online) * 1000) / (8760 * cf) + t.vom
         return lcoe * (1 + 0.05 * obs.market.rng.standard_normal())
+
+    def closure(self, obs):
+        # close when the plant is not expected to cover its avoidable fixed cost (FOM) going forward: the
+        # economic exit test (sunk capital is ignored); the losses of past years only bring the question up
+        return {"close": 1.0 if obs.margin_per_kw < fom_kw(obs.plant.tech, obs.plant.online) else 0.0}
 
     def cm_bid(self, obs):
         """Net missing money."""
