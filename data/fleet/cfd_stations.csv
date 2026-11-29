@@ -1,0 +1,57 @@
+cfd_id,site,register_technology,delivery_year,register_note,note
+INV-BUR-001,Burbo Extension,offshore,2016-17,Burbo Bank Extension,"Burbo Bank Extension: NAO (2014) Figure 1, Investment Contract, 258 MW, commissioning 31/03/2017"
+INV-DUD-001,Dudgeon BMU 1;Dudgeon BMU 2;Dudgeon BMU 3;Dudgeon BMU 4,offshore,2016-17,Dudgeon phase 1,Dudgeon phase 1: NAO (2014) Figure 1; DUKES lists the farm as four BM units
+INV-DUD-002,Dudgeon BMU 1;Dudgeon BMU 2;Dudgeon BMU 3;Dudgeon BMU 4,offshore,2017-18,Dudgeon phase 2,Dudgeon phase 2: NAO (2014) Figure 1
+INV-DUD-003,Dudgeon BMU 1;Dudgeon BMU 2;Dudgeon BMU 3;Dudgeon BMU 4,offshore,2017-18,Dudgeon phase 3,Dudgeon phase 3: NAO (2014) Figure 1
+INV-WAL-001,Walney 03,offshore,2016-17,Walney Extension phase 1,"Walney Extension phase 1 (330 MW): NAO (2014) Figure 1; DUKES Walney 03, 330 MW, 2017"
+INV-WAL-002,Walney 04,offshore,2017-18,Walney Extension phase 2,"Walney Extension phase 2 (330 MW): NAO (2014) Figure 1; DUKES Walney 04, 329 MW, 2018"
+INV-BEA-001,Beatrice Offshore windfarm,offshore,2017-18,Beatrice phase 1,"Beatrice phase 1: NAO (2014) Figure 1 (an Investment Contract, not AR1: data/market/lccc/cfd_round_corrections.csv in PyPSA-GB)"
+INV-BEA-002,Beatrice Offshore windfarm,offshore,2018-19,Beatrice phase 2,Beatrice phase 2: NAO (2014) Figure 1
+INV-HOR-001,Hornsea 01,offshore,2018-19,Hornsea 1st GW phase 1,Hornsea 1st GW phase 1: NAO (2014) Figure 1
+INV-HOR-002,Hornsea 01,offshore,2019-20,Hornsea 1st GW phase 2,Hornsea 1st GW phase 2: NAO (2014) Figure 1
+INV-HOR-003,Hornsea 01,offshore,2020-21,Hornsea 1st GW phase 3,Hornsea 1st GW phase 3: NAO (2014) Figure 1
+CAA-EAS-166,East Anglia One,offshore,2017-18,,"East Anglia 1: DECC AR1 results (2015), section (A)"
+CAA-EAS-167,East Anglia One,offshore,2017-18,,"East Anglia 1: DECC AR1 results (2015), section (A)"
+CAA-EAS-168,East Anglia One,offshore,2017-18,,"East Anglia 1: DECC AR1 results (2015), section (A)"
+AAA-NEA-195,NNG,offshore,2018-19,,"Neart na Gaoithe: DECC AR1 results (2015), section (A); DUKES site NNG (EDF Energy, 448 MW)"
+AR2-TKN-103,Triton Knoll,offshore,2021-22,,"Triton Knoll: BEIS AR2 results (2017), section (A)"
+AR2-TKN-203,Triton Knoll,offshore,2021-22,,"Triton Knoll: BEIS AR2 results (2017), section (A)"
+AR2-TKN-303,Triton Knoll,offshore,2021-22,,"Triton Knoll: BEIS AR2 results (2017), section (A)"
+AR2-HRN-106,Hornsea 02,offshore,2022-23,,"Hornsea Project 2: BEIS AR2 results (2017), section (A)"
+AR2-HRN-206,Hornsea 02,offshore,2022-23,,"Hornsea Project 2: BEIS AR2 results (2017), section (A)"
+AR2-HRN-306,Hornsea 02,offshore,2022-23,,"Hornsea Project 2: BEIS AR2 results (2017), section (A)"
+AR2-MRY-107,Moray Offshore Windfarm East Limited,offshore,2022-23,,"Moray East: BEIS AR2 results (2017), section (A)"
+AR2-MRY-207,Moray Offshore Windfarm East Limited,offshore,2022-23,,"Moray East: BEIS AR2 results (2017), section (A)"
+AR2-MRY-307,Moray Offshore Windfarm East Limited,offshore,2022-23,,"Moray East: BEIS AR2 results (2017), section (A)"
+AR3-SEW-101,Seagreen,offshore,2024-25,,"Seagreen Phase 1 (454 MW of the 1,075 MW farm): BEIS AR3 results (2019), 2024-25 delivery"
+AR3-SEW-102,Seagreen,offshore,2024-25,,Seagreen Phase 1: BEIS AR3 results (2019)
+AR3-SEW-103,Seagreen,offshore,2024-25,,Seagreen Phase 1: BEIS AR3 results (2019)
+AR3-DP1-101,Dogger Bank A,offshore,2023-24,,"Dogger Bank A (Creyke Beck A, 1,200 MW): BEIS AR3 results (2019), 2023-24 delivery; DUKES lists the 616 MW built by the end of 2025"
+AR3-DP1-102,Dogger Bank A,offshore,2023-24,,Dogger Bank A (Creyke Beck A): BEIS AR3 results (2019)
+AR3-DP1-103,Dogger Bank A,offshore,2023-24,,Dogger Bank A (Creyke Beck A): BEIS AR3 results (2019)
+AR3-DP2-201,Dogger Bank B,offshore,2024-25,,"Dogger Bank B (Creyke Beck B): BEIS AR3 results (2019); DUKES year 2026, so not in the 2025 fleet"
+AR3-DP2-202,Dogger Bank B,offshore,2024-25,,Dogger Bank B (Creyke Beck B): BEIS AR3 results (2019)
+AR3-DP2-203,Dogger Bank B,offshore,2024-25,,Dogger Bank B (Creyke Beck B): BEIS AR3 results (2019)
+AR4-MRY-010,Moray Offshore Windfarm West Limited,offshore,2026-27,,Moray West: BEIS AR4 results (2022); 220.5 MW of the 882 MW farm (PyPSA-GB data/market/lccc/checked_cfd_contracts.csv: the rest is sold on corporate PPAs)
+AR6-MOW-010,Moray Offshore Windfarm West Limited,offshore_permitted_reduction,2027-28,,"Moray West String 9, 73.5 MW: the AR4 capacity re-bid in AR6 under the permitted-reduction rule (DESNZ AR6 results, 2024)"
+AAA-BRE-177,,onshore,2016-17,,"Brenig: DECC AR1 results (2015), section (A); not a separate site in DUKES 5.11"
+AAA-MYN-178,Mynydd y Gwair,onshore,2017-18,,"Mynydd y Gwair: DECC AR1 results (2015), section (A)"
+AAA-SNE-179,,onshore,2017-18,,"Sneddon Law: DECC AR1 results (2015), section (A); not in DUKES 5.11"
+AAA-BAD-185,Bad a Cheo,onshore,2018-19,,"AR1, 2018-19 (the register's remaining AR1 onshore row: ten projects at the 2018-19 clearing price)"
+AAA-BAN-189,Kype Muir Wind Farm,onshore,2018-19,,AR1 2018-19 (as Bad a Cheo)
+AAA-BAN-190,Moor House Wind Farm,onshore,2018-19,,AR1 2018-19 (as Bad a Cheo)
+AAA-BAN-192,Middle Muir Wind Farm,onshore,2018-19,,AR1 2018-19 (as Bad a Cheo)
+AAA-CLO-186,Clocaenog Forest,onshore,2018-19,,AR1 2018-19 (as Bad a Cheo)
+AAA-DOR-182,Dorenell,onshore,2018-19,,AR1 2018-19 (as Bad a Cheo)
+AAA-SOL-181,Solwaybank,onshore,2018-19,,AR1 2018-19 (as Bad a Cheo)
+AAA-ACH-183,,onshore,2018-19,,AR1 2018-19 (as Bad a Cheo); not in DUKES 5.11
+AAA-COI-196,,onshore,2018-19,,AR1 2018-19 (as Bad a Cheo); not in DUKES 5.11
+AAA-COM-191,,onshore,2018-19,,AR1 2018-19 (as Bad a Cheo); not in DUKES 5.11
+AAA-NAN-184,,onshore,2018-19,,AR1 2018-19 (as Bad a Cheo); not in DUKES 5.11
+AAA-PNE-187,,onshore,2018-19,,Tralorg: AR1 2018-19 (as Bad a Cheo); not in DUKES 5.11
+AR4-HHR-610,Hagshaw Hill RP,onshore,2024-25,,"Hagshaw Hill repowering: BEIS AR4 results (2022); DUKES Hagshaw Hill RP, 79.8 MW, 2025"
+AR4-KWE-610,Kilgallioch Ext,onshore,2024-25,,"Kilgallioch extension: BEIS AR4 results (2022); DUKES Kilgallioch Ext, 51 MW, 2025"
+AR4-CWS-610,Cumberhead West,onshore,2024-25,,"Cumberhead West: BEIS AR4 results (2022); DUKES year 2026, so not in the 2025 fleet"
+AR4-VWF-910,Viking Wind Farm,remote_island_wind,2026-27,,"Viking (Shetland): 220 MW of the 443 MW farm, BEIS AR4 results (2022), remote island wind"
+AAA-LIG-176,,solar,2016-17,,"Charity Farm: DECC AR1 results (2015), section (A)"
+AAA-CAM-197,,solar,2016-17,,"Triangle Farm: DECC AR1 results (2015), section (A)"
