@@ -21,14 +21,18 @@ import pandas as pd
 log = logging.getLogger(__name__)
 
 
-def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, links, link_pu=None, injection=None):
+def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, links, link_pu=None, injection=None,
+               boundaries=None):
     """Least-cost BM-style redispatch for the sample hours.
 
     demand_h: (S,) GB demand net of interconnector imports, MW. schedule, avail, offers, bids: (S, B)
     arrays for *blocks* (plant blocks only). links: inter-zonal links for the year; link_pu: optional
     (S, links) DataFrame of available capacity share per hour (outages/maintenance). injection: optional
     (S, zones) DataFrame of fixed net injections (interconnector imports minus exports at their landing
-    zones), MW; demand_h is then GB demand excluding them.
+    zones), MW; demand_h is then GB demand excluding them. boundaries: optional list of
+    (name, export-side zones, limit (S,) MW): the summed flow out of the export side across each
+    boundary may not exceed its limit in any hour (NESO's secured boundary transfers, which already
+    include outages; the links crossing it should then carry their physical capacity).
     Returns dict with per-hour redispatch cost (GBP, bids/offers only), up/down volumes (S, B), load
     shed behind constraints (S,), flows, zonal prices.
     """
@@ -76,8 +80,28 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
             n.add("Generator", f"{tag}{g}", bus=zone, p_nom=float(cap.max()),
                   p_max_pu=cap / cap.max(), marginal_cost=cost)
             names.append((f"{tag}{g}", tag, idx, cap))
+    def boundary_limits(n_, _snapshots):
+        if not boundaries:
+            return
+        import xarray as xr
+        m = n_.model
+        lp = m["Link-p"]
+        for name, north, limit in boundaries:
+            north = set(north)
+            sign = {}
+            for ln, l in n_.links.iterrows():
+                a, b = l.bus0 in north, l.bus1 in north
+                if a != b:
+                    sign[ln] = 1.0 if a else -1.0          # p > 0 flows bus0 -> bus1
+            if not sign:
+                continue
+            coef = xr.DataArray(list(sign.values()), coords={"name": list(sign)}, dims="name")
+            flow = (lp.sel(name=list(sign)) * coef).sum("name")
+            rhs = xr.DataArray(np.asarray(limit, dtype=float), coords={"snapshot": n_.snapshots}, dims="snapshot")
+            m.add_constraints(flow <= rhs, name=f"Boundary-{name}")
+
     n.optimize(solver_name="highs", solver_options={"output_flag": False}, progress=False,
-               include_objective_constant=False)
+               include_objective_constant=False, extra_functionality=boundary_limits)
     gen = n.generators_t.p
     up, down = np.zeros_like(schedule), np.zeros_like(schedule)
     cost_h = np.zeros(S)

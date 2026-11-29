@@ -1,0 +1,3 @@
+year,thermal_cost_bn,thermal_volume_twh,voltage_cost_bn,inertia_cost_bn,days,group_cost_bn_ESTEX,group_cost_bn_SCOTEX,group_cost_bn_SEIMP,group_cost_bn_SSE-SP,group_cost_bn_SSHARN,group_cost_bn_SWALEX
+2024,1.4825,11.0226,0.2016,0.0431,366,0.049,0.0905,0.0047,0.3668,0.0685,0.0
+2025,1.8309,12.5476,0.1962,0.0426,364,0.0036,0.157,0.0146,0.1155,0.031,0.0
