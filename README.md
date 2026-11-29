@@ -638,6 +638,14 @@ reserve; stochastic or rolling dispatch for forecast error).
 60. **Half-hourly resolution** (optional). GB settles in 30-minute periods; the market, storage
     dispatch and forecasts at half-hourly resolution, if items 57–58 show the hourly step matters.
 
+**Network constraints (Phase A, in progress on `roadmap/phaseA-constraints`, 29 Nov 2026).** The network
+stage is now a boundary model on five zones: B2, B4, B6 and B9, which capture 94–97 % of all mapped ETYS
+boundaries in 2030–2040 and about 90 % in 2025. Limits come from NESO's day-ahead limits in historical
+years and from ETYS capability by FES pathway in future years. It runs every hour, and CfD units bid
+their whole strike (PyPSA-GB's convention). 2025: £1.1bn against NESO's £1.29bn excluding premia.
+Study and status: [docs/network_study.md](docs/network_study.md). Next: interconnector counter-trading,
+and the premia (the maintainer's decision).
+
 61. ✅ (coarse) **Interconnector capacity markets.** Built as a first version: one
     `InterconnectorTrader` agent per explicitly allocated link (FR, BE, NL, DK1, DE) with the decision
     `ic_nomination` (threshold, share; rules: full capacity when the forecast spread beats the £12

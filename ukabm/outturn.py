@@ -29,6 +29,8 @@ METRICS = [
     ("carbon intensity, NESO basis, after BM redispatch (g/kWh)", "intensity_neso_post_bm_g_kwh", "ci_neso_genweighted"),
     ("carbon intensity, direct combustion (g/kWh)", "intensity_g_kwh", None),
     ("constraint cost (GBP bn)", "constraint_cost_bn", "constraint_cost_bn"),
+    # NESO's thermal constraint cost (Constraint breakdown), every year; includes BM premia
+    ("thermal constraint cost, NESO (GBP bn)", "constraint_cost_bn", "neso_thermal_cost_bn"),
     ("constraint cost excl. BM premia (GBP bn)", "constraint_cost_bn",
      lambda o: o["constraint_cost_bn"] - o["constraint_premia_bn"]),
     ("renewable curtailment in BM (TWh)", "curtailment_twh", "renewable_turndown_twh"),
@@ -70,6 +72,10 @@ def load_outturn() -> pd.DataFrame:
     hist = OUTTURN.parents[1] / "history" / "annual_inputs.csv"
     if hist.exists():
         out = out.join(pd.read_csv(hist, index_col="year")[["power_day_ahead_nominal"]], how="left")
+    neso = OUTTURN.parent / "neso_thermal_constraints.csv"
+    if neso.exists():
+        out = out.join(pd.read_csv(neso, index_col="year")[["thermal_cost_bn"]].rename(
+            columns={"thermal_cost_bn": "neso_thermal_cost_bn"}), how="left")
     rows = {}
     for f in sorted(OUTTURN.parent.glob("system_prices_*.csv")):    # Elexon, half-hourly -> hourly
         s = pd.read_csv(f)

@@ -166,3 +166,49 @@ Transition) × the monthly availability profile. Run on the agents' baseline fle
    * 2030 against NESO's CP30 estimate (£3.57bn).
 
 Phase B (the network inside the gap) needs the same future capacities, so step 1 serves both phases.
+
+## Built (29 Nov 2026)
+
+The network stage (`GBMarketModel.network_stage`) now has three scenario options, each keeping the
+earlier behaviour as an alternative:
+
+* **`network_model`:**
+  * `"boundaries"` (default): every link at a capacity that never binds, and B2, B4, B6 and B9
+    (`ukabm.boundaries.STAGE_BOUNDARIES`) limited each hour. Zones on the same side of every
+    boundary are merged, giving five buses.
+    * In a historical year run on its own data, the limits are NESO's day-ahead limits of
+      NKILGRMO, SSEN_S and SCOTEX.
+    * Otherwise they are ETYS 2025 capability for the year and FES pathway × the monthly
+      availability, with the Scottish outage derate of the year. B9 always uses ETYS capability.
+  * `"zonal"` keeps the 20-zone links.
+* **`network_sample`:** `"year"` (default) runs every hour, solved week by week (about 4 minutes per
+  network year). Twelve weeks gave £0.8bn against £1.07bn in 2025, because they miss the windy
+  spells. `"weeks"` and `"stratified"` remain as options.
+* **`cfd_bm_bid`:** `"strike"` (default) is PyPSA-GB's convention: a CfD unit bids its whole strike
+  while the contract pays. `"contract_value"` (strike − price) remains as an option.
+
+**Back-cast (model / NESO thermal constraint cost, £bn; NESO's figures include the premia, which LCP
+puts at £0.54bn in 2025):**
+
+| | 2021 | 2022 | 2023 | 2024 | 2025 |
+|---|---|---|---|---|---|
+| model | 0.5 | 1.1 | 0.6 | 0.8 | 1.1 |
+| NESO | 0.84 | 1.71 | 0.98 | 1.48 | 1.83 |
+
+* **2025, excluding premia:** £1.1bn against £1.29bn. Wind turned down is 7.2 against 10.4 TWh.
+* **The 20-zone links give the same answer** (£1.08bn), which confirms the five-zone choice.
+* **Before Phase A:** £0.7bn on 96 sampled hours.
+* **2021–2023:** these years use 2025 ETYS capabilities, because the NESO limits file covers 2024–25
+  only.
+
+**Still to do in Phase A:**
+* **Interconnector counter-trading at the boundaries** (PyPSA-GB `interconnector_counter_trade.py`).
+  Fixed imports landing behind B9 spill in 2035–40, and the price NESO pays for those trades needs a
+  source.
+* **The premia (the one quantity to set on 2025).** LCP puts £0.44bn on thermal offers and £0.10bn on
+  renewable bids above short-run cost. They would go in the agents' balancing policy (`bm_policy`),
+  and are for the maintainer to decide.
+* **Northern England:** Z9 combines the Lancashire coast with Merseyside, and the model's surplus
+  north of SSHARN3 is low. It matters less with B9 in the stage.
+* **Boundaries inside a single zone** (EC5, NW1–4): offshore wind sited off East Anglia or in the
+  Irish Sea could make them bind.
