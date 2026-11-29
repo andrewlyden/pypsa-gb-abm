@@ -100,7 +100,7 @@ State in the pull request which ones you re-ran and at which commit.
 | Script | What it does |
 |---|---|
 | `scripts/build_profiles.py <year> ...` | Builds hourly GB demand, onshore and offshore wind and solar profiles of one or more weather years from NESO and Elexon open data, with checks against DESNZ and NESO (`data/profiles/`). |
-| `scripts/build_fleet.py` | Builds the starting fleet (`data/fleet/fleet_2025.csv`) and the contracted pipeline (`pipeline_2025.csv`) from the DUKES station list, GB capacity by year and the CfD register. |
+| `scripts/build_fleet.py` | Builds the starting fleet (`data/fleet/fleet_2025.csv`) and the contracted pipeline (`pipeline_2025.csv`) from the DUKES station list, GB capacity by year, the CfD register and LCCC's CfD units (matched to stations by project, `data/fleet/cfd_stations.csv`). |
 | `scripts/build_costs.py` | Builds the technology cost table `data/parameters/cost_paths.csv` from DESNZ *Electricity Generation Costs 2025* (`data/history/desnz_generation_costs.csv`). |
 | `scripts/build_history.py` | Builds the annual historical inputs `data/history/annual_inputs.csv` (gas, coal, carbon and power prices 2010–2025, deflator, exchange rate) from `data/history/sources/`. |
 | `scripts/build_docs.py` | Builds the README and `docs/` as linked HTML pages in `site/` (not committed). |
