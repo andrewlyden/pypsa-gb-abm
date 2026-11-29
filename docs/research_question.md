@@ -46,7 +46,7 @@ changing that agent's rule.
 agents' system: the same emissions, or the same pathway (README item 10a). The gap is the distance from
 that corner. A **market-led corner** moves every row to the right.
 
-**Metrics.** Every run reports:
+**Metrics.** Every run reports (definitions, columns and limits: [metrics](metrics.md)):
 * system cost against the all-central corner;
 * consumer bills, including levies and network charges;
 * emissions;
@@ -59,7 +59,7 @@ that corner. A **market-led corner** moves every row to the right.
 | Step | Work | README items |
 |---|---|---|
 | **1. Finish what is open** | self-dispatch stages 1–3; the Phase A loose ends | 62 (new), Phase A |
-| **2. Foundations** | **F1 metrics table**: the five metrics for every run | 13, 40 |
+| **2. Foundations** | **F1 metrics table**: the five metrics for every run ([metrics](metrics.md)) | 13, 40 |
 | | **F2 planner held to the same target**: emissions-matched and pathway-matched | 10a |
 | | **F3 convergence below 3 %**: why merchant firms build too many batteries and CCGT | 7, 42 |
 | **3. Matrix rows as agent rules** | risk: contracts lower the cost of capital; CfD reform; merchant with PPAs | 37 |

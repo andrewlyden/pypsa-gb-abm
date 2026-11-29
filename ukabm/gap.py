@@ -29,6 +29,7 @@ import pandas as pd
 
 from .config import SOCIAL_DISCOUNT_RATE
 from .costs import COMPONENTS, present_value, total
+from .metrics import metrics_table
 from .model import GBMarketModel
 from .planner import evaluate, plan
 from .scenarios import LADDER, get_scenario, with_ideal
@@ -118,7 +119,8 @@ def _task(args):
 
 def run_many(tasks, jobs: int = 1, **kw) -> dict:
     """tasks: iterable of (scenario, seed, ideal_groups, label[, scenario overrides]). Returns
-    concatenated DataFrames, plus 'failed': a list of (label, seed, error) for runs that raised."""
+    concatenated DataFrames, 'metrics' (the five metrics per run and seed, ukabm.metrics), and
+    'failed': a list of (label, seed, error) for runs that raised."""
     args = [(t[0], int(t[1]), list(t[2]), t[3], t[4] if len(t) > 4 else None, kw) for t in tasks]
     if jobs > 1:
         with ProcessPoolExecutor(max_workers=jobs) as ex:
@@ -128,6 +130,7 @@ def run_many(tasks, jobs: int = 1, **kw) -> dict:
     ok = [r for r in res if "failed" not in r]
     out = {k: pd.concat([r[k] for r in ok], ignore_index=True) if ok else pd.DataFrame()
            for k in ("costs", "capacity", "annual")}
+    out["metrics"] = metrics_table(out)
     out["failed"] = [r["failed"] for r in res if "failed" in r]
     return out
 
