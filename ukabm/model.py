@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from .agents import GenCo, ImbalanceTrader, InterconnectorTrader, Plant, Supplier
-from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
+from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, SCOTTISH_ZONES, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
                      BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER,
                      demand_inertia,
@@ -454,19 +454,28 @@ class GBMarketModel(ModelBase):
         ys = sorted(path)
         return round(float(np.interp(online, ys, [path[y] for y in ys])), 3)
 
-    def cf_profile(self, tech, online=None):
+    def region_col(self, tech, zone):
+        """The profile column for *tech* in *zone*: the Scottish or the England and Wales series where the
+        profile file has it (config.SCOTTISH_ZONES), else the GB series; None for non-VRE."""
+        col = VRE_PROFILE.get(tech)
+        if col is None or zone is None:
+            return col
+        reg = col.replace("_cf", "_scot_cf" if zone in SCOTTISH_ZONES else "_ew_cf")
+        return reg if reg in self.prof.columns else col
+
+    def cf_profile(self, tech, online=None, zone=None):
         """Hourly capacity factor of a wind or solar plant (None for other technologies): the measured
         shape of the weather year for the existing fleet; for new build the same shape raised to the
         new-build annual capacity factor (see ``cf_key``) by a power transform, which lifts low and
         medium output most, as larger rotors and higher hubs do, and keeps the values in [0, 1]."""
-        col = VRE_PROFILE.get(tech)
+        col = self.region_col(tech, zone)
         if col is None:
             return None
         base = self.prof[col].values
         target = self.cf_key(tech, online)
         if target is None:
             return base
-        key = (tech, target)
+        key = (col, target)
         if key not in self._cf_cache:
             lo, hi = 0.05, 5.0                      # mean(base ** a) falls as a rises
             for _ in range(50):
@@ -535,7 +544,7 @@ class GBMarketModel(ModelBase):
             if p.tech in STORAGE_TECHS:
                 continue
             t = TECHS[p.tech]
-            prof = self.cf_profile(p.tech, p.online)
+            prof = self.cf_profile(p.tech, p.online, p.zone)
             if prof is None:
                 prof = t.availability if p.availability is None else p.availability
             avail = p.mw * prof
@@ -565,11 +574,11 @@ class GBMarketModel(ModelBase):
         groups = {}
         for j, b in enumerate(blocks):
             p = pmap[b.key]
-            prof = self.cf_profile(p.tech, p.online)
+            prof = self.cf_profile(p.tech, p.online, p.zone)
             if prof is None:
                 shape = ("flat", TECHS[p.tech].availability if p.availability is None else p.availability)
             else:
-                shape = ("profile", p.tech, self.cf_key(p.tech, p.online))
+                shape = ("profile", self.region_col(p.tech, p.zone), self.cf_key(p.tech, p.online))
             pol = ()
             if self.inflexibility and (p.tech in INFLEXIBILITY["min_stable"] or p.tech in INFLEXIBILITY["start_cost"]):
                 c = self._policy(p, "commitment_policy")

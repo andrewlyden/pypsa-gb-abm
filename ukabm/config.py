@@ -433,6 +433,12 @@ def holding_cost(settings: dict, tech: str) -> float:
 VRE_TECHS = {"wind_onshore", "wind_offshore", "solar"}
 # Column of the hourly profile table that gives each technology's capacity-factor shape.
 VRE_PROFILE = {"wind_onshore": "wind_onshore_cf", "wind_offshore": "wind_offshore_cf", "solar": "solar_cf"}
+# Regional wind shapes (29 Nov 2026): plant in a Scottish zone takes the Scottish series of its technology
+# (column + "_scot"), plant elsewhere the England and Wales series ("_ew"), where the profile file has them
+# (scripts/build_profiles.py: BM units by region). Scottish zones: the export side of ETYS B6 on the PyPSA-GB
+# zones. Wind north of B6 peaks in different hours from wind in England, which sets when the Scottish
+# boundaries bind (docs/network_study.md, "Constraint volume").
+SCOTTISH_ZONES = ("Z1_1", "Z1_2", "Z1_3", "Z1_4", "Z2", "Z3", "Z4", "Z5", "Z6")
 # Annual capacity factor of new wind and solar by the year a plant comes online (linear between
 # points, flat outside). The hourly profiles are measured on the existing fleet; new plant yields more
 # (larger rotors, higher hubs, sites further offshore). Empty: new build has the fleet's profile.
