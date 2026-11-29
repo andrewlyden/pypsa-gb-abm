@@ -6,6 +6,21 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Re-calibration of the short-run markets (29 Nov 2026; branch `roadmap/recalibration-g`)
+
+* **Interconnector traders** nominate after plant commitment, the flow a coupled market would give on
+  their own forecasts (was: full capacity whenever the forecast spread beat the trading cost, from the
+  pass before commitment).
+* **`INTRADAY_ERROR_SHARE` 0.5 → 0.3**, calibrated on 2025 Elexon net imbalance volume. New data:
+  `data/outturn/system_prices_<year>.csv` (Elexon, 2021–2025).
+* **Reserve sized on forecast error:** `RESERVE["forecast_z"] = 2.75` (NESO Dynamic Reserve Setting),
+  with `vre_share` now 0.
+* **PPAs:**
+  * wind and solar past its support counts as route-to-market volume;
+  * pay-as-produced PPA plant offers at minus its PPA price;
+  * `PlantView` gains `ppa_price` and `ppa_end`.
+* **Back-cast table** gains the imbalance volume and price against Elexon.
+
 ### Short-run markets (roadmap group G, 28 Nov 2026; branches `roadmap/56-*` to `roadmap/58-59-intraday-volumes`)
 
 Coarse first versions of every item, each choice an agent decision through `DecisionMaker`:

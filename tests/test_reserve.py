@@ -14,7 +14,7 @@ from ukabm.planner import _add_reserve, evaluate, reserve_settings
 warnings.filterwarnings("ignore")
 logging.disable(logging.INFO)
 
-S = dict(RESERVE, response_mw=3.0, vre_share=0.1, load_share=0.0, hours=1.0, shortfall_cost=1000.0)
+S = dict(RESERVE, response_mw=3.0, vre_share=0.1, load_share=0.0, hours=1.0, shortfall_cost=1000.0, forecast_z=0.0)   # the toys test the output-share rule
 
 
 def _solve(n, s, **kw):
@@ -124,3 +124,21 @@ def test_evaluator_with_and_without_the_requirement(run2030):
     # CCGT holds no reserve, so a small shortfall can be cheaper than committing more plant
     assert on["reserve_shortfall_mwh"] < 1e4 and off["reserve_shortfall_mwh"] == 0.0
     assert total(off["costs"]) <= total(on["costs"]) <= total(off["costs"]) * 1.02
+
+
+def test_reserve_is_sized_on_forecast_error():
+    """Re-calibration (29 Nov 2026): reserve = forecast_z x the real-time forecast error (NESO's Dynamic
+    Reserve Setting quantile), linear in wind and solar capacity, solar in daylight only."""
+    from ukabm.config import FORECAST_ERROR, INTRADAY_ERROR_SHARE
+    from ukabm.planner import forecast_reserve_coeffs
+    a, b, c = forecast_reserve_coeffs(RESERVE)
+    z = RESERVE["forecast_z"] * INTRADAY_ERROR_SHARE
+    assert (a, b, c) == pytest.approx((z * FORECAST_ERROR["demand_sd_mw"], z * FORECAST_ERROR["wind_sd_cf"],
+                                       z * FORECAST_ERROR["solar_sd_cf"]))
+    m = GBMarketModel(get_scenario("baseline"), seed=1, end=2025, network_every=0)
+    plants = m.active(2025)
+    req = m.forecast_reserve(RESERVE, plants)
+    wind = sum(p.mw for p in plants if p.tech in ("wind_onshore", "wind_offshore"))
+    night = np.asarray(m.prof.solar_cf.values) <= 0
+    assert np.allclose(req[night], a + b * wind)
+    assert req.max() > req[night].max()                            # solar adds in daylight

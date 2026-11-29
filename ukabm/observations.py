@@ -75,6 +75,8 @@ class PlantView:
     history: tuple = ()
     energy_history: tuple = ()
     cfd_paid_negative: bool = False
+    ppa_price: float = 0.0             # fixed-price pay-as-produced PPA (README item 59), GBP/MWh
+    ppa_end: int = 0
 
     def scheme(self, year):
         """The support that pays the plant in *year*: "ro", "cfd" or None (as Plant.scheme)."""
@@ -86,7 +88,9 @@ class PlantView:
         return cls(p.pid, p.tech, p.zone, p.mw, p.online, p.retire, p.support, p.strike, p.cfd_end,
                    p.ro_end, p.cm_price, p.cm_start, p.cm_end, p.efficiency, p.availability,
                    tuple(p.history) if with_history else (), tuple(p.energy_history) if with_history else (),
-                   getattr(p, "cfd_paid_negative", False))
+                   getattr(p, "cfd_paid_negative", False),
+                   float(p.ppa_price or 0.0) if getattr(p, "ppa_buyer", "") else 0.0,
+                   int(p.ppa_end or 0) if getattr(p, "ppa_buyer", "") else 0)
 
 
 @dataclass(frozen=True)

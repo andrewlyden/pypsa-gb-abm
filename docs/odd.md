@@ -458,7 +458,7 @@ limited to the build-rate limit × the years in which a decision could come onli
 bind the firms; scenario key `build_limits` changes them for both). Hours: one ordinary
 day in seven plus, for each period, the 8 days with the highest peak and the 8 with the highest mean
 of a reference net load, weighted to the year. Reserve and response are required every hour (1,800 MW
-of response on storage with an hour of energy behind it; reserve of 10 % of available wind and solar
+of response on storage with an hour of energy behind it; reserve sized on forecast error (NESO's Dynamic Reserve Setting quantile; 10 % of available wind and solar until 29 Nov 2026)
 on flexible plant and storage headroom), with shortfalls at £1,000/MWh.
 
 **Evaluator** (`planner.evaluate`). Least-cost dispatch of a given fleet over all 8,760 hours of one

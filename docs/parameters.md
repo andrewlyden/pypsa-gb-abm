@@ -122,7 +122,9 @@ storage), economic `life` (years), `lead_time` from decision to operation (years
 | Name | Value | Unit | Status | Basis | Used in |
 |---|---|---|---|---|---|
 | `RESERVE["response_mw"]` | 1800 | MW | sourced | largest infrequent infeed loss of the GB SQSS | `planner._add_reserve` |
-| `RESERVE["vre_share"]` | 0.10 | share of available wind and solar | assumed | stylised, matched to the battery trading pot | `planner._add_reserve` |
+| `RESERVE["vre_share"]` | 0.0 | share of available wind and solar | assumed | the earlier rule (0.10 until 29 Nov 2026), kept as an option | `planner._add_reserve` |
+| `RESERVE["forecast_z"]` | 2.75 | standard deviations of the real-time forecast error | sourced | NESO Dynamic Reserve Setting: the 0.997 quantile of upward reserve error (neso.energy/document/354026) | `planner.forecast_reserve_coeffs` |
+| `INTRADAY_ERROR_SHARE` | 0.3 | share of the day-ahead error left at intraday | calibrated | 2025 Elexon net imbalance volume, sd 0.60 GW (`data/outturn/system_prices_2025.csv`) | `GBMarketModel._forecast_errors` |
 | `RESERVE["load_share"]` | 0.0 | share of load | assumed | stylised | `planner._add_reserve` |
 | `RESERVE["hours"]` | 1.0 | h of stored energy per MW held | assumed | stylised | `planner._add_reserve` |
 | `RESERVE["shortfall_cost"]` | 1000 | £/MWh | assumed | stylised; makes a shortfall costly rather than infeasible | planner objective, evaluator cost |

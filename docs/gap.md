@@ -17,7 +17,66 @@ to the same build-rate limits as the planner. The earlier numbers, and the reser
 item 9 that was made on them, are kept further down where they still answer a question; each table
 says which model it comes from.
 
-## With the short-run markets (roadmap group G, 28 Nov 2026)
+## After the re-calibration of the short-run markets (29 Nov 2026)
+
+One pass over the short-run markets, as the maintainer decided: sources first, a parameter set on 2025
+only where no source gives it, and the other years and the volumes as checks
+([calibration](calibration.md)). Code at adc24f2; results in `results/gap_*.csv`.
+
+| run | optimal | agents | gap | investment | operation | gap % | vs baseline |
+|---|---|---|---|---|---|---|---|
+| **baseline** | **422** | **528** | **106 [102–111]** | **71** | **35** | **25.1** | |
+| item 56 off: fixed ancillary pot | 429 | 521 | 92 | 64 | 28 | 21.6 | −9.3 |
+| intraday off | 430 | 531 | 101 | 66 | 35 | 23.4 | −1.0 |
+| item 57 off: no inflexibility | 423 | 507 | 84 | 61 | 23 | 19.9 | −17.7 |
+| item 58 off: no forecast error or balancing | 426 | 517 | 91 | 76 | 16 | 21.5 | −10.3 |
+| item 61 off: every link coupled | 429 | 533 | 104 | 66 | 38 | 24.2 | +2.1 |
+| item 35 off: the central future | 429 | 528 | 99 | 62 | 37 | 23.1 | −2.6 |
+| competitive_benchmark (convergence, seeds 1–3) | 423 | 470 | 47 [47–54] | 25 | 22 | 11.2 | |
+
+The baseline is on seeds 1–3 (median seed, [range]); each item switched off is on seed 1, against the
+baseline's £101.7bn on that seed.
+
+**What changed:**
+* **Interconnector traders nominate on the committed market.** They forecast GB prices from the first
+  pass of the market, before plant commitment, so they missed the minimum stable output and
+  inertia-forced plant. They imported 3 GW into hours that then cleared below £10, and the 2025
+  back-cast mean price fell to £70 against £80 outturn. They now forecast the committed market and
+  nominate the flow a coupled market would give on their own forecasts. That is a behavioural
+  correction, and no parameter is fitted. The 2025 mean price is now £78.
+* **The intraday share of forecast error is set on 2025:** 0.3, where the earlier assumption was 0.5.
+  At 0.3 the real-time imbalance has the standard deviation of Elexon's net imbalance volume (0.60 GW).
+  The 2021–2024 check gives 0.5–0.6 GW against 0.6 GW every year.
+* **Balancing premiums stay at zero.** Elexon's imbalance prices do not identify them: a £30 premium
+  widens the imbalance price range by only £8 against a £46 gap. That gap comes from the day-ahead
+  price's own tails.
+* **Reserve is sized on forecast error.** NESO's Dynamic Reserve Setting targets the 0.997 quantile of
+  upward reserve error. The rule is linear in wind and solar capacity and is the same on both sides.
+  It replaces 10 % of wind and solar output, which was smallest exactly when the wind dropped. The
+  optimum now builds 8 GW of batteries in 2050 (5 GW before); the agents build 22 GW (16 GW before).
+* **PPAs are sourced** (README item 59; [calibration](calibration.md), check 4):
+  * wind and solar past its support counts as route-to-market volume on floating PPAs;
+  * a plant on a pay-as-produced PPA offers below zero;
+  * the suppliers' 10 % fixed-price discount stays.
+
+**Effects:**
+* **The gap moves little:** £106bn against £108bn, with operation £35bn against £37bn.
+* **The coupled run** is now within £2bn of the baseline (£6bn before). It still loses 10–210 GWh a year
+  from 2035: batteries hold reserve with an hour of energy behind it, against forecast errors that
+  persist for hours.
+* **The convergence test still fails:** 11.1–12.7 %. The merchant firms build 28 GW of batteries and
+  19 GW of CCGT against the optimum's 8 and 7, and 1 GW of gas CCS against 10.
+
+**Left open:**
+* **Battery revenue:** the 2025 stack is £32k/MW against Modo's £73k. The model is hourly (README
+  item 60).
+* **Day-ahead price tails** are too narrow, and the mean price is about £40–46/MWh from 2035.
+* **Net imports** are 8–12 TWh a year low in 2023–2025. This is the trade-off between the inertia
+  requirement and interconnector flows; the requirement keeps its sourced value.
+* **New-build fixed-price PPAs** are zero, because merchant wind and solar do not pay in the baseline.
+* **Constraint costs** (the network stage) are next: README Phase A, on a separate branch.
+
+## With the short-run markets (roadmap group G, 28 Nov 2026; before the re-calibration)
 
 Since the foundations measurement the agents trade in coarse first versions of the GB short-run markets,
 every choice an agent decision through `DecisionMaker` (rules as the default):
@@ -101,12 +160,8 @@ off is on seed 1, compared with the baseline's seed 1 (£103.0bn). Code at f7443
   it (the hydrogen part of the operation gap fell from £1.4bn to £0.3bn a year in 2050);
 * plant not committed day-ahead could not start in the intraday market.
 
-**Next: one re-calibration of the short-run markets**, as the maintainer decided:
-* balancing premiums;
-* the mean price;
-* reserve sizing on forecast error;
-* the trade-off between inertia and interconnector flows;
-* the PPA market.
+**Next: one re-calibration of the short-run markets**, as the maintainer decided (done: see the
+section above).
 
 The scenario runs further down (no_cfd, heat_push, the ladder and the others) are on the foundations
 model and have not been re-run. The figures on this page are not regenerated yet.
