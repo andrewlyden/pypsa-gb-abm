@@ -150,8 +150,10 @@ class ImbalanceTrader(AgentBase):
 
 class Supplier(AgentBase):
     """An electricity supplier with a share of GB demand (README item 59). It hedges next year's demand
-    forward and contracts PPAs with new wind and solar (decision ``hedge_policy``); its reward is the
-    profit and loss of those hedges (the retail margin is not modelled)."""
+    forward and contracts PPAs with new wind and solar (decision ``hedge_policy``), and chooses its day-ahead
+    demand position and how much of an integrated group's hedge it meets internally (``supply_policy``,
+    docs/self_dispatch.md stage 3); its reward is the profit and loss of those hedges (the retail margin is
+    not modelled)."""
 
     def __init__(self, model, name, share, risk_aversion=0.1, decider=None):
         super().__init__(model)
@@ -163,8 +165,13 @@ class Supplier(AgentBase):
         self.pnl = {}             # year -> GBP from forwards and PPAs
 
     def hedge_policy(self, year: int) -> dict:
-        obs = self.model.observation(self, "hedge_policy", year=year)
+        obs = self.model.observation(self, "hedge_policy", year=year, share=self.share)
         return validate("hedge_policy", self.decider.hedge_policy(obs), obs)
+
+    def supply_policy(self, year: int) -> dict:
+        """Self-dispatch stage 3 (docs/self_dispatch.md): its day-ahead long position and internal hedging."""
+        obs = self.model.observation(self, "supply_policy", year=year, share=self.share)
+        return validate("supply_policy", self.decider.supply_policy(obs), obs)
 
     def step(self):
         pass

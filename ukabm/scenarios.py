@@ -56,6 +56,8 @@ SCENARIO_KEYS = {
     "price_forecast_sd": "self-dispatch: a firm's day-ahead price forecast error, share of the median price (config.SELF_DISPATCH)",
     "niv_traders": "self-dispatch stage 2: imbalance traders take intraday positions against the expected imbalance (default true; needs the intraday market)",
     "niv_trader_logic": "decision maker of the imbalance traders (default rules)",
+    "supplier_long_bias": "self-dispatch stage 3: suppliers buy day-ahead their forecast plus their share of the measured long bias (config.SUPPLY_LONG_BIAS_MW; default true)",
+    "vertical_integration": "self-dispatch stage 3: integrated groups hedge their own supply book from their own generation, off the forward market (config.INTEGRATED_SUPPLY; default true)",
     "firm_correlation": "self-dispatch: correlation of firms' price forecast errors (config.SELF_DISPATCH; default 0)",
     "balancing": "day-ahead on forecasts, NESO balancing in real time, imbalance settlement (default true; item 58)",
     "inflexibility": "thermal minimum stable generation and start costs in the market and the evaluator (default true; item 57)",

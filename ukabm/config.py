@@ -199,6 +199,35 @@ SUPPLIERS = ({"name": "BigSupplier", "share": 0.40, "risk_aversion": 0.2},
              {"name": "MidSupplier", "share": 0.35, "risk_aversion": 0.1},
              {"name": "Challenger", "share": 0.25, "risk_aversion": 0.05})
 HEDGING = dict(forward_premium_slope=0.10, ppa_years=15)
+# Self-dispatch stage 3 (docs/self_dispatch.md). Suppliers' long bias: after P305 (one imbalance price, with
+# sharper prices, Nov 2015) the system ran on average 55 MW longer than before and was long in 68 % of
+# settlement periods against 62 % (Ofgem 2018, "Analysis of the first phase of the electricity balancing
+# significant code review", paras 2.27-2.28). Each supplier's day-ahead demand position is its forecast plus
+# its share of SUPPLY_LONG_BIAS_MW (decision supply_policy). ASSUMPTION: all of the shift is the suppliers'
+# (Ofgem does not split it by party) and it is the whole long bias (the pre-P305 bias is not measured).
+SUPPLY_LONG_BIAS_MW = 55.0
+# Vertical integration (stage 3): GenCo groups that own a supply book, the stylised supplier whose demand
+# includes it, and the book's share of GB demand (its electricity supply volume over 266 TWh, GB demand in
+# 2024, docs/calibration.md; held at that share in later years, an ASSUMPTION). The supplier's forward hedge
+# of this book is met first from the group's own expected unsupported output, with no trade and no premium
+# (CMA 2016, Energy market investigation final report, paras 7.18-7.19: supply arms buy directly from
+# generation arms; SSE's CSS reports internal matching of its own generation and supply). All four books sit
+# in BigSupplier (40 %), which stands for the large incumbent groups; together they are 32 % of demand.
+# Centrica (British Gas, 28.8 TWh in its CSS 2022) is not integrated in the model: its generation (3 % in CMA
+# 2016, mostly its 20 % of the AGRs) is held by EDF (NUCLEAR_OWNER).
+INTEGRATED_SUPPLY = {
+    # EDF Energy Customers Ltd, Consolidated Segmental Statement 2025: 9.9 TWh domestic + 36.2 TWh non-domestic
+    "EDF": ("BigSupplier", 46.1 / 266.0),
+    # SSE Business Energy (non-domestic only; SSE's domestic supply was sold to OVO in 2020), CSS year to
+    # March 2023: 12.1 TWh
+    "SSE": ("BigSupplier", 12.1 / 266.0),
+    # Drax Energy Solutions (I&C, and SME until 2025): electricity sales 16.0 TWh in 2024 (Drax ESG Performance
+    # Report 2024)
+    "Drax": ("BigSupplier", 16.0 / 266.0),
+    # ScottishPower Energy Retail: ASSUMPTION, about 4 million domestic and business customers (SPUK 2024
+    # accounts) x 2.7 MWh (Ofgem typical domestic consumption) = 11 TWh, plus business: 12 TWh
+    "ScottishPower": ("BigSupplier", 12.0 / 266.0),
+}
 # NESO's cross-border balancing trades (SO-to-SO): GBP/MWh above the neighbour's price it pays to import more,
 # or below it accepts to export more. NESO's GTMA trades at the interconnector landing boundaries bought at
 # MID + 35 (Historic GTMA Trades, Apr 2023 - Dec 2024; PyPSA-GB config/defaults/source/CP30.yaml); was an

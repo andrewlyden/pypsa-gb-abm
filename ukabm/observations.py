@@ -129,6 +129,7 @@ class Observation:
     # technologies: {"side", "mode", "grid", "cost" [H], "prices" [H, M] (its price at each markup in grid),
     # "accepted" [H, M] (MW NESO would accept at that price, given the competitors' current offers)}
     bm_market: dict | None = None
+    share: float | None = None       # a supplier's share of GB demand (supply_policy, hedge_policy)
 
     def to_dict(self) -> dict:
         """JSON-safe summary: arrays as mean / percentiles, tools and the generator left out."""
@@ -149,7 +150,7 @@ class Observation:
                     plant=None if self.plant is None else dict(tech=self.plant.tech, mw=self.plant.mw,
                                                                support=self.plant.support),
                     margin_per_kw=self.margin_per_kw, new=self.new, decision_year=self.year,
-                    holding_cost=self.holding_cost,
+                    holding_cost=self.holding_cost, share=self.share,
                     options=list(self.options))
 
 
@@ -218,6 +219,9 @@ ACTIONS = {
     # share of its expected unsupported output sold forward
     "hedge_policy": Policy((("forward_share", 0.0, 1.5), ("ppa_share", 0.0, 1.0), ("ppa_discount", 0.0, 0.5))),
     "forward_policy": Policy((("sell_share", 0.0, 1.0),)),
+    # self-dispatch stage 3: a supplier's day-ahead demand position, MW above its forecast (its long bias), and
+    # the share of its integrated groups' forward hedge met inside the group from their own generation
+    "supply_policy": Policy((("long_mw", -1e3, 1e3), ("internal_share", 0.0, 1.0))),
 }
 
 

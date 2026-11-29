@@ -121,6 +121,12 @@ class DecisionMaker:
         """A GenCo's share of its expected unsupported output sold forward for ``obs.year`` + 1 (item 59)."""
         raise NotImplementedError
 
+    def supply_policy(self, obs: "Observation") -> dict:
+        """A supplier's supply book for ``obs.year`` (docs/self_dispatch.md stage 3): ``{"long_mw", "internal_share"}``,
+        MW of day-ahead demand position above its forecast and the share of its integrated groups' forward
+        hedge met inside the group."""
+        raise NotImplementedError
+
     def learn(self, outcome: "Outcome") -> None:
         """Called once a year after settlement with the firm's realised profit. Default: nothing."""
 
@@ -175,6 +181,13 @@ class RuleBased(DecisionMaker):
 
     def forward_policy(self, obs):
         return {"sell_share": 0.5}
+
+    def supply_policy(self, obs):
+        # contract the supplier's share of the measured long bias above forecast demand (config.SUPPLY_LONG_BIAS_MW);
+        # an integrated group hedges its own supply book from its own generation first (config.INTEGRATED_SUPPLY;
+        # ASSUMPTION: all of it, an upper bound, since CMA 2016 found integrated firms trade several times their
+        # own volumes)
+        return {"long_mw": float(obs.share or 0.0) * float(_config.SUPPLY_LONG_BIAS_MW), "internal_share": 1.0}
 
     def da_position(self, obs):
         return {"bias": 0.0}                   # sell the forecast

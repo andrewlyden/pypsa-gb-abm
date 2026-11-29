@@ -49,10 +49,10 @@ def test_self_dispatch_trades_positions_and_central_does_not():
 
 
 def test_perfect_forecasts_and_free_trading_give_central_prices(monkeypatch):
-    """With no forecast error and no trading cost, self-dispatch reproduces central clearing."""
+    """With no forecast error, no trading cost and no long bias, self-dispatch reproduces central clearing."""
     monkeypatch.setattr(decisions.RuleBased, "exchange_policy",
                         lambda self, obs: {"sell_margin": 0.0, "buyback_margin": 0.0})
-    _, _, rs = _market({"price_forecast_sd": 0.0})
+    _, _, rs = _market({"price_forecast_sd": 0.0, "supplier_long_bias": False})   # no stage-3 long bias
     _, _, rc = _market({"dispatch": "central"})
     # not exact: grouped by owner, equal-priced blocks fill the marginal hour one after another instead of
     # pro rata, which changes a few commitments (median difference 0, mean absolute about GBP 0.6/MWh)
