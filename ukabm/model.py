@@ -27,7 +27,8 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, INTRADAY_ONLY_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS,
                      FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
-                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, INTEGRATED_SUPPLY, IC_NOMINATION_COST, REGO_PRICE)
+                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, INTEGRATED_SUPPLY, IC_NOMINATION_COST, REGO_PRICE,
+                     CFD_FROM_AR4_OFFER)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
@@ -874,7 +875,33 @@ class GBMarketModel(ModelBase):
         # is exceeded in that share of hours.
         limited = {p.pid: min(CFD_MAX_LOAD_FACTOR[p.tech] / (p.availability or TECHS[p.tech].availability), 1.0)
                    for p in plants if p.tech in CFD_MAX_LOAD_FACTOR and p.scheme(year) == "cfd"}   # share of hours
+        # AR2-3 CfDs (paid_negative 2): not paid in runs of 6+ negative hours, so in hours the pass-1 forecast puts
+        # inside such a run they offer as an AR4 unit would (docs/evidence.md, CfD negative-price rules)
+        six = {p.pid for p in plants if int(getattr(p, "cfd_paid_negative", 0) or 0) == 2 and p.scheme(year) == "cfd"}
+        if six:
+            neg = np.asarray(p1) < 0
+            in_long = np.zeros(self.H, bool)
+            start = None
+            for h in range(self.H + 1):
+                if h < self.H and neg[h]:
+                    start = h if start is None else start
+                elif start is not None:
+                    if h - start >= 6:
+                        in_long[start:h] = True
+                    start = None
+            if in_long.any():
+                pmap6 = {p.pid: p for p in plants}
+                for b in plant_blocks:
+                    if b.key in six:
+                        p6 = pmap6[b.key]
+                        ys = sorted(REGO_PRICE)
+                        rego = float(REGO_PRICE[min(max(int(year), ys[0]), ys[-1])])
+                        b.price = np.where(in_long, CFD_FROM_AR4_OFFER - rego,
+                                           np.broadcast_to(np.asarray(b.price, dtype=float), (self.H,)))
+                limited = limited or {}
+                limited.setdefault("__six__", None)
         if limited:
+            limited.pop("__six__", None)
             for b in plant_blocks:
                 if b.key in limited:
                     b.price = np.maximum(b.price, float(np.quantile(p1, 1.0 - limited[b.key])))

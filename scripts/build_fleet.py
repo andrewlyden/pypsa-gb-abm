@@ -130,6 +130,9 @@ REGISTER_TECH = {"offshore": "wind_offshore", "offshore_scotland": "wind_offshor
                  "remote_island_wind": "wind_onshore", "solar": "solar"}
 # contracts paid at negative prices (investment contracts always; rounds 2-3 unless six hours run negative)
 PAID_NEGATIVE = {"Investment Contract", "AR1", "AR2", "AR3"}
+# AR2 and AR3 are not paid in runs of 6 or more negative hours (BEIS 2020 AR4 consultation p. 45); investment
+# contracts and AR1 are always paid (DECC 2015 consultation paras 50-52). paid_negative: 1 always, 2 six-hour rule
+SIX_HOUR_RULE = {"AR2", "AR3"}
 # LCCC portfolio (cfd_contract_portfolio_status.csv) -> model technology, register technology and round.
 # LCCC lists AR7a (onshore wind, solar: DESNZ results of 10 Feb 2026) under "Allocation Round 7".
 LCCC_TECH = {"Offshore Wind": "wind_offshore", "Onshore Wind": "wind_onshore",
@@ -345,7 +348,7 @@ def contracts(units: pd.DataFrame, fleet_year: int) -> pd.DataFrame:
     u = u[u.start_date.notna()].copy()
     u["cfd_start"] = u.start_date.map(cfd_start_year)
     u["strike_2012"] = [strike_of(reg, r.cfd_round, r.reg_tech, r.tech, r.delivery_year, r.register_note) for r in u.itertuples()]
-    u["paid_negative"] = u.cfd_round.isin(PAID_NEGATIVE).astype(int)
+    u["paid_negative"] = u.cfd_round.isin(PAID_NEGATIVE).astype(int) + u.cfd_round.isin(SIX_HOUR_RULE).astype(int)
     return u.reset_index(drop=True)
 
 
@@ -559,7 +562,7 @@ def build(fleet_year: int = 2025, lccc: Path | str | None = None):
     pipe = left.groupby(["tech", "online", "cfd_round"], as_index=False).agg(
         mw=("mw", "sum"), strike_2012=("strike_2012", lambda s: float(np.average(s, weights=left.loc[s.index, "mw"]))))
     pipe["support_end"] = pipe.online + CFD_YEARS - 1
-    pipe["paid_negative"] = pipe.cfd_round.isin(PAID_NEGATIVE).astype(int)
+    pipe["paid_negative"] = pipe.cfd_round.isin(PAID_NEGATIVE).astype(int) + pipe.cfd_round.isin(SIX_HOUR_RULE).astype(int)
     return fleet, pipe.round({"mw": 1, "strike_2012": 2}), st
 
 

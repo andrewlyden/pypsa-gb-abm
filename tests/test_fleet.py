@@ -201,3 +201,12 @@ def test_pipeline_is_at_most_the_unbuilt_lccc_contracts():
         assert mw <= unbuilt.get((rnd, tech), 0.0) + 0.1, (rnd, tech)
     # Hornsea 4 (AR6, 2,400 MW) was terminated in 2025
     assert pipe[(pipe.cfd_round == "AR6") & (pipe.tech == "wind_offshore")].mw.sum() < 2600
+
+
+def test_cfd_negative_price_rules_by_round():
+    """paid_negative: 0 AR4+ (never paid at negative prices), 1 investment contracts and AR1 (always paid),
+    2 AR2-3 (not paid in runs of 6+ negative hours; BEIS 2020)."""
+    t = pd.read_csv(FLEET / "fleet_2025.csv")
+    cfd = t[t.support == "cfd"]
+    assert set(cfd.paid_negative) <= {0, 1, 2}
+    assert cfd[(cfd.tech == "wind_offshore") & (cfd.paid_negative == 2)].mw.sum() > 3000   # Moray East, Hornsea 2, Triton Knoll

@@ -54,7 +54,9 @@ def test_perfect_forecasts_and_free_trading_give_central_prices(monkeypatch):
                         lambda self, obs: {"sell_margin": 0.0, "buyback_margin": 0.0})
     _, _, rs = _market({"price_forecast_sd": 0.0, "supplier_long_bias": False})   # no stage-3 long bias
     _, _, rc = _market({"dispatch": "central"})
-    # not exact: grouped by owner, equal-priced blocks fill the marginal hour one after another instead of
-    # pro rata, which changes a few commitments (median difference 0, mean absolute about GBP 0.6/MWh)
+    # not exact, for two reasons: grouped by owner, equal-priced blocks fill the marginal hour one after another
+    # instead of pro rata; and where the scarcity mark-up lifts the price above the marginal offer, a price-taking
+    # firm commits all its plant while the central heuristic commits what was dispatched (tight hours; more of
+    # them since inertia from demand was counted, 29 Nov 2026). Median difference 0; mean about GBP 1.1-1.4/MWh
     d = rs["price"] - rc["price"]
-    assert np.median(np.abs(d)) == pytest.approx(0.0, abs=1e-6) and np.mean(np.abs(d)) < 1.0
+    assert np.median(np.abs(d)) == pytest.approx(0.0, abs=1e-6) and np.mean(np.abs(d)) < 2.0
