@@ -24,7 +24,8 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
                      BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER,
                      demand_inertia,
-                     FORECAST_ERROR, IMPLICIT_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS, FUTURE_SHOCKS,
+                     FORECAST_ERROR, IMPLICIT_IC_MARKETS, INTRADAY_ONLY_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS,
+                     FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
                      NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, INTEGRATED_SUPPLY)
 from .data import PyPSAGBData
@@ -520,8 +521,12 @@ class GBMarketModel(ModelBase):
                 fp = observed[mkt].values * fx
             else:
                 fp = ref * decarb * IC_PRICE_LEVEL[mkt if mkt in IC_PRICE_LEVEL else "continent"] * shape[mkt].values
-            imports.append(Block(-1 - k, fp + IC_SPREAD, IC_AVAILABILITY * mw))
-            exports.append(Block(-11 - k, fp - IC_SPREAD, IC_AVAILABILITY * mw, demand_bid=True))
+            # links with no day-ahead allocation (config.INTRADAY_ONLY_IC_MARKETS) carry nothing day-ahead; their
+            # capacity is cleared at the intraday stage (GBMarketModel._balance)
+            da = 0.0 if mkt in INTRADAY_ONLY_IC_MARKETS else 1.0
+            self.__dict__.setdefault("_ic_intraday_cap", {})[mkt] = IC_AVAILABILITY * mw
+            imports.append(Block(-1 - k, fp + IC_SPREAD, da * IC_AVAILABILITY * mw))
+            exports.append(Block(-11 - k, fp - IC_SPREAD, da * IC_AVAILABILITY * mw, demand_bid=True))
         return imports, exports, sum(caps.values()), ref
 
     def blocks(self, plants, year, carbon=None):
@@ -974,6 +979,24 @@ class GBMarketModel(ModelBase):
                 id_av = np.clip(a / max(p.mw, 1e-9) + fid["solar" if p.tech == "solar" else "wind"], 0.0, 1.0) * p.mw
                 s = float(self._policy(p, "intraday_policy")["trade_share"])
                 target[pid] = offered[pid] + s * (id_av - offered[pid])
+            # links coupled only in the intraday auctions (config.INTRADAY_ONLY_IC_MARKETS): their flows follow the
+            # spread between the neighbour's price and the GB day-ahead price beyond the trading spread, up to the
+            # link's capacity; GB's flexible units meet them in the intraday auction (sem_net: export - import)
+            sem_net = np.zeros(self.H)
+            if fid is not None:
+                names_ic = sorted(self.data.interconnector_mw_by_market(year))
+                disp = disp.copy()
+                for k, name in enumerate(names_ic):
+                    if name not in INTRADAY_ONLY_IC_MARKETS:
+                        continue
+                    ji, jx = len(plant_blocks) + k, len(plant_blocks) + len(ic_blocks) + k
+                    fp = np.broadcast_to(np.asarray(allb[ji].price, dtype=float), (self.H,)) - IC_SPREAD
+                    cap_i = self.__dict__.get("_ic_intraday_cap", {}).get(name, 0.0)
+                    f_imp = np.where(fp + IC_SPREAD < price, cap_i, 0.0)
+                    f_exp = np.where(fp - IC_SPREAD > price, cap_i, 0.0)
+                    disp[:, ji] += f_imp
+                    disp[:, jx] -= f_exp              # export buy-back below zero = exported
+                    sem_net = sem_net + f_exp - f_imp
             online0, starts0, disp_da, stor_da0 = dict(getattr(self, "_online_pid", {})), dict(starts), disp, stor
             # NESO's inertia and reserve actions in real time (scenario neso_actions "balancing"): the forced plant's
             # minimum stable output, by plant
@@ -989,7 +1012,7 @@ class GBMarketModel(ModelBase):
                 st, d_, s_ = dict(starts0), disp_da, stor_da0
                 if fid is not None:
                     idr = self._balance(year, plants, allb, d_, price, s_, resp, target, offered,
-                                        fid["demand"] - e_dem + uns + x, len(plant_blocks), len(ic_blocks),
+                                        fid["demand"] - e_dem + uns + x + sem_net, len(plant_blocks), len(ic_blocks),
                                         policy_kind="intraday_policy", uniform=True)
                     d_, s_ = idr["disp"], idr["storage"]
                     # what the traders bought intraday was generated: real time is that much less short;
@@ -1148,7 +1171,7 @@ class GBMarketModel(ModelBase):
         ic_blocks, x_blocks = list(ic_blocks), list(x_blocks)
         fc_ic, fc_x = list(ic_blocks), list(x_blocks)
         for k, name in enumerate(names):
-            if name in IMPLICIT_IC_MARKETS:
+            if name in IMPLICIT_IC_MARKETS or name in INTRADAY_ONLY_IC_MARKETS:
                 continue
             imp, exp = ic_blocks[k], x_blocks[k]
             fp = np.broadcast_to(np.asarray(imp.price, dtype=float), (H,)) - IC_SPREAD
@@ -1305,6 +1328,24 @@ class GBMarketModel(ModelBase):
         caps = self.data.interconnector_mw_by_market(year)
         for k, name in enumerate(names):             # implicitly coupled links re-trade in real time
             ji, jx = n_plant + k, n_plant + n_import + k
+            if name in INTRADAY_ONLY_IC_MARKETS and policy_kind == "intraday_policy":
+                # coupled in the intraday auctions only: import more (or export less) and export more (or import
+                # less) within the link's capacity, at the neighbour's price +/- the spread
+                imp, exp = allb[ji], allb[jx]
+                cap_i = self.__dict__.get("_ic_intraday_cap", {}).get(name, 0.0)
+                imp_now = np.clip(disp[:, ji], 0.0, None)
+                exp_now = np.clip(np.broadcast_to(np.asarray(exp.avail, dtype=float), (H,)) - disp[:, jx], 0.0, None)
+                p_imp = np.broadcast_to(np.asarray(imp.price, dtype=float), (H,))
+                p_exp = np.broadcast_to(np.asarray(exp.price, dtype=float), (H,))
+                offers.append(Block(len(offers), p_imp, np.clip(cap_i - imp_now, 0.0, None)))
+                o_ref.append(("ic", ji))
+                offers.append(Block(len(offers), p_exp, exp_now))
+                o_ref.append(("ic", jx))
+                bids.append(Block(len(bids), p_exp, np.clip(cap_i - exp_now, 0.0, None)))
+                b_ref.append(("ic", jx))
+                bids.append(Block(len(bids), p_imp, imp_now))
+                b_ref.append(("ic", ji))
+                continue
             if name not in IMPLICIT_IC_MARKETS or policy_kind == "bm_policy":
                 # explicitly allocated links, and in real time every link (cross-border flows are fixed at gate
                 # closure; docs/self_dispatch.md): the flows stand; NESO may trade across them (SO-to-SO),
@@ -1316,7 +1357,7 @@ class GBMarketModel(ModelBase):
                     f_exp = np.broadcast_to(np.asarray(exp.avail, dtype=float), (H,))
                     v_imp = np.broadcast_to(np.asarray(imp.value, dtype=float), (H,))
                     v_exp = np.broadcast_to(np.asarray(exp.value, dtype=float), (H,))
-                elif name in IMPLICIT_IC_MARKETS:    # coupled: the day-ahead and intraday flows
+                elif name in IMPLICIT_IC_MARKETS or name in INTRADAY_ONLY_IC_MARKETS:   # the scheduled flows
                     f_imp = np.clip(disp[:, ji], 0.0, None)
                     f_exp = np.clip(np.broadcast_to(np.asarray(exp.avail, dtype=float), (H,)) - disp[:, jx], 0.0, None)
                     v_imp = np.broadcast_to(np.asarray(imp.price, dtype=float), (H,))
