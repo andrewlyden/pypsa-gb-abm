@@ -66,7 +66,7 @@ Detail lives in the linked docs; this page is the index of evidence.
 | TCLC redress | Beatrice £33.14m; SSE Foyers £9.78m (penalty, Sep 2023); Drax pumped storage £6.12m (2019–22); Dorenell £5.53m; EP SHB (penalty Dec 2023); "fifth action since 2023" | ofgem.gov.uk decisions and press releases (verified 29 Nov 2026) | source | `bm_tclc` default off (enforced after the fact) |
 | IOLC (SLC 20B, Oct 2023): clean spark spread in accepted offers | £421/MWh (winter 2022–23) → £75–82; spend £23m → under £3m a winter; 8 Jan 2025 offers £2,900–5,750/MWh legal, £19m to three gas plants | Ofgem, Nov 2025 | source | check for per-period markups |
 | BM concentration | HHI mean 2,680, median 2,376 | NESO pricing proposal | source | context |
-| Wind generators set BM turn-off prices above opportunity cost | – | Intini & Waterson 2023, IJIO (WRAP) | source (full text not yet read) | check for wind markups |
+| Scottish RO wind constraint payments against opportunity cost (107 farms, May 2018 – Sep 2019) | "almost £70" per MWh constrained against an RO value "under £50" (about +40 %); payment HHI 2,767 against output HHI 972 (ScottishPower, SSE about 20 % each); FPNs overstated when constraints were likely; capping at £50 saves £36.6m a year | Intini & Waterson 2023, IJIO (WRAP open copy) | source | check for the constraint-zone equilibrium (wind bid markups) |
 | Bid-offer prices are submitted per settlement period | – | BSC / Elexon BOD | source | per-period markups |
 
 ## 5. Constraints and the network ([network_study.md](network_study.md))
@@ -125,7 +125,12 @@ Detail lives in the linked docs; this page is the index of evidence.
 | Minimum half-hourly CCGT output | 2.5 GW (2019) → 1.2 GW (2025) | NESO data via pv-magazine, Jun 2026 | source | CHP must-run share 0.30 |
 | CCGTs in GB-negative hours, 2025 | 2.7 GW (model 0.3) | Elexon FUELHH | data | motivated CHP must-run |
 | CHP CCGTs | Grain 1,404, VPI Immingham 1,252, Saltend 1,200, Fellside 105 MW | DUKES 5.11 (CHP flag) | source | `support: chp` |
-| Who sets GB negative prices | not found in any source | – | – | open |
+| Who sets GB negative prices | no published bid-curve analysis; drivers: subsidised renewables, nuclear must-run, interconnectors (Modo 2024); REGOs keep "most negative prices above −£5/MWh"; interconnectors increasingly set the most negative prices at midday | Modo Sep 2024 (teaser); Aurora; Watt-Logic May 2025 | source | merchant offer at −REGO; midday interconnector tail open |
+| Embedded benefits at negative prices | about £0–1/MWh: avoided BSUoS ended Apr 2021 (CMP333), BSUoS off generators Apr 2023 (CMP308); TNUoS embedded export tariff only in Triads; AAHEDC £0.41/MWh | Ofgem CMP333; NESO BSUoS, AAHEDC | source | ruled out as a source of negative-price depth |
+| Embedded capacity 2025 | wind 6.6 GW; solar 17.2 → 21.6 GW; FiT 6.49 GW (99 % solar) | NESO embedded forecasts; Ofgem FiT report | source | not yet used (price-taking small solar) |
+| Price forecast accuracy, state of the art | MAE about 10–14 % of price (EPEX-DE benchmarks); no evidence that generators forecast better than public models | Lago et al. 2021; Ben Amor et al. 2024 | source | keeps `SELF_DISPATCH.price_forecast_sd` 0.14 |
+| Negative-price runs (MID, hourly) | share of negative hours in runs of 6 h or more: 41 % (2023), 42 % (2024), 54 % (2025); median run 2–4 h | Elexon MID | data | AR2–3 CfD 6-hour rule matters about half the time (open: run-aware AR2–3 offers) |
+| CfD negative-price rule by round | investment contracts and AR1 paid at negative prices; AR2–3 not paid in runs of 6+ hours; AR4+ never | DECC 2015 consultation; BEIS 2020 | source | model: IC/AR1–3 bid −strike; AR2–3 should bid about 0 in expected long runs (open) |
 | Depth of negative prices, 2025 | MID: 488 negative half-hours, mean −£10.8, 10th percentile −£26, min −£103. Model: 212 negative hours, all at −£0.5 (merchant wind's offer less its £1 REGO); with REGO at 0 the model has 4 | Elexon MID; model | data | open: the count matches only through near-zero offers; the depth is missing (candidate: embedded benefits, untested) |
 | 2025 price decomposition (no network) | all fixes £74.2; SEM back in day-ahead +£3.3; central dispatch +£3.1; traders at £12 +£0.9; NESO actions in day-ahead 0 | model | data (model) | the 6 % shortfall against MID is SEM intraday-only and self-dispatch over-commitment |
 | Day-ahead baseload price | 2021–25: £127.5 / 211.8 / 97.3 / 75.7 / 83.9 (nominal) | data/history/annual_inputs.csv | source | comparator besides MID (MID 2025: £79.9) |
@@ -166,5 +171,5 @@ Belgium, Netherlands and Denmark flow against price too often; constraint cost a
 
 * Who sets GB's shallow negative prices (£0 to −£30): no source found.
 * Why North Sea Link rarely exports: no source found. The auction timing (09:50, before the main GB auction) is the likely reason.
-* Hourly markups by wind farm in constraint periods: Intini & Waterson to read in full.
+* Hourly markups by wind farm in constraint periods: Intini & Waterson give averages (+40 % over the RO value), not hourly patterns.
 * The 1.7 TWh of 2025 Scottish turn-down in hours with no day-ahead excess: within-day (NESO BMU wind forecasts by region are a usable source).
