@@ -92,6 +92,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+CHP_MIN_STABLE = 0.45     # = ukabm.config.INFLEXIBILITY["min_stable"]["ccgt"] (kept here: the script runs standalone)
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data" / "fleet"
 RAW = OUT / "raw"
@@ -460,6 +462,15 @@ def build(fleet_year: int = 2025, lccc: Path | str | None = None):
     st["zone"] = nearest_zone(st)
     firm_of = pd.read_csv(OWNERS).set_index("company").firm
     st["owner"] = st.company.map(firm_of).fillna(FRINGE)
+    # heat-led CHP CCGTs (DUKES 5.11 "CHP" = Yes: Grain, VPI Immingham, Saltend, Fellside, 3.96 GW): the
+    # minimum stable output runs for the heat customer whatever the power price (support "chp": must-run in the
+    # market); the rest of the station is a flexible CCGT. Minimum stable share as config.INFLEXIBILITY.
+    st["chp_heat"] = 0
+    if "CHP" in st.columns:
+        chp = (st.tech == "ccgt") & st["CHP"].astype(str).str.strip().str.lower().str.startswith("y")
+        heat = st[chp].assign(mw=st.loc[chp, "mw"] * CHP_MIN_STABLE, chp_heat=1)
+        st.loc[chp, "mw"] = st.loc[chp, "mw"] * (1 - CHP_MIN_STABLE)
+        st = pd.concat([st, heat], ignore_index=True)
     listed = st[st.tech.isin(VRE)].groupby(["tech", "zone", "owner"]).mw.sum()     # station list, by firm
     units = contracts(lccc_units(lccc), fleet_year)
     held, unlisted, used, placed = assign_support(st, units, fleet_year)
@@ -490,7 +501,8 @@ def build(fleet_year: int = 2025, lccc: Path | str | None = None):
     missed = set(carve.index) - {(t, int(y)) for t in VRE for y in nat[nat.tech == t].year if y <= fleet_year}
     if missed:
         raise ValueError(f"CfD capacity in years without GB additions: {sorted(missed)}")
-    rest = [other_support(dict(tech=s.tech, year=int(s.year), zone=s.zone, owner=s.owner), float(s.mw))
+    rest = [{**other_support(dict(tech=s.tech, year=int(s.year), zone=s.zone, owner=s.owner), float(s.mw)),
+             **({"support": "chp", "support_end": 0} if int(s.get("chp_heat", 0)) else {})}
             for _, s in st[~st.tech.isin(VRE + STATION_TECHS)].iterrows()]
     st = pd.concat([pd.DataFrame(rest + [r for r in held if r["tech"] not in VRE]),
                     pd.DataFrame(vre_rows + cfd_vre)], ignore_index=True)

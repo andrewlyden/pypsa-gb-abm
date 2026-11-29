@@ -78,6 +78,7 @@ class PlantView:
     ppa_price: float = 0.0             # fixed-price pay-as-produced PPA (README item 59), GBP/MWh
     ppa_end: int = 0
     cfd_start: int = 0                 # first year the CfD pays (0: from the start)
+    must_run: bool = False             # heat-led CHP part of a CCGT (runs whatever the power price)
 
     def scheme(self, year):
         """The support that pays the plant in *year*: "ro", "cfd" or None (as Plant.scheme)."""
@@ -92,7 +93,7 @@ class PlantView:
                    getattr(p, "cfd_paid_negative", False),
                    float(p.ppa_price or 0.0) if getattr(p, "ppa_buyer", "") else 0.0,
                    int(p.ppa_end or 0) if getattr(p, "ppa_buyer", "") else 0,
-                   int(getattr(p, "cfd_start", 0) or 0))
+                   int(getattr(p, "cfd_start", 0) or 0), bool(getattr(p, "must_run", False)))
 
 
 @dataclass(frozen=True)

@@ -55,6 +55,7 @@ class Plant:
     availability: float | None = None   # overrides Tech.availability (e.g. legacy AGR fleet)
     efficiency: float | None = None     # overrides Tech.efficiency (e.g. older CCGT fleet)
     route: str = "initial"              # how it came about: initial | pipeline | cfd | cm | merchant
+    must_run: bool = False              # heat-led CHP: runs whatever the power price (fleet support "chp")
     cfd_paid_negative: bool = False     # CfD of the investment contracts or rounds 1-3: paid at negative prices
     ppa_price: float = 0.0              # README item 59: PPA price (GBP/MWh of output), buyer and last year
     ppa_buyer: str = ""

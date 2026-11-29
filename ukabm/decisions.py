@@ -148,7 +148,7 @@ class RuleBased(DecisionMaker):
             if plant.ppa_end >= year and plant.ppa_price > 0:   # paid the PPA price per MWh generated
                 return min(MERCHANT_RENEWABLE_OFFER, -plant.ppa_price)
             return MERCHANT_RENEWABLE_OFFER
-        if plant.tech in ("other", "nuclear"):
+        if plant.tech in ("other", "nuclear") or getattr(plant, "must_run", False):
             return MUST_RUN_OFFER           # waste, CHP and nuclear plant runs whatever the price
         if scheme == "ro":
             return srmc - roc               # fuelled RO plant (biomass): runs down to cost less the ROC value

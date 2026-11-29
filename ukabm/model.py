@@ -289,6 +289,8 @@ class GBMarketModel(ModelBase):
                     kw = dict(support="cfd", strike=float(r.strike_2012) * CPI_2012_TO_2024, cfd_end=int(r.support_end),
                               cfd_paid_negative=bool(getattr(r, "paid_negative", 0)),
                               cfd_start=int(getattr(r, "cfd_start", 0) or 0))   # merchant before the contract starts
+                elif r.support == "chp":            # heat-led CHP CCGT: minimum stable output, must-run
+                    kw = dict(must_run=True)
                 elif r.support == "ro":
                     kw = dict(support="ro", ro_end=int(r.support_end))
                     if tech == "biomass":           # then the low-carbon dispatchable CfD
