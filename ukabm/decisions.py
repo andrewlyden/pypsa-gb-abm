@@ -182,7 +182,7 @@ class RuleBased(DecisionMaker):
         b = obs.bm_market
         period = b.get("period")
         return pay_as_bid_markup(b["cost"], b["prices"], b["accepted"], b["grid"], per_hour=period in ("hour", "day"),
-                                 block=24 if period == "day" else 1)
+                                 block=24 if period == "day" else 1, extra=b.get("extra_profit"))
 
     def niv_policy(self, obs):
         # the measured response of balancing positions to the expected imbalance price (config.NIV_TRADING)

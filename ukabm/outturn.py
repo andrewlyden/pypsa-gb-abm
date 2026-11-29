@@ -65,6 +65,8 @@ METRICS = [
     ("pumped storage discharge (TWh)", "gen_pumped_hydro", "gen_storage"),
     ("coal (TWh)", lambda r: r.get("gen_coal", 0.0), "gen_coal"),
     ("other (CHP, waste, oil) (TWh)", lambda r: r.get("gen_other", 0.0), "gen_other"),
+    ("imports after balancing (TWh; metered basis)", "imports_after_balancing_twh", "ic_imports_twh"),
+    ("exports after balancing (TWh; metered basis)", "exports_after_balancing_twh", "ic_exports_twh"),
     ("imports (TWh)", "gen_imports", "ic_imports_twh"),
     ("exports (TWh)", "export_twh", "ic_exports_twh"),
     ("net imports (TWh)", lambda r: r["gen_imports"] - r["export_twh"], "ic_net_imports_twh"),
@@ -140,9 +142,15 @@ def load_outturn() -> pd.DataFrame:
             m = pd.read_csv(mid)
             d = s.merge(m[m["volume"] > 0], on=["settlementDate", "settlementPeriod"])
             rows[int(f.stem.split("_")[-1])]["mid_volume_twh"] = float(m["volume"].sum()) / 1e6
-            sp = d["system_price"] - d["price"]
-            rows[int(f.stem.split("_")[-1])].update(sp_mid_short=float(sp[d["niv_mwh"] > 0].mean()),
-                                                    sp_mid_long=float(sp[d["niv_mwh"] < 0].mean()))
+            # hourly, as the model: hourly means of system price and MID, the hour's net imbalance volume
+            g = d.assign(h=(d["settlementPeriod"] - 1) // 2).groupby(["settlementDate", "h"])
+            hr = pd.DataFrame({"sp": g["system_price"].mean(), "mid": g["price"].mean(), "niv": g["niv_mwh"].sum()})
+            sp = hr["sp"] - hr["mid"]
+            sp_hh = d["system_price"] - d["price"]
+            rows[int(f.stem.split("_")[-1])].update(sp_mid_short=float(sp[hr["niv"] > 0].mean()),
+                                                    sp_mid_long=float(sp[hr["niv"] < 0].mean()),
+                                                    sp_mid_short_hh=float(sp_hh[d["niv_mwh"] > 0].mean()),
+                                                    sp_mid_long_hh=float(sp_hh[d["niv_mwh"] < 0].mean()))
     if rows:
         out = out.join(pd.DataFrame.from_dict(rows, orient="index"), how="left")
     bal = OUTTURN.parent / "neso_balancing_daily.csv"   # NESO balancing costs and volumes by category

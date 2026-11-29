@@ -1184,16 +1184,27 @@ class GBMarketModel(ModelBase):
                     pr.append(pk)
                 cost = np.where(v > 1e-9, pv / np.maximum(v, 1e-9), np.mean(pr, 0))
                 sto = tech in STORAGE_TECHS
+                ol = getattr(self, "_constraint_outlook", None)
+                gas_grid = ol["grid"] if ol is not None else np.linspace(0, 1.5, 31)
                 groups.append(dict(cost=cost, vol=v, mode="abs" if sto else "share",
-                                   grid=np.linspace(0, 100, 26) if sto else np.linspace(0, 1.0, 26)))
+                                   grid=np.linspace(0, 100, 26) if sto else gas_grid))
 
             period_m = self.scenario.get("bm_markup_period", "day")
             per_hour = period_m in ("hour", "day")
+
+            ol = getattr(self, "_constraint_outlook", None)
+            single = self.scenario.get("bm_single_offer", True) and ol is not None and side == "offer"
 
             def decide(k, g, prices, accepted, side=side):
                 owner, tech = keys[k]
                 market = dict(side=side, mode=g["mode"], grid=g["grid"], cost=g["cost"], prices=prices, accepted=accepted,
                               period=period_m)
+                if single and g["mode"] == "share" and (owner.name, tech) in ol["cv"]:
+                    # one offer price for energy balancing and constraint actions (BSC Section Q): the same markup
+                    # also earns the firm's expected constraint acceptance (its latest network stage)
+                    cv = np.asarray(ol["cv"][(owner.name, tech)])
+                    if cv.shape == (H, len(g["grid"])):
+                        market["extra_profit"] = np.asarray(g["grid"])[None, :] * cv
                 return owner.bm_markup(tech, year, market)
             m, _ = equilibrium(groups, fP, fQ, need, side, decide, per_hour=per_hour)
             new = list(blocks)
@@ -1446,9 +1457,9 @@ class GBMarketModel(ModelBase):
                     v_exp = np.broadcast_to(np.asarray(exp.value, dtype=float), (H,))
                     fp = v_imp - IC_SPREAD                          # the neighbour's price
                     offers.append(Block(len(offers), fp + IC_NOMINATION_COST, np.clip(cap - f_imp + f_exp, 0.0, None)))
-                    o_ref.append(("xtrade", v_imp))
+                    o_ref.append(("xtrade", (v_imp, name)))
                     bids.append(Block(len(bids), fp - IC_NOMINATION_COST, np.clip(cap - f_exp + f_imp, 0.0, None)))
-                    b_ref.append(("xtrade", v_exp))
+                    b_ref.append(("xtrade", (v_exp, name)))
                     continue
             if name not in IMPLICIT_IC_MARKETS or policy_kind == "bm_policy":
                 # explicitly allocated links, and in real time every link (cross-border flows are fixed at gate
@@ -1470,10 +1481,10 @@ class GBMarketModel(ModelBase):
                     continue
                 offers.append(Block(len(offers), v_imp + BM_INTERCONNECTOR_PREMIUM,
                                     np.clip(cap - f_imp + f_exp, 0.0, None)))
-                o_ref.append(("xtrade", v_imp))
+                o_ref.append(("xtrade", (v_imp, name)))
                 bids.append(Block(len(bids), v_exp - BM_INTERCONNECTOR_PREMIUM,
                                   np.clip(cap - f_exp + f_imp, 0.0, None)))
-                b_ref.append(("xtrade", v_exp))
+                b_ref.append(("xtrade", (v_exp, name)))
                 continue
             imp, exp = allb[ji], allb[jx]
             offers.append(Block(len(offers), np.broadcast_to(imp.price, (H,)),
@@ -1537,6 +1548,7 @@ class GBMarketModel(ModelBase):
         ic_pay = 0.0                                  # NESO's net payments to the coupled links
         h2_after = None if h2 is None else np.broadcast_to(np.asarray(h2, dtype=float), (H,)).copy()
         xtrade = 0.0                                  # value of NESO's cross-border trades on explicit links
+        ic_adj = {}                                   # link -> MW of net import added after the day-ahead (intraday, BM)
         started = {}                                  # pid -> MW started at the intraday stage, by hour
         for k, (kind, ref) in enumerate(o_ref):
             v = up[:, k]
@@ -1552,7 +1564,9 @@ class GBMarketModel(ModelBase):
                 stor[ref] = stor[ref] + v
                 store_bm[ref] += pay
             elif kind == "xtrade":
-                xtrade += float((v * ref).sum())     # imports bought at the neighbour's price
+                vr, nm = ref
+                xtrade += float((v * vr).sum())      # imports bought at the neighbour's price
+                ic_adj[nm] = ic_adj.get(nm, np.zeros(H)) + v
                 ic_pay += pay
             elif kind == "h2":
                 h2_after = h2_after - v              # electrolysers stopped
@@ -1575,7 +1589,9 @@ class GBMarketModel(ModelBase):
                 stor[ref] = stor[ref] - v
                 store_bm[ref] -= pay
             elif kind == "xtrade":
-                xtrade -= float((v * ref).sum())     # exports sold at the neighbour's price
+                vr, nm = ref
+                xtrade -= float((v * vr).sum())      # exports sold at the neighbour's price
+                ic_adj[nm] = ic_adj.get(nm, np.zeros(H)) - v
                 ic_pay -= pay
             elif kind == "h2":
                 h2_after = h2_after + v              # electrolysers run more
@@ -1599,7 +1615,7 @@ class GBMarketModel(ModelBase):
             s_end = float((np.clip(-extra, 0.0, None) * TECHS[tech].efficiency).sum() - np.clip(extra, 0.0, None).sum())
             carry[tech] = -s_end * pmean
         return dict(disp=disp, storage=stor, storage_da=stor_da, price_imbalance=price, imbalance=imbalance,
-                    bm=bm, carry=carry, ic_bm_pay=ic_pay, xtrade=xtrade, h2=h2_after,
+                    bm=bm, carry=carry, ic_bm_pay=ic_pay, xtrade=xtrade, ic_adj=ic_adj, h2=h2_after,
                     storage_bm=store_bm, vre_imbalance=imb, unserved=np.clip(unresolved, 0.0, None),
                     unresolved=unresolved, uniform=uniform, started=started, forced_up=forced_up,
                     forced_pay=sum(p_ for _, p_ in forced_pay.values()),
@@ -2501,10 +2517,23 @@ class GBMarketModel(ModelBase):
         return self.rng.choice(share.index, p=(share / share.sum()).values)
 
     # ------------------------------------------------------------ main step
+    def warm_constraint_outlook(self, y, plants):
+        """Firms' first outlook of constraint acceptance (bm_single_offer): a pass of the year's market and network
+        stage before the year is run, when no earlier network stage exists (the first year of a run). Its results
+        are discarded except the outlook."""
+        with self.realised():
+            res0 = self.run_market(y, plants)
+            self.network_stage(y, plants, res0)
+
     def step(self):
         y = self.year
         plants = self.active(y)
         n_before = len(self.plants)
+        if (self.scenario.get("bm_single_offer", True) and self.policy.bm_offer_regime == "best_response"
+                and self.balancing_on and self.network_every and (y - self.start) % self.network_every == 0
+                and self.scenario.get("constraint_offers", "equilibrium") == "equilibrium"
+                and getattr(self, "_constraint_outlook", None) is None):
+            self.warm_constraint_outlook(y, plants)
         with self.realised():          # README item 35: this year's prices as drawn
             res = self.run_market(y, plants)
             res["ancillary"] = self.ancillary_market(y, plants, res)
@@ -2681,6 +2710,10 @@ class GBMarketModel(ModelBase):
             rec[f"cap_{tech}"] = sum(p.mw for p in plants if p.tech == tech) / 1e3
             rec[f"gen_{tech}"] = gen.get(tech, 0.0) / 1e6
         rec["gen_imports"] = gen.get("imports", 0.0) / 1e6
+        # metered-basis flows: after the intraday and Balancing Mechanism re-trades (ic_net_flows)
+        icf = self.ic_net_flows(y, res)
+        rec["imports_after_balancing_twh"] = sum(float(np.clip(v, 0, None).sum()) for v in icf.values()) / 1e6
+        rec["exports_after_balancing_twh"] = sum(float(np.clip(-v, 0, None).sum()) for v in icf.values()) / 1e6
         rec["gen_total"] = sum(gen.values()) / 1e6
         # Balancing Mechanism redispatch from the network stage (NaN in years without it):
         # net change by technology (TWh, + = turned up) and the post-redispatch NESO-basis CI
@@ -2780,20 +2813,34 @@ class GBMarketModel(ModelBase):
                 break
         return sum(p.mw for p in self.plants if p.online > y) - before
 
-    def interconnector_injection(self, y, res, hours):
-        """Net interconnector injection (imports - exports, MW) by GB landing zone for the sample hours,
-        from the market's per-market import offers (keys -1-k) and export buy-back bids (-11-k); each
-        market's flow is split across its landing zones by capacity."""
-        disp = res["disp"][hours]
+    def ic_net_flows(self, y, res):
+        """Net interconnector flow (imports - exports, MW) of each neighbouring market by hour, after balancing: the
+        day-ahead flows (import offers, keys -1-k; export buy-back bids, -11-k), with the Irish links' intraday flows
+        already in them, plus what was re-traded across the links after the day-ahead (intraday traders and NESO's
+        cross-border trades, bal["ic_adj"])."""
+        disp = res["disp"]
         col = {b.key: j for j, b in enumerate(res["blocks"]) if b.key < 0}
-        share = self.data.interconnector_landing_share(y)
-        inj = pd.DataFrame(0.0, index=range(len(hours)), columns=list(self.data.buses.name))
+        bal = res.get("balancing") or {}
+        out = {}
         for k, mkt in enumerate(sorted(self.data.interconnector_mw_by_market(y))):   # as interconnector_blocks
             net = disp[:, col[-1 - k]].copy()
             xb = res["blocks"][col[-11 - k]]
-            net -= np.broadcast_to(xb.avail, (self.H,))[hours] - disp[:, col[-11 - k]]   # export taken
+            net -= np.broadcast_to(xb.avail, (self.H,)) - disp[:, col[-11 - k]]   # export taken
+            for stage in (bal, bal.get("intraday") or {}):
+                adj = (stage.get("ic_adj") or {}).get(mkt)
+                if adj is not None:
+                    net = net + np.asarray(adj, dtype=float)
+            out[mkt] = net
+        return out
+
+    def interconnector_injection(self, y, res, hours):
+        """Net interconnector injection (imports - exports, MW) by GB landing zone for the sample hours, after
+        balancing (ic_net_flows); each market's flow is split across its landing zones by capacity."""
+        share = self.data.interconnector_landing_share(y)
+        inj = pd.DataFrame(0.0, index=range(len(hours)), columns=list(self.data.buses.name))
+        for mkt, net in self.ic_net_flows(y, res).items():
             for z, s in share[mkt].items():
-                inj[z] += net * s
+                inj[z] += net[hours] * s
         return inj
 
     def network_sample(self, y):
@@ -2920,6 +2967,24 @@ class GBMarketModel(ModelBase):
                                   accepted=accepted, period=period_m)
                     return owner.bm_markup(tech, y, market)
                 m, _ = equilibrium(groups, fP, fQ, need, side, decide, per_hour=per_hour)
+                if side == "offer" and S == self.H:
+                    # each firm's constraint acceptance at every markup, at the others' equilibrium offers: what the
+                    # same offer price earns in constraint actions, for the energy Balancing Mechanism (one offer
+                    # serves both, BSC Section Q; bm_single_offer)
+                    from .bm_equilibrium import candidate_prices, price_at, residual_acceptance, stack
+                    now = [np.broadcast_to(price_at(g["cost"], m[k], side, g["mode"]), (S,)) for k, g in enumerate(groups)]
+                    P_ = np.column_stack(([fP] if fP is not None else []) + now)
+                    Q_ = np.column_stack(([fQ] if fQ is not None else []) + [g["vol"] for g in groups])
+                    Ps_, cum_ = stack(P_, Q_)
+                    out_l = self.__dict__.setdefault("_constraint_outlook_new", {})
+                    for k, ((owner, tech), g) in enumerate(zip(keys, groups)):
+                        if g["mode"] != "share" or tech not in ("ccgt", "ocgt", "gas_ccs", "h2_turbine"):
+                            continue
+                        cand = candidate_prices(g["cost"], g["grid"], side, g["mode"])
+                        acc_k = residual_acceptance(Ps_, cum_, now[k], g["vol"], need, cand, side)
+                        cv = np.asarray(g["cost"], dtype=float)[:, None] * acc_k      # profit per unit of markup
+                        key = (owner.name, tech)
+                        out_l[key] = out_l.get(key, 0.0) + cv
                 for (owner, tech), mk, g in zip(keys, m, groups):
                     for j in members[(owner, tech)]:
                         if side == "offer":
@@ -2930,6 +2995,9 @@ class GBMarketModel(ModelBase):
                     log_h[f"{z}/{side}/{owner.name}/{tech}"] = (np.asarray(mk), need.copy(), v_by.get((owner, tech)))
         self._constraint_markups = log_mk
         self._constraint_markups_h = log_h      # per group: (markup by hour, zone need by hour, group volume by hour)
+        new_l = self.__dict__.pop("_constraint_outlook_new", None)
+        if new_l:      # the firms' outlook of constraint acceptance: the latest network stage (adaptive)
+            self._constraint_outlook = dict(grid=np.linspace(0, cap_s, 31), year=y, cv=new_l)
         return np.maximum(offers, bids), bids
 
     def network_boundaries(self, y, links, hours):
