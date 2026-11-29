@@ -503,6 +503,26 @@ class GBMarketModel(ModelBase):
     def plant_srmc(self, p, year, carbon=None):
         return self.srmc(p.tech, year, carbon, p.efficiency)
 
+    def gas_shape(self, year):
+        """Hourly multiplier (mean 1) on the gas price, or None. A historical year back-cast in money of the day
+        on its own weather takes the observed daily gas price (data.gas_daily_shape: ONS System Average Price),
+        as it takes the neighbours' observed prices; other years use the annual price."""
+        shape = getattr(self.data, "gas_daily_shape", None)
+        if shape is None or self.policy.history_basis != "nominal" or year != self.data.profile_year:
+            return None
+        return shape if len(shape) == self.H else None
+
+    def srmc_h(self, tech, year, carbon=None, efficiency=None):
+        """SRMC as an hourly array when the gas price has a daily shape this year (gas_shape), else the scalar."""
+        s = self.srmc(tech, year, carbon, efficiency)
+        shape = self.gas_shape(year)
+        if shape is None or TECHS[tech].fuel != "gas":
+            return s
+        return s + self.fuels.price("gas", year) * (shape - 1.0) / (efficiency or TECHS[tech].efficiency)
+
+    def plant_srmc_h(self, p, year, carbon=None):
+        return self.srmc_h(p.tech, year, carbon, p.efficiency)
+
     def interconnector_blocks(self, year):
         """Interconnector trade, one import offer and one export bid per neighbouring market.
 
@@ -552,7 +572,12 @@ class GBMarketModel(ModelBase):
             if prof is None:
                 prof = t.availability if p.availability is None else p.availability
             avail = p.mw * prof
-            out.append(Block(p.pid, p.owner.offer_price(p, self.plant_srmc(p, year, carbon), year), avail))
+            srmc = self.plant_srmc(p, year, carbon)
+            offer = p.owner.offer_price(p, srmc, year)
+            srmc_h = self.plant_srmc_h(p, year, carbon)
+            if np.ndim(srmc_h):         # the day's gas price passes through at cost (gas_shape)
+                offer = offer + (srmc_h - srmc)
+            out.append(Block(p.pid, offer, avail))
         return out
 
     def demand(self, year, price_forecast=None, residual=None):
@@ -589,12 +614,13 @@ class GBMarketModel(ModelBase):
                 pol = (float(c["bridge_factor"]), float(c["min_stable_discount"]))
                 if self._sd_now:       # self-dispatch: each firm schedules its own plant
                     pol = pol + (p.owner.name,)
-            groups.setdefault((float(b.price), shape, pol), []).append(j)
+            pk = float(b.price) if np.ndim(b.price) == 0 else ("h", np.asarray(b.price, dtype=float).tobytes())
+            groups.setdefault((pk, shape, pol), []).append(j)
         merged, members = [], []
-        for g, ((price, _, _), idx) in enumerate(groups.items()):
+        for g, idx in enumerate(groups.values()):
             avail = sum(blocks[j].avail for j in idx)
             mw = np.array([pmap[blocks[j].key].mw for j in idx])
-            merged.append(Block(MERGED_KEY + g, price, avail))
+            merged.append(Block(MERGED_KEY + g, blocks[idx[0]].price, avail))
             members.append((idx, mw / mw.sum()))
         return merged, members
 
@@ -1591,7 +1617,7 @@ class GBMarketModel(ModelBase):
                         rev += d["up_pay"] - d["down_pay"]
                     if p.pid in idr["vre_imbalance"]:
                         rev += idr["vre_imbalance"][p.pid][1]
-            var = self.plant_srmc(p, year) * e + self.start_cost(p.tech) * res.get("starts_mw", {}).get(p.pid, 0.0)
+            var = float(np.sum(self.plant_srmc_h(p, year) * q)) + self.start_cost(p.tech) * res.get("starts_mw", {}).get(p.pid, 0.0)
             extra = 0.0
             p.energy_mwh_last = float(e)
             if p.ppa_end >= year and p.ppa_buyer:      # PPA (README item 59): a fixed price for the output
@@ -1613,7 +1639,7 @@ class GBMarketModel(ModelBase):
                 forced = None         # constrained on in the Balancing Mechanism and paid there (neso_actions)
             if forced is not None:    # kept on for inertia (item 57): NESO makes good the loss at minimum output
                 ms = INFLEXIBILITY["min_stable"].get(p.tech, 0.0)
-                mw = float((np.clip(self.plant_srmc(p, year) - price, 0.0, None) * ms * forced).sum())
+                mw = float((np.clip(self.plant_srmc_h(p, year) - price, 0.0, None) * ms * forced).sum())
                 extra += mw
                 stability_cost += mw
             if anc is not None and p.pid in anc["revenue"]:     # reserve held on headroom, net of its cost
@@ -1689,6 +1715,9 @@ class GBMarketModel(ModelBase):
                 p = pmap[b.key]
                 for k, v in variable_cost(p.tech, p.efficiency, float(q.sum()), year, self.fuels, self.policy).items():
                     c[k] += v
+                gs = self.gas_shape(year) if TECHS[p.tech].fuel == "gas" else None
+                if gs is not None:       # the day's gas price (gas_shape)
+                    c["fuel"] += self.fuels.price("gas", year) * float(((gs - 1.0) * q).sum()) / (p.efficiency or TECHS[p.tech].efficiency)
             elif b.key > -10:                                   # import tranche
                 c["trade"] += float((price * q).sum())
             else:                                               # export bid: exported = offered - bought back
@@ -2728,7 +2757,7 @@ class GBMarketModel(ModelBase):
                         bids[:, j] = -(p.strike - price)  # > 0 above the strike: turn-down saves the payback
                     bids[:, j] = bids[:, j] - rego
             else:
-                bids[:, j] = self.plant_srmc(p, year)
+                bids[:, j] = self.plant_srmc_h(p, year)
         return bids
 
     def _constraint_equilibrium(self, y, plants, blocks, sched, avail, offers, bids, out, zmap):

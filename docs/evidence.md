@@ -153,6 +153,15 @@ Detail lives in the linked docs; this page is the index of evidence.
 | Dynamic Reserve Setting targets the 0.997 quantile of upward reserve error | z = 2.75 | NESO | source | `RESERVE.forecast_z` |
 | Imbalance volume (NIV) standard deviation | 0.60 GW hourly (2025) | Elexon | data | `INTRADAY_ERROR_SHARE` 0.31 |
 
+## 11. Fuel prices and the shape of the day-ahead price
+
+| Claim | Number | Source | Status | Use |
+|---|---|---|---|---|
+| GB gas System Average Price, daily, 2021–2025 | annual means £39.0 / 71.2 / 34.4 / 28.7 / 30.4 per MWh; 2025 January–February at 1.4× the annual mean, November–December 0.8×; 2021 from 0.4× (February) to 2.4× (December) | ONS, System Average Price of gas (National Gas Transmission), dataset of 26 Nov 2026 | data | `gas_shape`: the daily price in back-cast years (the model's 2025 annual gas price, £30.45, is the same as the SAP mean) |
+| 2025 model price against MID with a flat annual gas price | mean £74.2 against £79.9; January £97 against £114; top decile £110 against £136; hours 7–10 and 17–22 £8–13 low | Elexon MID; model seed 42 (no network stage) | data | check |
+| The same with the daily gas price | mean £75.0; January £112, February £110 (outturn 114, 103); top decile £122; summer months (April–September) still £7–12 low; peak hours still £8–13 low | Elexon MID; model | data | check: the winter level is closed; summer and peaks are open |
+| 2025 gas fleet SRMC (gas £30.4, carbon £67.4) | CCGT £85–98 per MWh (efficiency 0.46–0.54); OCGT £127 | model fleet | data | real summer prices (about £70) sit below every CCGT's cost; peaks above the whole CCGT stack |
+
 ## Back-cast checks after the gap hunt (29 Nov 2026; model / outturn)
 
 All fixes of 29 Nov in (`roadmap/constraint-volume`), seed 42, network stage every hour:
@@ -177,3 +186,4 @@ constraint cost at cost below NESO in 2021–23
 * Why North Sea Link rarely exports: no source found. The auction timing (09:50, before the main GB auction) is the likely reason.
 * Hourly markups by wind farm in constraint periods: Intini & Waterson give averages (+40 % over the RO value), not hourly patterns.
 * The 1.7 TWh of 2025 Scottish turn-down in hours with no day-ahead excess: within-day (NESO BMU wind forecasts by region are a usable source).
+* 2025 prices in summer (April–September, £5–20 low all day) and at the evening peak (£10–20 low in both seasons) after the daily gas price (section 11). Candidate fundamentals, not yet sourced: seasonal plant availability (CCGT and nuclear maintenance falls in summer; the model holds availability flat; REMIT outage data would source it) and start-up fuel, which the cycling costs used for start costs (Kumar et al. 2012; PyPSA-GB £45 per MW) may exclude. Not to be fitted.

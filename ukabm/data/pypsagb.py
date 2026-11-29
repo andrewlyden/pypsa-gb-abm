@@ -141,6 +141,7 @@ class PyPSAGBData:
             raise FileNotFoundError(f"no hourly profile for {profile_year}: run scripts/build_profiles.py {profile_year}")
         self.profiles = complete_profiles(self.profiles)
         self.neighbour_price_shape = self._neighbour_shapes()
+        self.gas_daily_shape = self._gas_shape()
 
     def _open_profiles(self, path) -> pd.DataFrame:
         """The open NESO/Elexon profile of the profile year, with wind per MW of installed capacity.
@@ -235,6 +236,20 @@ class PyPSAGBData:
         self.cm_params = pd.read_csv(path / "cm_auction_parameters.csv")
         self.cfd_strikes = pd.read_csv(path / "cfd_strike_prices_by_round.csv")
         self.emissions = pd.read_csv(path / "emissions_intensity.csv")
+
+    def _gas_shape(self):
+        """Hourly shape (mean 1) of the GB gas price in the profile year: the daily System Average Price
+        (ONS, from National Gas Transmission; data/external/gas_sap_daily_2021_2025.csv) over its annual mean,
+        each day's value held for its 24 hours. None when the year is not in the file."""
+        f = EXTERNAL / "gas_sap_daily_2021_2025.csv"
+        if not f.exists():
+            return None
+        d = pd.read_csv(f, parse_dates=["date"])
+        d = d[d.date.dt.year == self.profile_year]
+        if len(d) < 365:
+            return None
+        h = np.repeat(d.gbp_mwh.values[:365], 24)[:len(self.profiles)]
+        return h / h.mean()
 
     def _neighbour_shapes(self) -> pd.DataFrame:
         """Hourly neighbour price shapes, dimensionless. Continental zones are divided by the
