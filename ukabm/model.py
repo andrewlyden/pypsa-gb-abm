@@ -2358,6 +2358,12 @@ class GBMarketModel(ModelBase):
                 prof = np.asarray(AVAIL_SCOT if b in SCOTTISH else AVAIL_EW)[month]
                 lim = cap * prof * (SCOT_OUTAGE_DERATE.get(y, 1.0) if b in SCOTTISH else 1.0)
             out.append((b, cmap[b]["export"], np.asarray(lim, dtype=float)))
+        # zones on the same side of every boundary are interchangeable: one bus each
+        sig = {z: tuple(z in side for _, side, _ in out) for z in self.data.buses["name"]}
+        groups = {}
+        for z, s in sig.items():
+            groups.setdefault(s, []).append(z)
+        self._zone_map = {z: "G" + "".join("1" if x else "0" for x in s) for s, zs in groups.items() for z in zs}
         return lk, lpu, out
 
     def network_stage(self, y, plants, res):
@@ -2378,9 +2384,10 @@ class GBMarketModel(ModelBase):
         offers = np.maximum(offers, bids)
         links = self.data.links_for_year(y)
         lpu = self.data.link_availability(y, links, hours)
-        bnds = None
+        bnds, zmap = None, None
         if self.scenario.get("network_model", "boundaries") == "boundaries":
             links, lpu, bnds = self.network_boundaries(y, links, hours)
+            zmap = self._zone_map
         dem = (res["demand"] - res["export"])[hours]
         try:   # solved week by week (168 hours) so each LP stays small
             parts = []
@@ -2389,7 +2396,8 @@ class GBMarketModel(ModelBase):
                 b_k = [(n_, side, lim[sl]) for n_, side, lim in bnds] if bnds else None
                 parts.append(netmod.redispatch(self.data, plants, blocks, dem[sl], sched[sl], avail[sl], offers[sl],
                                                bids[sl], links, lpu.iloc[sl].reset_index(drop=True),
-                                               injection=inj.iloc[sl].reset_index(drop=True), boundaries=b_k))
+                                               injection=inj.iloc[sl].reset_index(drop=True), boundaries=b_k,
+                                               zone_map=zmap))
             out = {key: np.concatenate([p_[key] for p_ in parts]) for key in ("cost_h", "up", "down", "shed")}
             out["zonal_price"] = pd.concat([p_["zonal_price"] for p_ in parts], ignore_index=True)
             out["flows"] = pd.concat([p_["flows"] for p_ in parts], ignore_index=True)

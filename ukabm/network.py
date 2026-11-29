@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 
 
 def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, links, link_pu=None, injection=None,
-               boundaries=None):
+               boundaries=None, zone_map=None):
     """Least-cost BM-style redispatch for the sample hours.
 
     demand_h: (S,) GB demand net of interconnector imports, MW. schedule, avail, offers, bids: (S, B)
@@ -32,7 +32,9 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
     zones), MW; demand_h is then GB demand excluding them. boundaries: optional list of
     (name, export-side zones, limit (S,) MW): the summed flow out of the export side across each
     boundary may not exceed its limit in any hour (NESO's secured boundary transfers, which already
-    include outages; the links crossing it should then carry their physical capacity).
+    include outages; the links crossing it should then carry their physical capacity). zone_map: optional
+    {zone: merged zone}; zones mapped to one merged zone become one bus (the boundary model, where the
+    zones between two boundaries are interchangeable), linked by links that never bind.
     Returns dict with per-hour redispatch cost (GBP, bids/offers only), up/down volumes (S, B), load
     shed behind constraints (S,), flows, zonal prices.
     """
@@ -44,22 +46,39 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
     logging.getLogger("pypsa").setLevel(logging.ERROR)
     logging.getLogger("linopy").setLevel(logging.ERROR)
     S = len(demand_h)
+    buses, share = data.buses, data.zone_demand_share
+    zm = dict(zone_map) if zone_map else {z: z for z in data.buses["name"]}
+    if zone_map:                        # merge the zones into their groups
+        merged = sorted(set(zm.values()))
+        buses = pd.DataFrame({"name": merged, "x": 0.0, "y": 0.0})
+        share = data.zone_demand_share.groupby(lambda z: zm.get(z, z)).sum()
+        if injection is not None:
+            injection = injection.T.groupby(lambda z: zm.get(z, z)).sum().T
+        pairs = {}
+        for _, l in links.iterrows():
+            a, b = zm.get(l.bus0, l.bus0), zm.get(l.bus1, l.bus1)
+            if l.p_nom > 0 and a != b and (b, a) not in pairs:
+                pairs[(a, b)] = f"{a}-{b}"
+        links = pd.DataFrame([dict(name=nm, bus0=a, bus1=b, p_nom=1e5) for (a, b), nm in pairs.items()])
+        link_pu = None
+        if boundaries:
+            boundaries = [(nm, sorted({zm.get(z, z) for z in side}), lim) for nm, side, lim in boundaries]
     n = pypsa.Network()
     n.set_snapshots(pd.RangeIndex(S))
-    for _, b in data.buses.iterrows():
+    for _, b in buses.iterrows():
         n.add("Bus", b["name"], x=b.x, y=b.y, carrier="AC")
     for _, l in links.iterrows():
         if l.p_nom > 0:
             pu = link_pu[l["name"]].values if link_pu is not None else 1.0
             n.add("Link", l["name"], bus0=l.bus0, bus1=l.bus1, p_nom=l.p_nom, p_max_pu=pu, p_min_pu=-pu,
                   efficiency=1.0)
-    for z, s in data.zone_demand_share.items():
+    for z, s in share.items():
         inj = injection[z].values if injection is not None and z in injection else 0.0
         if s > 0 or np.any(inj != 0):
             n.add("Load", f"load_{z}", bus=z, p_set=demand_h * s - inj)
             n.add("Generator", f"shed_{z}", bus=z, p_nom=1e5, marginal_cost=6000.0)
     if boundaries:      # a fixed injection behind a tight boundary could leave no solution: spill it, at a cost
-        for z in data.buses["name"]:
+        for z in buses["name"]:
             n.add("Generator", f"spill_{z}", bus=z, p_nom=1e5, p_min_pu=-1.0, p_max_pu=0.0, marginal_cost=-6000.0)
     pmap = {p.pid: p for p in plants}
     head = np.clip(avail - schedule, 0.0, None)
@@ -72,7 +91,7 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
         p = pmap.get(b.key)
         if p is None:
             continue
-        key = (p.zone, np.round(bids[:, j], 4).tobytes(), np.round(offers[:, j], 4).tobytes())
+        key = (zm.get(p.zone, p.zone), np.round(bids[:, j], 4).tobytes(), np.round(offers[:, j], 4).tobytes())
         groups.setdefault(key, []).append(j)
     names = []
     for g, ((zone, _, _), idx) in enumerate(groups.items()):
@@ -125,5 +144,8 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
     # fixed (interconnector counter-trades, storage), not by paying VoLL.
     shed = gen[[c for c in gen.columns if c.startswith("shed_")]].sum(axis=1).values
     spill = -gen[[c for c in gen.columns if c.startswith("spill_")]].sum(axis=1).values if boundaries else np.zeros(S)
+    zp = n.buses_t.marginal_price
+    if zone_map:                        # each original zone gets its group's price
+        zp = pd.DataFrame({z: zp[g].values for z, g in zm.items() if g in zp.columns}, index=zp.index)
     return {"cost_h": cost_h, "up": up, "down": down, "shed": shed, "spill": spill,
-            "zonal_price": n.buses_t.marginal_price, "flows": n.links_t.p0}
+            "zonal_price": zp, "flows": n.links_t.p0}
