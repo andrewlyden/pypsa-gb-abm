@@ -31,7 +31,9 @@ All notable changes to this project are recorded here. The format follows
     ("realised" | "evaluated");
   * emissions as a PyPSA CO2 GlobalConstraint, the pathway as minimum capacities;
   * 2025–2035, seed 1: the pathway explains 43 % of the gap; against the pathway corner the investment gap
-    is about zero.
+    is about zero;
+  * the emissions-matched corner is scored on both sides at the cap's shadow CO2 price
+    (`evaluate(..., co2_adder=)`); `planner_emissions` defaults to "evaluated".
 
 * **Stage 1:** firms commit thermal plant on their own day-ahead price forecasts and trade the residual
   on the exchange (decision `exchange_policy`); scenario key `dispatch` ("self" default, "central").
