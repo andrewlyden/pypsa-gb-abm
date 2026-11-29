@@ -136,6 +136,12 @@ CONFIGS = {
     "+ northern England, Z9 north of SSHARN3": ["NKILGRMO", "SSE_SP2", "SCOTEX", "HARSPNBLY", "SSHARN3+Z9"],
     "+ FLOWSTH, SE import": ["NKILGRMO", "SSE_SP2", "SCOTEX", "HARSPNBLY", "SSHARN3", "FLOWSTH", "SEIMPPR23"],
     "+ SSEN_S": ["NKILGRMO", "SSE_SP2", "SSEN_S", "SCOTEX", "HARSPNBLY", "SSHARN3"],
+    # minimal networks: every other link unconstrained (copperplate except the named boundaries)
+    "only B6 (2 zones)": ["SCOTEX", "*only"],
+    "only B4 + B6 (3 zones)": ["SSE_SP2", "SCOTEX", "*only"],
+    "only B2 + B4 + B6 (4 zones)": ["NKILGRMO", "SSE_SP2", "SCOTEX", "*only"],
+    "only B2 + B4 + SSEN_S + B6": ["NKILGRMO", "SSE_SP2", "SSEN_S", "SCOTEX", "*only"],
+    "copperplate": ["*only"],
 }
 
 
@@ -150,6 +156,7 @@ def _boundary(g, neso, idx, zones):
 
 
 def configs(year, only=None):
+    only_labels = only
     from ukabm import network as netmod
     m, res, plants = market(year)
     H = m.H
@@ -164,9 +171,10 @@ def configs(year, only=None):
     target = pd.read_csv(ROOT / "data" / "outturn" / "neso_thermal_constraints.csv", index_col="year").loc[year]
     rows = []
     for label, groups in CONFIGS.items():
-        if only and label not in only:
+        if only_labels and label not in only_labels:
             continue
-        bnds = [_boundary(g, neso, idx, zones) for g in groups]
+        only = "*only" in groups
+        bnds = [_boundary(g, neso, idx, zones) for g in groups if g != "*only"]
         cross = set()
         for _, side, _ in bnds:
             s = set(side)
@@ -182,9 +190,9 @@ def configs(year, only=None):
             offers = np.maximum(offers, bids)
             lpu = m.data.link_availability(year, links, hrs)
             lk = links.copy()
-            for name in cross:                 # NESO's limit holds the boundary; links at physical capacity
-                lpu[name] = 1.0
-                lk.loc[lk.name == name, "p_nom"] = lk.loc[lk.name == name, "p_nom"] / 0.6
+            for name in (set(lk.name) if only else cross):   # NESO's limit holds the boundary; links at
+                lpu[name] = 1.0                                 # physical capacity (or unconstrained)
+                lk.loc[lk.name == name, "p_nom"] = lk.loc[lk.name == name, "p_nom"] * (20.0 if only else 1 / 0.6)
             inj = m.interconnector_injection(year, res, hrs)
             b_mo = [(n_, side, lim[hrs]) for n_, side, lim in bnds]
             out = netmod.redispatch(m.data, plants, blocks, (res["demand"] - res["export"])[hrs], sched, avail,
@@ -207,10 +215,97 @@ def configs(year, only=None):
         rows.append(row)
         print(row, flush=True)
     out = pd.DataFrame(rows)
-    out.to_csv(ROOT / "results" / f"study_boundaries_configs_{year}.csv", index=False)
+    f = ROOT / "results" / f"study_boundaries_configs_{year}.csv"
+    if only_labels and f.exists():                 # add to the earlier configurations
+        out = pd.concat([pd.read_csv(f)[lambda d: ~d.config.isin(out.config)], out], ignore_index=True)
+    out.to_csv(f, index=False)
+    print(out.to_string())
+
+
+# ------------------------------------------------------------------ step 3: future years
+# ETYS boundaries as cuts of the 20-zone network (export side); limits from the links crossing them
+ETYS = {"B2": SC + ["Z2"], "B4": SC + ["Z2", "Z3", "Z4"], "B5": SC + ["Z2", "Z3", "Z4", "Z5"], "B6": SCOT,
+        "B7": SCOT + ["Z7"], "B8": SCOT + ["Z7", "Z8", "Z9"], "EC5": ["Z12"], "B9": SCOT + ["Z7", "Z8", "Z9", "Z10", "Z11"],
+        "SC1": "SE"}
+FUTURE = {"full 20 zones": None,
+          "B2+B4+B6 (4 zones)": ["B2", "B4", "B6"],
+          "+ B7": ["B2", "B4", "B6", "B7"],
+          "+ B7 + B8": ["B2", "B4", "B6", "B7", "B8"],
+          "+ B7 + B8 + EC5": ["B2", "B4", "B6", "B7", "B8", "EC5"],
+          "+ B5 + B7 + B8 + EC5": ["B2", "B4", "B5", "B6", "B7", "B8", "EC5"]}
+
+
+def future(years):
+    """Redispatch the baseline agents' fleet in future years: the full 20-zone network against networks
+    reduced to a few ETYS boundaries (every other link unconstrained; each boundary limited to the
+    available capacity of the links crossing it). Samples one week a month (the redispatch is per hour)."""
+    from ukabm import network as netmod
+    from ukabm.scenarios import LADDER, with_ideal
+    full, ideal = LADDER[-1]
+    sc = with_ideal(get_scenario("baseline"), ideal)
+    m = GBMarketModel(sc, seed=1, start=2025, end=max(years), network_every=0)
+    keep = {}
+    orig = m.run_market
+
+    def rm(y, plants, **kw):
+        r = orig(y, plants, **kw)
+        if y in years and not kw.get("expected") and kw.get("record", True):
+            keep[y] = (r, plants)
+        return r
+    m.run_market = rm
+    m.run()
+    rows = []
+    zones = list(m.data.buses["name"])
+    for y in years:
+        res, plants = keep[y]
+        H = m.H
+        cols = [j for j, b in enumerate(res["blocks"]) if b.key > 0]
+        blocks = [res["blocks"][j] for j in cols]
+        bc = lambda v: np.broadcast_to(v, (H,))
+        links = m.data.links_for_year(y)
+        hrs_all = np.concatenate([np.arange(d * 24, d * 24 + 168) for d in range(0, 365 - 7, 30)])[:12 * 168]
+        hrs_all = hrs_all[hrs_all < H]
+        for label, groups in FUTURE.items():
+            cost = down = 0.0
+            for k in range(0, len(hrs_all), 168):
+                hrs = hrs_all[k:k + 168]
+                sched = res["disp"][np.ix_(hrs, cols)]
+                avail = np.stack([bc(b.avail)[hrs] for b in blocks], 1)
+                offers = np.stack([bc(b.price)[hrs] for b in blocks], 1)
+                bids = m.bm_bids(plants, blocks, res["price"][hrs], y)
+                offers = np.maximum(offers, bids)
+                lpu = m.data.link_availability(y, links, hrs)
+                lk = links.copy()
+                bnds = []
+                if groups is not None:
+                    for g in groups:
+                        side = ETYS[g] if ETYS[g] != "SE" else [z for z in zones if z not in ("Z14", "Z15")]
+                        s = set(side)
+                        cr = [l["name"] for _, l in lk.iterrows() if (l.bus0 in s) != (l.bus1 in s) and l.p_nom > 0]
+                        lim = sum(lk.set_index("name").loc[c, "p_nom"] * np.asarray(lpu[c]) for c in cr)
+                        bnds.append((g, side, np.asarray(lim, dtype=float)))
+                    for name in lk.name:
+                        lpu[name] = 1.0
+                    lk["p_nom"] = lk["p_nom"] * 20.0
+                inj = m.interconnector_injection(y, res, hrs)
+                out = netmod.redispatch(m.data, plants, blocks, (res["demand"] - res["export"])[hrs], sched, avail,
+                                        offers, bids, lk, lpu, injection=inj, boundaries=bnds or None)
+                cost += float(out["cost_h"].sum())
+                down += float(out["down"].sum())
+            scale = H / len(hrs_all)
+            row = dict(year=y, config=label, cost_bn=round(cost * scale / 1e9, 3), turn_down_twh=round(down * scale / 1e6, 2))
+            rows.append(row)
+            print(row, flush=True)
+    out = pd.DataFrame(rows)
+    out.to_csv(ROOT / "results" / "study_boundaries_future.csv", index=False)
     print(out.to_string())
 
 
 if __name__ == "__main__":
     step, year = sys.argv[1], int(sys.argv[2])
-    {"sides": sides, "configs": configs}[step](year)
+    if step == "configs":
+        configs(year, only=sys.argv[3:] or None)
+    elif step == "future":
+        future([year] + [int(a) for a in sys.argv[3:]])
+    else:
+        {"sides": sides}[step](year)
