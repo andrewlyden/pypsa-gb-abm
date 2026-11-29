@@ -422,10 +422,13 @@ ETYS_SETS = {
     "+ B8 B9": ["B0", "B1a", "B2", "B4", "B5", "B6", "B7a", "B8", "B9"],
     "+ south (SC1 SC1.5 SC3 SW1 B13 B14 LE1)": ["B0", "B1a", "B2", "B4", "B5", "B6", "B7a", "B8", "B9",
                                                  "SC1", "SC1.5", "SC3", "SW1", "B13", "B14", "LE1"],
+    "B2 B4 B6 B9 (5 zones)": ["B2", "B4", "B6", "B9"],
+    "B2 B4 B5 B6 B9 (6 zones)": ["B2", "B4", "B5", "B6", "B9"],
+    "B2 B4 B5 B6 B8 B9 (7 zones)": ["B2", "B4", "B5", "B6", "B8", "B9"],
 }
 
 
-def etys(years, pathway="HT"):
+def etys(years, pathway="HT", only=None):
     """Boundary model on the agents' baseline fleet: every link unconstrained, each ETYS boundary (mapped
     to the zones by geometry, ukabm.boundaries) limited to its ETYS 2025 capability for the year and
     pathway x the monthly availability the model uses (Scottish or English & Welsh profile). Nested
@@ -462,6 +465,8 @@ def etys(years, pathway="HT"):
         month = (pd.Timestamp(f"{m.data.profile_year}-01-01")
                  + pd.to_timedelta(m.prof.doy.values[hrs_all] - 1, unit="D")).month.values - 1
         for label, sel in ETYS_SETS.items():
+            if only and label not in only:
+                continue
             sel = mapped if sel is None else [b for b in sel if b in mapped]
             cost = down = shed = 0.0
             bind = {b: 0 for b in sel}
@@ -485,7 +490,7 @@ def etys(years, pathway="HT"):
                                         offers, bids, lk, lpu, injection=inj, boundaries=bnds)
                 cost += float(out["cost_h"].sum())
                 down += float(out["down"].sum())
-                shed += float(out["shed"].sum())
+                shed += float(out["shed"].sum()) + float(out["spill"].sum())
                 fl = out["flows"]
                 li = lk.set_index("name")
                 for b, side, lim in bnds:
@@ -500,7 +505,11 @@ def etys(years, pathway="HT"):
             rows.append(row)
             print(row, flush=True)
     out = pd.DataFrame(rows)
-    out.to_csv(ROOT / "results" / "study_boundaries_etys.csv", index=False)
+    f = ROOT / "results" / "study_boundaries_etys.csv"
+    if only and f.exists():
+        old = pd.read_csv(f)
+        out = pd.concat([old[~(old.config.isin(out.config) & old.year.isin(out.year))], out], ignore_index=True)
+    out.to_csv(f, index=False)
     print(out[["year", "config", "n_boundaries", "cost_bn", "turn_down_twh", "shed_gwh"]].to_string())
 
 
@@ -509,7 +518,8 @@ if __name__ == "__main__":
     if step == "configs":
         configs(year, only=sys.argv[3:] or None)
     elif step == "etys":
-        etys([year] + [int(a) for a in sys.argv[3:]])
+        etys([year] + [int(a) for a in sys.argv[3:] if a.isdigit()],
+             only=[a for a in sys.argv[3:] if not a.isdigit()] or None)
     elif step == "pricing":
         pricing(year)
     elif step == "future":

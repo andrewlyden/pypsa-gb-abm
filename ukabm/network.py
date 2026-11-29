@@ -58,6 +58,9 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
         if s > 0 or np.any(inj != 0):
             n.add("Load", f"load_{z}", bus=z, p_set=demand_h * s - inj)
             n.add("Generator", f"shed_{z}", bus=z, p_nom=1e5, marginal_cost=6000.0)
+    if boundaries:      # a fixed injection behind a tight boundary could leave no solution: spill it, at a cost
+        for z in data.buses["name"]:
+            n.add("Generator", f"spill_{z}", bus=z, p_nom=1e5, p_min_pu=-1.0, p_max_pu=0.0, marginal_cost=-6000.0)
     pmap = {p.pid: p for p in plants}
     head = np.clip(avail - schedule, 0.0, None)
     # Plants in one zone with the same bid and the same offer in every hour are one generator to the
@@ -100,8 +103,10 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
             rhs = xr.DataArray(np.asarray(limit, dtype=float), coords={"snapshot": n_.snapshots}, dims="snapshot")
             m.add_constraints(flow <= rhs, name=f"Boundary-{name}")
 
-    n.optimize(solver_name="highs", solver_options={"output_flag": False}, progress=False,
-               include_objective_constant=False, extra_functionality=boundary_limits)
+    status, cond = n.optimize(solver_name="highs", solver_options={"output_flag": False}, progress=False,
+                              include_objective_constant=False, extra_functionality=boundary_limits)
+    if status != "ok":
+        raise RuntimeError(f"redispatch failed: {status} {cond}")
     gen = n.generators_t.p
     up, down = np.zeros_like(schedule), np.zeros_like(schedule)
     cost_h = np.zeros(S)
@@ -119,5 +124,6 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
     # left out of the redispatch cost: in the BM it would be resolved by actions this stage holds
     # fixed (interconnector counter-trades, storage), not by paying VoLL.
     shed = gen[[c for c in gen.columns if c.startswith("shed_")]].sum(axis=1).values
-    return {"cost_h": cost_h, "up": up, "down": down, "shed": shed,
+    spill = -gen[[c for c in gen.columns if c.startswith("spill_")]].sum(axis=1).values if boundaries else np.zeros(S)
+    return {"cost_h": cost_h, "up": up, "down": down, "shed": shed, "spill": spill,
             "zonal_price": n.buses_t.marginal_price, "flows": n.links_t.p0}
