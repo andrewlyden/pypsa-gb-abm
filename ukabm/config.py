@@ -588,3 +588,9 @@ class Fuels:
 
 
 _load_cost_paths()
+
+
+# Local clone of PyPSA-GB, whose code and network data the network stage uses (README Phase A; the
+# maintainer chose to import PyPSA-GB rather than copy it). Overridden by the environment variable
+# PYPSA_GB_ROOT; None = the default location in ukabm.boundaries.
+PYPSA_GB_ROOT = None

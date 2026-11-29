@@ -412,10 +412,104 @@ def pricing(year, groups=("NKILGRMO", "SSE_SP2", "SSEN_S", "SCOTEX", "HARSPNBLY"
     print(out.to_string())
 
 
+# ------------------------------------------------------------------ step 5: ETYS boundary model
+SCOT_B = {"B0", "B1a", "B2", "B4", "B5", "B6"}
+ETYS_SETS = {
+    "all mapped ETYS boundaries": None,
+    "Scottish chain B2 B4 B6": ["B2", "B4", "B6"],
+    "+ B0 B1a B5": ["B0", "B1a", "B2", "B4", "B5", "B6"],
+    "+ B7a": ["B0", "B1a", "B2", "B4", "B5", "B6", "B7a"],
+    "+ B8 B9": ["B0", "B1a", "B2", "B4", "B5", "B6", "B7a", "B8", "B9"],
+    "+ south (SC1 SC1.5 SC3 SW1 B13 B14 LE1)": ["B0", "B1a", "B2", "B4", "B5", "B6", "B7a", "B8", "B9",
+                                                 "SC1", "SC1.5", "SC3", "SW1", "B13", "B14", "LE1"],
+}
+
+
+def etys(years, pathway="HT"):
+    """Boundary model on the agents' baseline fleet: every link unconstrained, each ETYS boundary (mapped
+    to the zones by geometry, ukabm.boundaries) limited to its ETYS 2025 capability for the year and
+    pathway x the monthly availability the model uses (Scottish or English & Welsh profile). Nested
+    subsets against all mapped boundaries; one week a month."""
+    from ukabm import network as netmod
+    from ukabm.boundaries import cuts, capability
+    from ukabm.data.pypsagb import AVAIL_SCOT, AVAIL_EW
+    from ukabm.scenarios import LADDER, with_ideal
+    full, ideal = LADDER[-1]
+    sc = with_ideal(get_scenario("baseline"), ideal)
+    m = GBMarketModel(sc, seed=1, start=2025, end=max(years), network_every=0)
+    keep = {}
+    orig = m.run_market
+
+    def rm(y, plants, **kw):
+        r = orig(y, plants, **kw)
+        if y in years and not kw.get("expected") and kw.get("record", True):
+            keep[y] = (r, plants)
+        return r
+    m.run_market = rm
+    m.run()
+    rows = []
+    for y in years:
+        res, plants = keep[y]
+        H = m.H
+        cols = [j for j, b in enumerate(res["blocks"]) if b.key > 0]
+        blocks = [res["blocks"][j] for j in cols]
+        bc = lambda v: np.broadcast_to(v, (H,))
+        links = m.data.links_for_year(y)
+        cmap = cuts(m.data.buses, links, m.data.zone_demand_share)
+        mapped = [b for b in cmap if capability(b, y, pathway) is not None]
+        hrs_all = np.concatenate([np.arange(d * 24, d * 24 + 168) for d in range(0, 365 - 7, 30)])[:12 * 168]
+        hrs_all = hrs_all[hrs_all < H]
+        month = (pd.Timestamp(f"{m.data.profile_year}-01-01")
+                 + pd.to_timedelta(m.prof.doy.values[hrs_all] - 1, unit="D")).month.values - 1
+        for label, sel in ETYS_SETS.items():
+            sel = mapped if sel is None else [b for b in sel if b in mapped]
+            cost = down = shed = 0.0
+            bind = {b: 0 for b in sel}
+            for k in range(0, len(hrs_all), 168):
+                hrs = hrs_all[k:k + 168]
+                mo = month[k:k + 168]
+                sched = res["disp"][np.ix_(hrs, cols)]
+                avail = np.stack([bc(b.avail)[hrs] for b in blocks], 1)
+                offers = np.stack([bc(b.price)[hrs] for b in blocks], 1)
+                bids = m.bm_bids(plants, blocks, res["price"][hrs], y)
+                offers = np.maximum(offers, bids)
+                lk = links.copy()
+                lk["p_nom"] = np.where(lk["p_nom"] > 0, 1e5, 0.0)       # boundary model: links unconstrained
+                lpu = pd.DataFrame({n_: np.ones(len(hrs)) for n_ in lk.name})
+                bnds = []
+                for b in sel:
+                    prof = np.asarray(AVAIL_SCOT if b in SCOT_B else AVAIL_EW)[mo]
+                    bnds.append((b, cmap[b]["export"], capability(b, y, pathway) * prof))
+                inj = m.interconnector_injection(y, res, hrs)
+                out = netmod.redispatch(m.data, plants, blocks, (res["demand"] - res["export"])[hrs], sched, avail,
+                                        offers, bids, lk, lpu, injection=inj, boundaries=bnds)
+                cost += float(out["cost_h"].sum())
+                down += float(out["down"].sum())
+                shed += float(out["shed"].sum())
+                fl = out["flows"]
+                li = lk.set_index("name")
+                for b, side, lim in bnds:
+                    s = set(side)
+                    f = sum(fl[c] * (1 if li.loc[c, "bus0"] in s else -1) for c in fl.columns
+                            if (li.loc[c, "bus0"] in s) != (li.loc[c, "bus1"] in s))
+                    bind[b] += int((np.asarray(f) >= 0.97 * lim).sum())
+            scale = H / len(hrs_all)
+            row = dict(year=y, config=label, n_boundaries=len(sel), cost_bn=round(cost * scale / 1e9, 3),
+                       turn_down_twh=round(down * scale / 1e6, 2), shed_gwh=round(shed * scale / 1e3, 1))
+            row.update({f"bind_{b}": round(v / len(hrs_all), 2) for b, v in bind.items() if v > 0})
+            rows.append(row)
+            print(row, flush=True)
+    out = pd.DataFrame(rows)
+    out.to_csv(ROOT / "results" / "study_boundaries_etys.csv", index=False)
+    print(out[["year", "config", "n_boundaries", "cost_bn", "turn_down_twh", "shed_gwh"]].to_string())
+
+
 if __name__ == "__main__":
     step, year = sys.argv[1], int(sys.argv[2])
     if step == "configs":
         configs(year, only=sys.argv[3:] or None)
+    elif step == "etys":
+        etys([year] + [int(a) for a in sys.argv[3:]])
     elif step == "pricing":
         pricing(year)
     elif step == "future":
