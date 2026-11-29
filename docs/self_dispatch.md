@@ -220,6 +220,85 @@ What it shows, against the measured levels (2025):
 * **The system cost moves by less than 0.2 %.** Balancing payments are mostly transfers between NESO
   and the units it calls on; they matter for bills, BSUoS and battery revenue.
 
+## Stage 3: suppliers' long bias and vertical integration
+
+### Suppliers' long bias
+
+After P305 (one imbalance price, sharper prices, November 2015) the GB system ran on average 55 MW
+longer than before. It was long in 68 % of settlement periods, against 62 % before (Ofgem 2018,
+paras 2.27–2.28). Ofgem expected this: a single, sharper price makes being short riskier than being long.
+
+* **A supplier decision.** Each supplier chooses its day-ahead demand position in a new decision,
+  `supply_policy` (`long_mw`). The rule contracts its share of the 55 MW above its forecast demand
+  (`config.SUPPLY_LONG_BIAS_MW`): 22, 19 and 14 MW for the three suppliers.
+* **Day-ahead.** The exchange clears on forecast demand plus the 55 MW.
+* **Real time.** Suppliers keep the position through intraday, so demand arrives 55 MW long and NESO
+  balances it. Demand is paid the imbalance price for the energy it spills.
+* **Only under self-dispatch.** With `dispatch: "central"` the market schedules forecast demand, so the
+  bias is zero. Investors' expected years have no forecast error and no bias.
+* **Assumptions.** Ofgem does not split the shift by party, so all of it goes to suppliers. The 55 MW is a
+  change, not a level: the bias before P305 is not measured.
+* **Switch:** scenario `supplier_long_bias: false`.
+
+### Vertical integration
+
+Ofgem (2024) calls vertical integration "no longer a significant feature". The CMA (2016) found that
+self-supply is low and that integrated firms hedge with traded products, not with internal ones. Supply
+arms can still buy directly from their own generation arms (CMA 2016, paras 7.18–7.19), and SSE and Drax
+both report internal sales from generation to supply.
+
+* **Ownership.** Four GenCos in the model own a supply book (`config.INTEGRATED_SUPPLY`). Each book is its
+  electricity supply volume over 266 TWh of GB demand:
+
+  | group | supply book | share of demand | source |
+  |---|---|---|---|
+  | EDF | 46.1 TWh (9.9 domestic, 36.2 non-domestic) | 17.3 % | EDF Consolidated Segmental Statement 2025 |
+  | Drax | 16.0 TWh (I&C, and SME until 2025) | 6.0 % | Drax ESG Performance Report 2024 |
+  | SSE | 12.1 TWh (business only) | 4.5 % | SSE Consolidated Segmental Statement 2022/23 |
+  | ScottishPower | 12 TWh | 4.5 % | ASSUMPTION: about 4 million customers (SPUK 2024 accounts) × 2.7 MWh |
+
+* **Which supplier.** All four books sit inside `BigSupplier` (40 % of demand), which stands for the large
+  incumbent groups. Together they are 32 % of demand.
+* **Internal hedging.** At the year-ahead forward, the forward hedge of a group's book (the supplier's
+  `forward_share` × the book) is met first from the group's own expected unsupported output. That part
+  is not traded: it is priced at the expected day-ahead average, with no premium, and settled inside the
+  group (`internal_book`). The supplier buys only the rest on the forward market. The group's generator
+  sells there only what its own `sell_share` leaves beyond the internal hedge.
+* **A supplier decision.** The share met internally is `supply_policy`'s `internal_share`. The rule is 1.
+  That is an upper bound: the CMA found that integrated firms trade several times their own volumes.
+* **Dispatch does not change.** Hedges are financial, so the day-ahead market, balancing and the system
+  cost are identical with and without integration (tested over two years).
+* **Not represented.** Centrica (British Gas, 28.8 TWh in its 2022 statement) is not a GenCo in the model:
+  its generation, mostly 20 % of the AGRs, is held by EDF. With `firms: "stylised"` no GenCo matches a
+  group, so nothing is hedged internally.
+* **Switch:** scenario `vertical_integration: false`.
+
+**Reported:** `imbalance_mean_mw` (mean net imbalance, + short, as Elexon's net imbalance volume),
+`supplier_long_mw`, `vol_internal_hedge_twh` and `internal_hedge_next_twh` (hedges met inside groups).
+
+### Check (2025 back-cast, seed 42, without the network stage)
+
+| | both on | long bias off | integration off | both off | outturn 2025 |
+|---|---|---|---|---|---|
+| mean net imbalance (MW, + short) | −39 | +12 | −39 | +12 | −78 |
+| mean imbalance price (£/MWh) | 77.7 | 79.7 | 77.7 | 79.7 | 80.6 |
+| forward volume for 2026 (TWh) | 67.5 | 67.5 | 105.6 | 105.6 | |
+| hedged inside groups (TWh) | 58.6 | 58.6 | 0 | 0 | |
+| forward premium | 4.9 % | 4.9 % | 4.5 % | 4.5 % | |
+
+* **The long bias moves the mean imbalance by −51 MW**, from +12 to −39 MW, towards the
+  measured 78 MW long. The imbalance traders take a little of it back. The mean imbalance price falls by
+  £2.0/MWh, because the system is long more often, and NESO's net Balancing Mechanism payments fall from
+  £28m to £5m. The day-ahead price rises by under £0.1/MWh and the system cost moves by less than 0.01 %.
+* **Integration takes 38 TWh off the forward market** (105.6 to 67.5 TWh, −36 %). 58.6 TWh
+  is hedged inside the groups. The market falls by less than that: generators' sales are the smaller
+  side of the market, and some groups' supply books are larger than the half of their output they would
+  have sold forward. The forward premium rises a little (4.5 % to 4.9 %), because hedging demand now exceeds
+  forward supply by a larger share.
+* **The day-ahead outcome is identical** with and without integration.
+* The outturn column is a check, not a target: Elexon's net imbalance volume includes all parties, and
+  2021–2022 were short on average (+77 and +27 MW).
+
 ## Sources
 
 * FTI Consulting for NESO (2025), REMA scheduling and dispatch: core report and update.
@@ -248,3 +327,9 @@ What it shows, against the measured levels (2025):
   Market Index Data (`data/outturn/mid_<year>.csv`), 2021–2025.
 * GB day-ahead price forecasting: Frontiers in Energy Research (2025) 10.3389/fenrg.2025.1477248;
   arXiv 2611.03661.
+* Stage 3 supply books: EDF Energy (2026), Consolidated Segmental Statement for the year ended
+  31 December 2025; SSE (2023), Consolidated Segmental Statement for the year ended 31 March 2023;
+  Centrica (2023), Consolidated Segmental Statement 2022; Drax Group (2025), ESG Performance Report 2024
+  (electricity sales 16.0 TWh) and (2026) full-year results 2025 (internal sales from generation to Energy
+  Solutions); ScottishPower UK (2025), Annual Report and Accounts 2024 (customer numbers); Ofgem, typical
+  domestic consumption values (2,700 kWh of electricity).
