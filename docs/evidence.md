@@ -68,6 +68,8 @@ Detail lives in the linked docs; this page is the index of evidence.
 | BM concentration | HHI mean 2,680, median 2,376 | NESO pricing proposal | source | context |
 | Scottish RO wind constraint payments against opportunity cost (107 farms, May 2018 – Sep 2019) | "almost £70" per MWh constrained against an RO value "under £50" (about +40 %); payment HHI 2,767 against output HHI 972 (ScottishPower, SSE about 20 % each); FPNs overstated when constraints were likely; capping at £50 saves £36.6m a year | Intini & Waterson 2023, IJIO (WRAP open copy) | source | check for the constraint-zone equilibrium (wind bid markups) |
 | Bid-offer prices are submitted per settlement period | – | BSC / Elexon BOD | source | per-period markups |
+| How often GB CCGTs reprice (six units, four weeks of 2025) | first offer changes between consecutive periods 3–15 % of the time; 1.8–6.6 distinct prices a day; a single price on 18–55 % of days; median offers £109–153 (1.3–1.6 x SRMC) | Elexon BOD (`data/outturn/bod_ccgt_repricing_2025.csv`) | data | `bm_markup_period` "day" (default) |
+| Model: constraint premia by markup period, 2025 | annual £0.67bn; hourly £0.39bn; **daily £0.52bn** (LCP £0.54bn); constraint cost daily £1.66bn (NESO £1.83bn) | model (`constraint_offers: "equilibrium"`) | data (model) | check; CCGT markup weighted by accepted volume still to compute against FTI 1.29 |
 
 ## 5. Constraints and the network ([network_study.md](network_study.md))
 
