@@ -68,6 +68,8 @@ SCENARIO_KEYS = {
                        "emissions (a CO2 budget over the horizon = the agents' realised emissions) | emissions_period "
                        "(the same as a cap in each period after the first) | pathway (at least the government's "
                        "pathway capacity of wind, solar, gas CCS and hydrogen power in each period)"),
+    "planner_emissions": ("the agents' emissions that cap an emissions-matched planner: realised (default, from "
+                          "the agents' market) | evaluated (the evaluator's least-cost dispatch of the agents' fleet)"),
 }
 PLANNER_TARGETS = ("none", "emissions", "emissions_period", "pathway")   # the values of planner_target
 _SUBTABLES = {
@@ -89,6 +91,8 @@ def validate(scenario: dict) -> dict:
             raise ValueError(f"unknown key(s) {bad} in scenario['{table}']; valid keys: {sorted(allowed)}")
     if scenario.get("planner_target", "none") not in PLANNER_TARGETS:
         raise ValueError(f"planner_target must be one of {PLANNER_TARGETS}, not {scenario['planner_target']!r}")
+    if scenario.get("planner_emissions", "realised") not in ("realised", "evaluated"):
+        raise ValueError(f"planner_emissions must be 'realised' or 'evaluated', not {scenario['planner_emissions']!r}")
     return scenario
 
 

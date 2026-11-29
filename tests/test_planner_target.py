@@ -33,6 +33,8 @@ def test_scenario_key_is_validated():
     validate({"planner_target": "pathway"})
     with pytest.raises(ValueError, match="planner_target"):
         validate({"planner_target": "emission"})
+    with pytest.raises(ValueError, match="planner_emissions"):
+        validate({"planner_emissions": "market"})
 
 
 def test_unconstrained_plan_reports_its_emissions(setup):
@@ -130,9 +132,11 @@ def test_gap_run_passes_the_agents_emissions(monkeypatch):
         return Plan(sorted(loads), pd.DataFrame(), [])
 
     def fake_eval(m, y, units, load, hours=None):
-        return {"costs": {}, "emissions_t": 0.0, "unserved_mwh": 0.0}
+        return {"costs": {}, "emissions_t": 123.0, "unserved_mwh": 0.0}
 
     monkeypatch.setattr(gap, "plan", fake_plan)
     monkeypatch.setattr(gap, "evaluate", fake_eval)
     out = gap.gap_run("baseline", seed=1, end=2025)
     assert seen["emissions"] == {2025: pytest.approx(out["annual"].emissions_mt.iloc[0] * 1e6)}
+    gap.gap_run("baseline", seed=1, end=2025, overrides={"planner_emissions": "evaluated"})
+    assert seen["emissions"] == {2025: 123.0}                         # the evaluator's dispatch of the agents' fleet

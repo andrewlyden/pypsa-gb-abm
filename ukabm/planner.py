@@ -18,8 +18,10 @@ The planner can be held to the same target as the agents' system (README item 10
 ``planner_target``, or the ``target`` argument of ``plan``):
 
 * ``"none"`` (default): least cost, no emissions or capacity target beyond the carbon price.
-* ``"emissions"``: a CO2 budget over the horizon equal to the agents' realised emissions (each period
-  year standing for the years of its period), a PyPSA ``GlobalConstraint`` on primary energy.
+* ``"emissions"``: a CO2 budget over the horizon equal to the agents' emissions (each period year
+  standing for the years of its period), a PyPSA ``GlobalConstraint`` on primary energy. ukabm.gap
+  passes the agents' realised emissions, or with scenario ``planner_emissions = "evaluated"`` the
+  evaluator's dispatch of the agents' fleet.
 * ``"emissions_period"``: the same, as a cap in each period after the first.
 * ``"pathway"``: at least the capacity the government targets in each period (``pathway_minimum_mw``).
 """
