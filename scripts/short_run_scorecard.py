@@ -70,9 +70,7 @@ def _markdown(df: pd.DataFrame) -> str:
     for label, row in df.iterrows():
         vals = ["" if not np.isfinite(v) else f"{v:,.2f}" for v in row.astype(float)]
         lines.append("| " + " | ".join([str(label)] + vals) + " |")
-    return "
-".join(lines) + "
-"
+    return "\n".join(lines) + "\n"
 
 
 def main():
