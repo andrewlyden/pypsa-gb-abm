@@ -128,6 +128,15 @@ storage), economic `life` (years), `lead_time` from decision to operation (years
 | `BM_OFFERS` (regime `observed`, default) | gas offers SRMC x 1.29; battery MID +28 / −44, pumped storage +50 / −79 | share; GBP/MWh | sourced | FTI for Ofgem 2023 App. A1; Elexon 2024 bid-offer data (via PyPSA-GB config) | `RuleBased.bm_policy`, `GBMarketModel._balance` |
 | `BM_FUNDAMENTALS` (regimes `fundamentals`, `best_response`; gas bids in `observed`) | bid_share CCGT 0.15, OCGT 0.13; offer_markup 0.5 | share; GBP/MWh | sourced | JRC EUR 25406 / IEA-ETSAP part-load efficiency; GE GER-3567H; Kumar et al. 2012 | `RuleBased.bm_policy` |
 | `BM_INTERCONNECTOR_PREMIUM` | 35 | GBP/MWh | sourced | NESO GTMA trades at interconnector landing boundaries, MID + 35 (was an assumed 20) | `GBMarketModel._balance` |
+| `INERTIA` demand_base_gva_s, demand_gva_s_per_gw | 14.4; 1.64 | GVA.s; GVA.s per GW | data | NESO market-provided inertia less Elexon FUELHH transmission plant, 2025; 2024 check 61 against 59 | `_commit`, `planner._add_inertia` |
+| `INTRADAY_ONLY_IC_MARKETS` | ("SEM",) | – | sourced | no GB-SEM day-ahead allocation since 2021; coupled intraday auctions only (Greenlink access rules; JAO) | `interconnector_blocks`, `run_market` |
+| `IC_NOMINATION_COST` | 2.0 | GBP/MWh | sourced / assumed | capacity use-it-or-lose-it, so sunk at nomination (JAO); losses about 2.5 % (assumption) | `InterconnectorTrader.ic_nomination` |
+| `REGO_PRICE` | 0.5, 1, 12, 8, 1 (2021-25) | GBP/MWh | sourced (approximate path) | Cornwall Insight; Good Energy; TotalEnergies; Drax | `RuleBased.offer_price`, `bm_bids` |
+| `SCOTTISH_ZONES` | Z1_1-Z1_4, Z2-Z6 | – | sourced | export side of ETYS B6 on the PyPSA-GB zones | regional wind shapes |
+| `CHP_MIN_STABLE` (scripts/build_fleet.py) | 0.30 | share of CHP CCGT | sourced | 2025 minimum CCGT output 1.2 GW against 3.96 GW of DUKES CHP CCGT | fleet support "chp" |
+| scenario `neso_actions` | "balancing" | – | sourced | NESO keeps plant on after gate closure in the BM | `_commit`, `_balance` |
+| scenario `cfd_bm_bid` | "contract_value" | – | data | 2025 Elexon BOAV by farm (Moray East turned down like merchant farms) | `bm_bids` |
+| scenario `bm_markup_period` | "day" | – | data | Elexon BOD 2025: CCGTs reprice a few times a day | `bm_equilibrium` |
 | `constraint_markup_cap` (scenario) | x 2.5 on thermal offers, £150/MWh otherwise | – | assumed | stands in for regulation of pivotal units (doubling it moves 2025 constraint cost by 2.5 %) | `GBMarketModel._constraint_equilibrium` |
 | `Policy.bm_tclc` | False | – | sourced | Ofgem TCLC (SLC 20A): enforced after the fact (redress cases); True = full compliance, bids at cost | `GBMarketModel._constraint_equilibrium` |
 | `SELF_DISPATCH` | price_forecast_sd 0.14, firm_correlation 0, half_spread 0.2, exchange_fee 0.05 | share of median price; –; £/MWh | sourced (correlation assumed) | GB day-ahead forecast MAE £8–10/MWh; DESNZ SoS 2025 bid-offer £0.4; EPEX and Nord Pool fees | `GBMarketModel.firm_price_error`, `RuleBased.exchange_policy` |

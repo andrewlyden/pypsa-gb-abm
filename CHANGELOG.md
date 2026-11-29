@@ -6,6 +6,37 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Gap hunt against 2021-2025 outturn (29 Nov 2026; branch `roadmap/constraint-volume`)
+
+Each change has a source or a data check; see [docs/evidence.md](docs/evidence.md).
+
+* **Network stage:**
+  * B7a (north England, NESO group HARSPNBLY) added.
+  * Wind plant in Scottish zones takes the Scottish wind series (regional shapes in the profiles).
+  * CfD units bid their contract value (strike - price) by default (`cfd_bm_bid`).
+  * 2025: wind turned down 6.9 -> about 9.3 TWh (outturn 10.2), split offshore/onshore 5.0/4.3 (6.2/3.9).
+* **Starting fleet:**
+  * CfD contracts matched to stations by project (LCCC, `data/fleet/cfd_stations.csv`).
+  * A plant is merchant until its CfD starts (`Plant.cfd_start`); Seagreen and Moray West were merchant in 2025.
+  * Heat-led CHP CCGTs (DUKES flag) are must-run at 0.30 of capacity (1,188 MW).
+* **Inertia:**
+  * Inertia from demand and embedded generation: 14.4 + 1.64 GVA.s per GW, from NESO market-provided
+    inertia less transmission plant; checked on 2024.
+  * NESO keeps plant on in the Balancing Mechanism after the day-ahead market (`neso_actions`).
+  * 2025: plant forced on 2.2 -> 0.01 GW.
+* **Interconnectors:**
+  * GB-SEM links have no day-ahead allocation and are coupled only intraday (`INTRADAY_ONLY_IC_MARKETS`).
+  * Explicit capacity holders nominate at variable cost, since capacity is sunk (`IC_NOMINATION_COST` £2).
+* **Offers:** wind and solar offer and bid net of REGO value (`REGO_PRICE`).
+* **Balancing Mechanism markups:** pay-as-bid markups one a day by default (`bm_markup_period`: day, hour, year),
+  from how often GB CCGTs reprice (Elexon BOD). 2025 constraint premia £0.52bn (LCP £0.54bn).
+* **Evidence register:** `docs/evidence.md` records every sourced number and data check.
+* **Open:**
+  * exports too high;
+  * prices about 6 % low in 2023-25;
+  * negative-price depth (model -£0.5 against -£10.8);
+  * Belgium, Netherlands and Denmark flow against price too often.
+
 ### Self-dispatch (29 Nov 2026; branch `roadmap/self-dispatch`)
 
 * **Constraint actions from behaviour:** `constraint_offers` ("cost" default, "observed", "equilibrium").

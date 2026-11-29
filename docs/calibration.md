@@ -60,7 +60,7 @@ Set so that the 2025 operating year matches outturn, and not changed for other y
 
 | Parameter | Value | Set to match |
 |---|---|---|
-| Interconnector price level of neighbours against the GB gas plant, and the spread on flows | 0.68 (continent), 1.10 (Irish market); £12/MWh | 2025 gross imports and exports. Used for future years only: historical years use the neighbours' observed prices |
+| Interconnector price level of neighbours against the GB gas plant, and the spread on flows | 0.68 (continent), 1.10 (Irish market); £12/MWh | 2025 gross imports and exports. Used for future years only: historical years use the neighbours' observed prices. Since 29 Nov 2026 the spread applies to offers on coupled links only; explicit capacity holders nominate at `IC_NOMINATION_COST` (£2, capacity sunk), and the Irish links are intraday-only (see [evidence.md](evidence.md)) |
 | Availability of the existing nuclear fleet | 0.62 (AGRs), 0.88 (Sizewell B) | nuclear output in 2024 and 2025 |
 | Availability of biomass and hydro | 0.78, 0.26 | 2025 output on the capacity in the model |
 | Efficiency of existing gas plant by age | 0.54 (new) to 0.46 (oldest) | the fleet's published mean efficiency of about 50 % (DUKES) |

@@ -225,3 +225,25 @@ for 2024–2025.)
 * **Offers.** A pay-as-bid equilibrium within each zone (`constraint_offers: "equilibrium"`) gives CCGT
   offers at x 1.27 of SRMC against x 1.29 measured: [self_dispatch.md](self_dispatch.md).
 
+### What closed most of the volume gap (29 Nov 2026, later)
+
+| 2025, wind turned down (TWh) | offshore | onshore | total | constraint cost at cost |
+|---|---|---|---|---|
+| Phase A as built | 1.1 | 5.8 | 6.9 | £1.07bn |
+| + B7a, regional wind shapes, SEM intraday, inertia | 1.4 | 7.7 | 9.1 | £1.48bn |
+| + CfD by project (merchant before start) and CHP | 3.9 | 5.4 | 9.2 | £1.19bn |
+| + CfD contract-value bids | 5.0 | 4.3 | 9.3 | £1.13bn |
+| outturn (Elexon BOAV; NESO) | 6.2 | 3.9 | 10.2 | £1.29bn excl. premia |
+
+Notes:
+* **The constraint groups bind in different hours.** On NESO's own day-ahead flows, the largest excess
+  hour by hour across six Scottish and north-England groups is 9.3 TWh. The three mapped first give 7.8.
+* **Regional wind shapes put Scottish peaks in the right hours.** Nested boundaries and the GB-average
+  wind shape had hidden this.
+* **Placement is right; bids decide which farm.** By farm, offshore turn-down follows contract status:
+  Seagreen and Moray West were merchant, Moray East is a low-strike CfD, and Beatrice (investment
+  contract, £175) stays on.
+* **About 1.7 TWh happens in hours with no day-ahead excess** (within-day; open).
+* **With daily pay-as-bid markups** in the constraint zones, 2025 premia are £0.52bn against LCP's
+  £0.54bn, and the constraint cost is £1.66bn against NESO's £1.83bn.
+
