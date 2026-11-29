@@ -80,6 +80,24 @@ METRICS = [
     ("imbalance price - intraday, system long (GBP/MWh; Elexon: system price - MID)", "imbalance_spread_id_long", "sp_mid_long"),
     ("imbalance price - day-ahead, system short (not like-for-like; Elexon: - MID)", "imbalance_spread_short", "sp_mid_short"),
     ("imbalance price - day-ahead, system long (not like-for-like; Elexon: - MID)", "imbalance_spread_long", "sp_mid_long"),
+    ("imbalance volume, mean (MW, + short; Elexon NIV)", "imbalance_mean_mw", "niv_mean_mw"),
+    ("imbalance volume, share of hours long", "imbalance_long_share", "niv_long_share"),
+    ("intraday traded volume (TWh; Elexon: MID volume, EPEX near delivery)", "vol_intraday_twh", "mid_volume_twh"),
+    # NESO's balancing costs and volumes by category (data/outturn/neso_balancing_daily.csv, calendar years)
+    ("balancing cost, total (GBP bn; model: BSUoS cost; NESO: all categories)",
+     lambda r: r["bsuos_gbp_mwh"] * r["demand_twh"] / 1e3, "neso_balancing_total_bn"),
+    ("constraints incl. inertia (GBP bn; NESO constraints category: thermal, voltage, inertia, largest loss)",
+     lambda r: np.nansum([r.get("constraint_cost_bn", np.nan), r.get("inertia_bm_pay_bn", 0.0), r.get("stability_payments_bn", 0.0)]),
+     "neso_cost_constraints_bn"),
+    ("reserve and response (GBP bn; NESO positive + negative reserve + frequency control)", "ancillary_payments_bn",
+     lambda o: o["neso_cost_positive_reserve_bn"] + o["neso_cost_negative_reserve_bn"] + o["neso_cost_frequency_control_bn"]),
+    ("energy balancing, net (GBP bn; NESO energy imbalance)", "bm_payments_bn", "neso_cost_energy_imbalance_bn"),
+    ("constraint turn-down (TWh; NESO constraint bids)",
+     lambda r: -sum(min(float(v), 0.0) for k, v in r.items() if k.startswith("bm_net_") and np.isfinite(v)),
+     lambda o: -o["neso_volume_constraint_bids_twh"]),
+    ("constraint turn-up (TWh; NESO constraint offers)",
+     lambda r: sum(max(float(v), 0.0) for k, v in r.items() if k.startswith("bm_net_") and np.isfinite(v)),
+     "neso_volume_constraint_offers_twh"),
 ]
 
 
@@ -113,6 +131,7 @@ def load_outturn() -> pd.DataFrame:
         rows[int(f.stem.split("_")[-1])] = dict(niv_sd_gw=float(hh["niv"].std(ddof=0)) / 1e3,
                                                  niv_mean_mw=float(hh["niv"].mean()),
                                                  niv_long_share=float((hh["niv"] < 0).mean()),
+                                                 mid_volume_twh=np.nan,
                                                  sp_mean=float(hh["sp"].mean()),
                                                  sp_p05=float(hh["sp"].quantile(0.05)),
                                                  sp_p95=float(hh["sp"].quantile(0.95)))
@@ -120,6 +139,7 @@ def load_outturn() -> pd.DataFrame:
         if mid.exists():
             m = pd.read_csv(mid)
             d = s.merge(m[m["volume"] > 0], on=["settlementDate", "settlementPeriod"])
+            rows[int(f.stem.split("_")[-1])]["mid_volume_twh"] = float(m["volume"].sum()) / 1e6
             sp = d["system_price"] - d["price"]
             rows[int(f.stem.split("_")[-1])].update(sp_mid_short=float(sp[d["niv_mwh"] > 0].mean()),
                                                     sp_mid_long=float(sp[d["niv_mwh"] < 0].mean()))

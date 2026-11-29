@@ -145,6 +145,7 @@ Detail lives in the linked docs; this page is the index of evidence.
 | Floating PPA discount, operating GB wind | 5 % (generation-weighted), median 6.5 %, range 1–16 % | Greencoat UK Wind half-year report 2026, p. 13 | source | route-to-market volume |
 | Fixed-price PPA risk discount | 20 % (P25, 10-year) | KYOS PPA Insights, June 2026 | source | supplier 10 % discount within range |
 | Pure fixed-price risk premium small | – | Chatziandreou & Karbach 2026 | source | context |
+| GB season-ahead baseload forward (LCCC BMRP, LEBA broker trades) against the day-ahead prices that followed (IMRP), by season | summer 2021 48.5 against 101.1; winter 2021/22 102.5 / 201.9; summer 2022 168.2 / 224.8; winter 2022/23 405.3 / 148.7; summer 2023 207.1 / 83.6; winter 2023/24 128.8 / 73.6; summer 2024 80.5 / 67.4 (+19.5 %); winter 2024/25 86.0 / 97.5 (-11.8 %); summer 2025 83.5 / 72.1 (+15.8 %); winter 2025/26 84.8 / 74.4 to December (+13.9 %) | LCCC (BMRP via the Drax investment contract; IMRP), OGL | data | check on the forward market: in calm years the season-ahead price has been about 8 % above the day-ahead prices that followed (2024-25); 2021-23 are dominated by the gas crisis (the forecast error, not a premium). `data/outturn/bmrp_daily.csv` (`scripts/fetch_bmrp.py`) |
 
 ## 10. Reserve
 

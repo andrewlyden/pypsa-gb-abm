@@ -7,3 +7,10 @@
 
 Outturn data used for calibration and checks is in `data/outturn/` (see `scripts/fetch_outturn.py`).
 Every dataset and its licence: [docs/data.md](../../docs/data.md).
+
+`gb_future_benchmarks.csv`: published GB projections for 2030-2050 (wholesale price, constraint cost, curtailment, price
+duration, balancing and system cost) by FTI Consulting (for Octopus Energy, NESO and Ofgem), AFRY, LCP Delta and Grant
+Thornton (for DESNZ), Aurora (for RenewableUK), DESNZ EEP and the CCC, each row with its document, page or chart,
+scenario, price base and comparability note. Compiled for PyPSA-GB (data/market/external_benchmarks, 25 Oct 2026, with
+the read-from-chart flag where a value was read off a figure) and copied unchanged. Values are the publishers'; the
+table is a compilation for comparison. Used by `scripts/future_scorecard.py`.
