@@ -108,9 +108,41 @@ sited in proportion to today's fleet. ETYS 2025 has every boundary's capability 
 Future constraint costs, and so the boundaries that matter, can only be judged once the network
 follows those plans.
 
+## Future years with ETYS capacities: five zones
+
+ETYS boundaries are mapped onto the zones by geometry (`ukabm/boundaries.py`): a link crosses a boundary
+when the line between its zones intersects the boundary. In a boundary model, every link is
+unconstrained and each boundary is limited to its ETYS 2025 capability for the year (Holistic
+Transition) × the monthly availability profile. Run on the agents' baseline fleet, one week a month
+(`study_boundaries.py etys`):
+
+| boundaries | 2030 (£bn) | 2035 | 2040 |
+|---|---|---|---|
+| all 16 mapped ETYS boundaries | 1.06 | 3.12 | 3.18 |
+| Scottish chain B2, B4, B6 | 0.86 | 0.98 | 2.18 |
+| **B2, B4, B6, B9 (5 zones)** | **1.00** | **2.98** | **3.10** |
+| + B5 (6 zones) | 1.00 | 2.98 | 3.13 |
+| + B5, B8 (7 zones) | 1.00 | 2.98 | 3.13 |
+
+* **The static-network costs were an artefact.** With ETYS's planned capacities the future cost is about
+  £3bn a year, not the £4–10bn of the static 20-zone links.
+* **Four boundaries capture 94–97 % of all 16 in 2030–2040:**
+  * the Scottish chain (B2, B4, B6);
+  * B9, the Midlands to the south, at its limit about half the time from 2035 because ETYS grows it
+    less than B8.
+
+  In 2025, NESO's limits on the same Scottish chain capture about 90 %, and B9 does not yet bind. So
+  the network stage needs five zones: north of B2, B2–B4, B4–B6, B6–B9, and south of B9.
+* **Spill behind B9:** 0.7–1.1 TWh a year from 2035, from fixed interconnector imports landing north
+  of it. NESO would counter-trade these; PyPSA-GB models it
+  (`scripts/market/interconnector_counter_trade.py`).
+* **Boundaries inside a single zone:** EC1, EC3, EC5 and NW1–4 lie inside one zone (Z12, Z9) and cannot
+  be tested at this resolution. Offshore wind sited off East Anglia or in the Irish Sea could make them
+  bind, which the agents' siting rule (proportional to today's fleet) does not test.
+
 ## Conclusions and the build
 
-1. **Network:** a boundary model, not a finer zonal one. The zones are those cut by the boundaries that
+1. **Network:** a boundary model, not a finer zonal one: **five zones, cut by B2, B4, B6 and B9.** The zones are those cut by the boundaries that
    bind. The limits come from:
    * NESO's day-ahead limits for historical years;
    * ETYS capability by year and FES pathway, with NESO's historic derates, for future years (from
