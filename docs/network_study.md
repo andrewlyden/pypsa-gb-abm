@@ -192,8 +192,11 @@ puts at £0.54bn in 2025):**
 
 | | 2021 | 2022 | 2023 | 2024 | 2025 |
 |---|---|---|---|---|---|
-| model | 0.5 | 1.1 | 0.6 | 0.8 | 1.1 |
+| model | 0.4 | 1.0 | 0.5 | 0.8 | 1.1 |
 | NESO | 0.84 | 1.71 | 0.98 | 1.48 | 1.83 |
+
+(With five merged buses; the 20-bus boundary model gave 0.5, 1.1 and 0.6 for 2021–2023 and the same
+for 2024–2025.)
 
 * **2025, excluding premia:** £1.1bn against £1.29bn. Wind turned down is 7.2 against 10.4 TWh.
 * **The 20-zone links give the same answer** (£1.08bn), which confirms the five-zone choice.
