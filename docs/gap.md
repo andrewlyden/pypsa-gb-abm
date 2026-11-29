@@ -208,6 +208,114 @@ baseline on seeds 1–3 and every other run on seed 1, with 5 workers. Outputs: 
 and pathway), `gap_capacity.csv`, `gap_annual.csv`, `gap_summary.csv` and
 [gap_summary.md](../results/gap_summary.md).
 
+## The planner held to the same target (item 10a)
+
+The default planner has no emissions limit and no capacity target. It sees only the carbon price. The
+agents' government follows the FES 2025 Holistic Transition pathway, so the agents emit less, and part
+of the gap pays for that. Two "all-central corners" hold the planner to the agents' target instead.
+Their difference is what the pathway itself costs, over and above its emissions.
+
+**How to run it.** Set the scenario key `planner_target` (or pass `target=` to `planner.plan`):
+
+| value | the planner must | built with |
+|---|---|---|
+| `none` (default) | nothing beyond least cost | — |
+| `emissions` | emit no more CO2 over the horizon than the agents did | one PyPSA `GlobalConstraint` (primary energy, `co2_emissions` per carrier) |
+| `emissions_period` | emit no more than the agents in each period after the first | one `GlobalConstraint` per period |
+| `pathway` | have at least the government's capacity in each period | a minimum on existing + active new capacity per technology and period |
+
+For example, a gap run: `gap_run("baseline", seed=1, overrides={"planner_target": "emissions"})`, or a
+task `("baseline", 1, [], "emissions-matched", {"planner_target": "emissions", "planner_emissions": "evaluated"})`
+in `run_many`.
+
+**Emissions-matched.**
+* **Order.** `gap_run` runs the agents first. It then scores the agents' fleet with the evaluator,
+  then makes the plan, then scores the plan. (The agents' fleet used to be scored after the plan. The
+  evaluator is deterministic, so the order changes no number.) Both kinds of agents' emissions are
+  known when the plan is made and are passed to `plan(..., emissions=...)`. No extra run is needed.
+* **Which emissions** (scenario key `planner_emissions`):
+  * `realised` (default, as decided): `emissions_mt` from the agents' own market;
+  * `evaluated`: the evaluator's least-cost dispatch of the agents' fleet.
+
+  The planner dispatches at least cost, like the evaluator. So `evaluated` compares like with like:
+  the same dispatch, different fleets. The realised emissions also carry the agents' operation
+  (forecast error, self-dispatch, balancing), which the planner cannot copy. In the demonstration below
+  they are 31 % above the evaluated ones, and a cap on them does not bind.
+* **Cumulative is the default.** The budget is the sum over period years of 5 × the agents' emissions,
+  the same weighting as the present value of cost. Cumulative CO2 is what matters for the climate, and
+  it leaves the planner free to choose *when* to abate. A cap per period would also copy the agents'
+  timing. `emissions_period` is there for that comparison; it skips the first period, where nothing new
+  can be built in either run.
+* **What is counted.** Fuel burnt × its CO2 factor after capture, per MWh of output (`TECHS`), as in the
+  agents' market and the evaluator. Imports count zero on both sides.
+* **What binds.** The cap binds, in the planner's own dispatch, whenever the agents emit less than the
+  unconstrained plan. The plan reports the shadow price (`Plan.co2_price`, £/t in each period's
+  money). That is the extra carbon price the planner needs to match the agents' emissions.
+
+**Pathway-matched.**
+* **Targets** (`planner.pathway_minimum_mw`): the targets the government agent itself uses.
+  * Offshore wind, onshore wind and solar: the government's target path (`model.target_gw`: the FES
+    pathway, or `config.CFD_TARGET_GW` without one), with the scenario's `cfd_targets_gw`.
+  * Gas CCS and hydrogen power: the FES capacity the government tenders for (`dpa_round`).
+  * Nuclear and pumped hydro: none needed. Both runs already get them as committed plant.
+* **No target, no minimum.** A government that tracks no pathway sets none: no CfDs, the `fixed`
+  government, the `least_cost` government (wind and solar), or no FES pathway (gas CCS and hydrogen).
+* **Reachable only.** Each minimum is capped at what the build-rate limits allow by that period. The
+  firms face the same limits, so the agents cannot reach more either. `Plan.pathway_target_mw` keeps the
+  pathway's value and `Plan.pathway_min_mw` the minimum imposed.
+* **What binds.** The minimums bind wherever the least-cost plan would build less, for example offshore
+  wind and hydrogen power in 2030. The planner may build more than the pathway.
+
+**Scoring is unchanged.** `evaluate` dispatches both fleets the same way, with the same carbon price
+and no cap. So in the gap, the corners change only what the planner builds.
+
+**Limitations.**
+* **The cap holds in the planner's own dispatch, not in the evaluator's.** The planner meets it on its
+  sample of days. It can abate by dispatch as well as by building, at its shadow price. The evaluator
+  does not see that price. So the planner's fleet, scored by the evaluator, can emit more than the cap.
+  In the demonstration below it emits as much as with no cap at all. Each gap row reports the evaluated
+  emissions of both fleets, so this can be checked.
+* **It is a hard constraint.** A cap the planner cannot reach makes the solve fail with an error. That
+  has not happened, but `emissions_period` is the more likely case.
+* **One weather year, copperplate.** As for the gap itself.
+
+**Demonstration (short horizon; not the headline).** Setup:
+* baseline, seed 1, agents run 2025–2035;
+* three period years, so present value covers 2025–2039 at 3.5 %;
+* the default day sample;
+* every planner on the same agent run, scored by the same evaluator.
+
+Cumulative emissions are 5 × the sum over period years.
+
+| run | PV £bn | emissions Mt (evaluator) | planner's shadow CO2 price £/t | what changes in the fleet by 2035 |
+|---|---|---|---|---|
+| planner, `none` | 209.3 | 290 | — | — |
+| planner, `emissions`, realised cap (327 Mt) | 209.3 | 290 | 0 (slack) | nothing |
+| planner, `emissions`, evaluated cap (248 Mt) | 209.3 | 290 | 13 / 15 / 18 | nothing |
+| planner, `emissions_period`, evaluated cap | 209.3 | 290 | – / 8 / 78 | nothing |
+| planner, `pathway` | 223.4 | 243 | — | offshore wind 65.5 GW (35.5), solar 61.8 (80.3), gas CCS 7.5 (0), hydrogen 2.6 (0) |
+| agents, evaluated | 222.7 | 248 | | offshore 65.5, solar 60.5, gas CCS 4.0, hydrogen 2.4 |
+| agents, realised | 242.1 | 327 | | |
+
+What it shows:
+* **The pathway is what costs, on this horizon.** The pathway-matched planner costs £14.0bn (6.7 %)
+  more than the unconstrained one and emits 47 Mt less. That is 43 % of the £32.7bn total gap.
+* **The pathway corner almost reproduces the agents' fleet.** Its cost is within £0.7bn of the agents'
+  fleet. The agents' fleet costs a little less because the agents got less gas CCS than the tender
+  asked for (4.0 GW against 7.5 GW). So on 2025–2035, almost all of the investment gap is the pathway.
+  Read the rest of the gap (£18.7bn) as operation, not as building.
+* **The realised cap does not bind.** The agents' market emits 31 % more than the evaluator's dispatch
+  of the same fleet.
+* **The evaluated cap binds, but only in the planner's own dispatch.** The planner meets it with the
+  same fleet as `none`, so its abatement is all in dispatch. The evaluator has no cap and undoes it.
+  The cheapest abatement here (£13–18/t) is in operation, not in building. This is the first
+  limitation above, and on this horizon it decides the result. I have not broken that dispatch down.
+  The candidates are fewer exports, less electrolysis and more imports, which count zero on both sides.
+  Over the full horizon, where the agents emit about 110 Mt less than the planner, the cap may reach
+  the fleet. That has not been run.
+
+Solves on this horizon took 40–180 s each. The full-horizon runs are for the lead agent's batch.
+
 ## How large is the gap?
 
 Present value 2025–2054 at 3.5 % (£bn, 2024 prices), for the seed with the median gap; the baseline
@@ -237,8 +345,8 @@ copperplate least-cost plan**, not decentralised decisions against a planner. Th
 * **The agents' system is cleaner.** It emits 1.4 Mt in 2050 against the optimum's 4.6 Mt, and about
   130 Mt less over 2025–2054 (each period year standing for five). The optimum is held to no emissions limit, only the carbon price path,
   so part of the gap buys decarbonisation that the optimum does not choose. A planner held to the
-  agents' emissions (README item 10a) would split the gap into ambition and efficiency; it has not
-  been run.
+  agents' emissions (README item 10a) would split the gap into ambition and efficiency; it is now built
+  ([below](#the-planner-held-to-the-same-target-item-10a)) but not yet run over the full horizon.
 * **The seeds hardly matter** (£82–84bn), because the volumes are the government's.
 * **Holding onshore wind and solar to the most any FES pathway has** (51 GW and 101 GW by 2050, for
   the planner and the firms alike) cuts the gap to £65bn: the planner then builds 61 GW of offshore
@@ -472,8 +580,10 @@ in steps before reading gaps of this size.
 
 * **The two sides are not held to the same emissions.** The optimum faces the carbon price path and
   no limit; the agents' government follows a net-zero pathway. The gap therefore mixes the cost of
-  more decarbonisation with the cost of decentralised decisions. A same-emissions optimum (README
-  item 10a) is the next run to make.
+  more decarbonisation with the cost of decentralised decisions. The same-emissions and same-pathway
+  optima (README item 10a) are now built
+  ([the planner held to the same target](#the-planner-held-to-the-same-target-item-10a)); they have not
+  been run over the full horizon yet.
 * **The government decides the volumes.** The firms' traits cannot move the wind, solar, CCS and
   hydrogen fleet, so the ladder says little about firm behaviour in this configuration. A government
   that chooses volumes on cost (not on the pathway) is the comparison that would test it.

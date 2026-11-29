@@ -4,7 +4,8 @@ For one scenario and seed:
 
 1. Run 2, many actors: the agent-based model runs 2025-2050 (`GBMarketModel`).
 2. Run 1, one planner: `planner.plan` builds the least-cost pathway from the same starting fleet,
-   against the agent run's realised inflexible demand, in 5-year investment periods.
+   against the agent run's realised inflexible demand, in 5-year investment periods; with the scenario
+   key ``planner_target`` it is held to the agents' emissions or to the government's pathway (item 10a).
 3. Both capacity pathways are dispatched at least cost by the same evaluator (`planner.evaluate`)
    in each period year, and costed with the same definition (`ukabm.costs`).
 
@@ -55,13 +56,22 @@ def gap_run(scenario: str = "baseline", seed: int = 42, ideal=(), label: str = "
             annual = m.run()
             years = list(range(start, end + 1, step))
             loads = {y: m.hourly[y]["load"].values for y in years}
+            # the agents' fleet is scored before the plan is made (evaluate is deterministic), so the
+            # agents' emissions, realised or evaluated, can cap the planner (planner_target "emissions",
+            # README item 10a); plan ignores them for the other targets
+            with m.realised():
+                ev_agents = {y: evaluate(m, y, m.plants, loads[y]) for y in years}
+            if sc.get("planner_emissions", "realised") == "evaluated":
+                emissions = {y: ev_agents[y]["emissions_t"] for y in years}
+            else:
+                emissions = {y: float(annual.loc[y, "emissions_mt"]) * 1e6 for y in years}
             with m.realised():         # the optimum foresees the drawn future (README item 35)
-                p = plan(m, loads)
+                p = plan(m, loads, emissions=emissions)
             rows, cap = [], []
             for y in years:
                 fleets = {"planner": list(m.initial_fleet) + p.units, "agents": m.plants}
                 with m.realised():
-                    ev = {k: evaluate(m, y, f, loads[y]) for k, f in fleets.items()}
+                    ev = {"planner": evaluate(m, y, fleets["planner"], loads[y]), "agents": ev_agents[y]}
                 realised = {k: annual.loc[y, f"syscost_{k}_bn"] * 1e9 for k in COMPONENTS}
                 for kind, c, extra in (("planner", ev["planner"]["costs"], ev["planner"]),
                                        ("agents_eval", ev["agents"]["costs"], ev["agents"]),
