@@ -35,7 +35,8 @@ Each change has a source or a data check; see [docs/evidence.md](docs/evidence.m
   * exports too high;
   * prices about 6 % low in 2023-25;
   * negative-price depth (model -£0.5 against -£10.8);
-  * Belgium, Netherlands and Denmark flow against price too often.
+* **Checked and closed:** flows against the price difference match outturn link by link (an earlier figure was a
+  bug in the check script).
 
 ### Self-dispatch (29 Nov 2026; branch `roadmap/self-dispatch`)
 

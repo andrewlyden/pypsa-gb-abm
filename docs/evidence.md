@@ -113,7 +113,8 @@ Detail lives in the linked docs; this page is the index of evidence.
 | Flows against the price difference after decoupling | 13.8 % (Q1 2021), 8.7 % (Q2 2021); 2–4.5 % when coupled | Guo & Newbery, EPRG 2102 | source | check for traders |
 | Flows by link, 2025 (import/export TWh) | France 22.6/0.7; NSL 9.4/0.5; Nemo 3.7/1.8; BritNed 2.9/2.5; Viking 4.8/2.2; Ireland 0.5/7.2 | Elexon FUELHH | data | check |
 | French links in GB-negative hours | still importing about 1.1 GW | Elexon FUELHH, MID | data | check |
-| Flows against the price difference, 2025 (all flowing hours; spread above £5 in brackets) | France 16.5 % (12.1); Norway 13.6 % (10.6); Belgium 27.5 % (23.2); Netherlands 30.6 % (25.5); Denmark 23.3 % (17.8). Model: 19.6 / 16.8 / 43.8 / 51.2 / 42.0 % | Elexon FUELHH, MID, ENTSO-E neighbour prices | data | check: Belgium, Netherlands, Denmark flow against price about 1.6x too often in the model (open) |
+| Flows against the price difference, 2025 (all flowing hours; spread above £5 in brackets) | France 16.5 % (12.1); Norway 13.6 % (10.6); Belgium 27.5 % (23.2); Netherlands 30.6 % (25.5); Denmark 23.3 % (17.8). Model (2025, seed 42): 15.0 (11.4) / 16.8 (15.7) / 19.9 (15.5) / 18.6 (13.7) / 17.3 (13.0) % | Elexon FUELHH, MID, ENTSO-E neighbour prices | data | check: passes; the model's traders flow against price a little less often than real ones on Belgium, Netherlands and Denmark. An earlier figure (43.8 / 51.2 / 42.0 %) was a bug in the check script: explicit-link import blocks sit at the exchange floor after nomination, and the script read that floor as the neighbour's price |
+| Flows by link, 2025, model (import/export TWh) | France 22.0/4.6; NSL 8.3/0.7; Nemo 3.8/3.0; BritNed 3.3/3.5; Viking 5.5/3.9; Ireland 0.8/7.6 | model, seed 42 | data | check: imports match link by link; the export excess (23 against 15 TWh) is France (+3.9) and about 1 TWh on each of Nemo, BritNed and Viking, so it follows GB prices being low in hours close to the neighbours' prices, not trader behaviour |
 
 ## 8. Negative prices and renewable bidding
 
@@ -165,8 +166,9 @@ All fixes of 29 Nov in (`roadmap/constraint-volume`), seed 42, network stage eve
 | constraint cost at cost (£bn; NESO incl. premia) | 0.20 / 0.84 | 0.84 / 1.71 | 0.40 / 0.98 | 1.28 / 1.48 | 1.14 / 1.83 |
 | wind turned down (TWh; NESO all turn-down) | 1.6 / 3.3 | 4.6 / 4.7 | 3.1 / 5.1 | 10.8 / 11.0 | 9.5 / 12.5 |
 
-Open after these checks: exports too high (French exports follow from GB prices about 6 % low in 2023–25);
-Belgium, Netherlands and Denmark flow against price too often; constraint cost at cost below NESO in 2021–23
+Open after these checks: exports too high (French exports follow from GB prices about 6 % low in 2023–25;
+flows against price pass the check, see section 7);
+constraint cost at cost below NESO in 2021–23
 (premia, within-day volume).
 
 ## Open questions the evidence does not yet settle
