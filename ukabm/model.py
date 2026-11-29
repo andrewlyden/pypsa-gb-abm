@@ -2108,8 +2108,13 @@ class GBMarketModel(ModelBase):
         gen_p = {p.pid: getattr(p, "energy_mwh_last", 0.0) for p in plants}
         rec["vol_forward_twh"] = sum(mw for _, mw, _ in self.forward_book.get(y, []) if mw > 0) * self.H / 1e6
         rec["vol_ppa_twh"] = sum(gen_p[p.pid] for p in plants if p.ppa_end >= y and p.ppa_buyer) / 1e6
-        # route to market: output of CfD and RO plant, sold bilaterally to suppliers at an index price
-        rec["vol_route_to_market_twh"] = sum(gen_p[p.pid] for p in plants if p.scheme(y) in ("cfd", "ro")) / 1e6
+        # route to market (bilateral, at an index price): the output of CfD and RO plant, and of wind and
+        # solar past its support (or merchant) and not on a fixed-price PPA, which in GB sells through
+        # floating PPAs (Greencoat UK Wind, half-year report 2026: a 5 % discount to market)
+        rec["vol_route_to_market_twh"] = sum(
+            gen_p[p.pid] for p in plants
+            if p.scheme(y) in ("cfd", "ro")
+            or (p.tech in VRE_TECHS and not (p.ppa_end >= y and p.ppa_buyer))) / 1e6
         if res.get("ic_nominations"):   # explicit interconnector allocation (README item 61)
             rec["ic_trader_profit_bn"] = sum(trader_profit.values()) / 1e9
             nomv = res["ic_nominations"].values()

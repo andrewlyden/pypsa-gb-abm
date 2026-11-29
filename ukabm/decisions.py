@@ -123,6 +123,8 @@ class RuleBased(DecisionMaker):
                 return -roc
             if scheme == "cfd":
                 return -plant.strike if plant.cfd_paid_negative else CFD_FROM_AR4_OFFER
+            if plant.ppa_end >= year and plant.ppa_price > 0:   # paid the PPA price per MWh generated
+                return min(MERCHANT_RENEWABLE_OFFER, -plant.ppa_price)
             return MERCHANT_RENEWABLE_OFFER
         if plant.tech in ("other", "nuclear"):
             return MUST_RUN_OFFER           # waste, CHP and nuclear plant runs whatever the price
