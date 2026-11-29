@@ -20,8 +20,9 @@ The planner can be held to the same target as the agents' system (README item 10
 * ``"none"`` (default): least cost, no emissions or capacity target beyond the carbon price.
 * ``"emissions"``: a CO2 budget over the horizon equal to the agents' emissions (each period year
   standing for the years of its period), a PyPSA ``GlobalConstraint`` on primary energy. ukabm.gap
-  passes the agents' realised emissions, or with scenario ``planner_emissions = "evaluated"`` the
-  evaluator's dispatch of the agents' fleet.
+  passes the evaluator's dispatch of the agents' fleet (or, with scenario ``planner_emissions =
+  "realised"``, the agents' realised emissions), and scores both fleets with the cap's shadow price
+  added to the carbon price (``evaluate(..., co2_adder=)``).
 * ``"emissions_period"``: the same, as a cap in each period after the first.
 * ``"pathway"``: at least the capacity the government targets in each period (``pathway_minimum_mw``).
 """
@@ -323,9 +324,13 @@ def _shortfall_mwh(n, weights) -> float:
 
 
 # --------------------------------------------------------------------------------------- evaluator
-def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
+def evaluate(model, year: int, units, load: np.ndarray, hours=None, co2_adder: float = 0.0) -> dict:
     """Least-cost dispatch of *units* (active in *year*) against *load* (MW, hourly). Returns
-    {'costs': {component: GBP/yr}, 'gen': {tech: MWh}, 'unserved_mwh', 'emissions_t'}."""
+    {'costs': {component: GBP/yr}, 'gen': {tech: MWh}, 'unserved_mwh', 'emissions_t'}.
+
+    *co2_adder* (GBP/t): added to the published carbon price of GB plant, in dispatch and in the carbon
+    cost. ukabm.gap sets it to the emissions-matched planner's shadow CO2 price (README item 10a), for
+    both fleets; interconnector prices are left as they are (the cap is GB's)."""
     import pypsa
     _quiet()
     hours = np.arange(model.H) if hours is None else np.asarray(hours)
@@ -339,17 +344,17 @@ def evaluate(model, year: int, units, load: np.ndarray, hours=None) -> dict:
     if flex and getattr(model, "balancing_on", False):
         fe = model._forecast_errors(year, "intraday" if model.scenario.get("intraday", True) else "day_ahead")
     if fe is None:
-        return _evaluate_stage(model, year, units, load, hours, w, flex)
+        return _evaluate_stage(model, year, units, load, hours, w, flex, co2_adder=co2_adder)
     vre_err = {"wind_onshore": fe["wind"][hours], "wind_offshore": fe["wind"][hours], "solar": fe["solar"][hours]}
     load_fc = np.asarray(load, dtype=float).copy()
     load_fc[hours] = load_fc[hours] + fe["demand"][hours]
-    day_ahead = _evaluate_stage(model, year, units, load_fc, hours, w, flex, vre_err=vre_err)
-    out = _evaluate_stage(model, year, units, load, hours, w, flex, status=day_ahead["status"])
+    day_ahead = _evaluate_stage(model, year, units, load_fc, hours, w, flex, vre_err=vre_err, co2_adder=co2_adder)
+    out = _evaluate_stage(model, year, units, load, hours, w, flex, status=day_ahead["status"], co2_adder=co2_adder)
     out["costs"]["fuel"] += day_ahead["start_cost"]         # starts are decided at the commitment stage
     return out
 
 
-def _evaluate_stage(model, year, units, load, hours, w, flex, vre_err=None, status=None) -> dict:
+def _evaluate_stage(model, year, units, load, hours, w, flex, vre_err=None, status=None, co2_adder=0.0) -> dict:
     """One least-cost dispatch for evaluate(). *vre_err*: forecast errors added to wind and solar
     availability (the day-ahead stage). *status*: committed share of each committable generator by hour,
     fixed (the real-time stage: no unit commitment or inertia constraint, which the commitment met)."""
@@ -371,7 +376,7 @@ def _evaluate_stage(model, year, units, load, hours, w, flex, vre_err=None, stat
                   cyclic_state_of_charge=True)
         else:
             u = Unit(tech, mw, online, year, eff, av)
-            mc = model.srmc(tech, year, efficiency=eff)
+            mc = model.srmc(tech, year, efficiency=eff) + co2_adder * _co2_rate(tech, eff)
             uc = {}
             pmax = _avail(model, u, hours)
             if vre_err is not None and tech in vre_err:
@@ -427,7 +432,9 @@ def _evaluate_stage(model, year, units, load, hours, w, flex, vre_err=None, stat
         gen[tech] = gen.get(tech, 0.0) + e
         t = TECHS[tech]
         if t.fuel is not None:
-            em += e / (eff or t.efficiency) * t.co2_t_per_mwh_fuel
+            e_t = e / (eff or t.efficiency) * t.co2_t_per_mwh_fuel
+            em += e_t
+            c["carbon"] += co2_adder * e_t
     for name, price in trade.items():
         val = float((gp[name].values * price).sum()) * w
         if name == "electrolyser":
