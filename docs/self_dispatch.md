@@ -220,6 +220,57 @@ What it shows, against the measured levels (2025):
 * **The system cost moves by less than 0.2 %.** Balancing payments are mostly transfers between NESO
   and the units it calls on; they matter for bills, BSUoS and battery revenue.
 
+### Constraint actions: local market power (network stage)
+
+The system-wide Balancing Mechanism is competitive in the model. In 2025 NESO needs a median 421 MW
+of turn-up against 25 GW on offer, and no firm is ever pivotal, so the equilibrium undercuts almost to
+cost. Behind a network boundary it is different: only the units in that zone can help.
+
+**The method** (scenario `constraint_offers: "equilibrium"`; `GBMarketModel._constraint_equilibrium`):
+1. The network stage first solves at cost.
+2. In each zone, the volume it accepted up (down) there is what only that zone's units can provide.
+3. Each firm's technology in the zone chooses a markup against that residual demand (decision `bm_markup`),
+   iterated to the pay-as-bid equilibrium. This applies to thermal offers, and to bids from any plant
+   except nuclear.
+4. The stage then solves again with those prices.
+
+A pivotal unit has no competitive limit, so markups are capped (`constraint_markup_cap`, default
+x 2.5 of cost on thermal offers and £150/MWh otherwise) until Ofgem's rules are modelled.
+
+**2025 back-cast** (seed 42; NESO thermal constraint cost £1.83bn; premia £0.54bn, LCP):
+
+| constraint offers | constraint cost | over cost |
+|---|---|---|
+| at cost (default) | £1.07bn | – |
+| gas offers at the measured x 1.29 | £1.33bn | £0.26bn |
+| **equilibrium** | **£1.71bn** | **£0.64bn** |
+| equilibrium, cap doubled | £1.75bn | £0.69bn |
+| equilibrium with Ofgem's TCLC fully complied with (bids at cost) | £1.31bn | £0.24bn |
+
+The markups that emerge, with nothing measured put in:
+* **CCGT offers:** median **x 1.27** of SRMC (range 1.13–2.49), against **x 1.29** measured (FTI for
+  Ofgem 2023, accepted gas offers).
+* **OCGT offers:** x 1.70.
+* **Onshore wind bids:** £30/MWh beyond lost support.
+* **Scottish hydro bids:** £90/MWh.
+* **Offshore wind and solar:** none (their CfD bids are already at strike).
+
+Ofgem's Transmission Constraint Licence Condition cases are exactly wind and hydro bids in constraint
+periods (redress: Beatrice £33.1m, SSE Foyers £9.8m, Drax pumped storage £6.1m, Dorenell £5.5m, EP SHB).
+
+**Reading it, and what is provisional.**
+* **The markup levels are the robust result.** They are prices per MWh, and they match the measured
+  gas uplift.
+* **The totals are not yet.** At cost the model turns down 6.9 TWh of wind against 10.4 TWh measured
+  (Elexon), and has £1.07bn of constraint cost against £1.29bn excluding premia: **about a third of
+  the constraint volume is missing**, so part of the equilibrium's £0.64bn makes up for missing
+  volume.
+* **Until the volume gap is closed** (README Phase A follow-up: real-time against day-ahead limits,
+  Scottish wind, interconnector counter-trading, smaller boundaries), neither the size of the premia
+  nor how much the TCLC binds can be read from the totals.
+* `Policy.bm_tclc` is off by default: the rule is enforced after the fact and selectively, and full
+  compliance is a lever. Enforcement as an expected cost needs an Ofgem agent (roadmap).
+
 ## Sources
 
 * FTI Consulting for NESO (2025), REMA scheduling and dispatch: core report and update.
@@ -243,6 +294,8 @@ What it shows, against the measured levels (2025):
 * NESO (Nov 2025), frequency response stacking guidance; NESO Balancing Reserve guidance.
 * Ofgem (2024), TCLC guidance decision; Ofgem (Nov 2025), response to balancing costs in winter 2024–25
   (Inflexible Offers Licence Condition).
+* Ofgem TCLC decisions: Beatrice (2025), SSE Foyers penalty notice (July 2023), Drax Pumped Storage,
+  Dorenell, EP SHB penalty notice (Dec 2023): ofgem.gov.uk.
 * Klemperer and Meyer (1989), Econometrica 57; Green and Newbery (1992), Journal of Political Economy 100.
 * Elexon Insights API: system prices and net imbalance volume (`data/outturn/system_prices_<year>.csv`),
   Market Index Data (`data/outturn/mid_<year>.csv`), 2021–2025.

@@ -215,3 +215,13 @@ for 2024–2025.)
   north of SSHARN3 is low. It matters less with B9 in the stage.
 * **Boundaries inside a single zone** (EC5, NW1–4): offshore wind sited off East Anglia or in the
   Irish Sea could make them bind.
+
+## Constraint volume and offers (29 Nov 2026)
+
+* **Volume.** At cost the 2025 network stage turns down 6.9 TWh of wind (Elexon: 10.4 TWh) and costs
+  £1.07bn (NESO: £1.29bn excluding premia, £1.83bn in all). About a third of the volume is missing; to
+  test next: real-time against day-ahead boundary limits, the Scottish wind profile and capacity behind
+  B4 and B6, interconnector counter-trading (sourced at £128–131/MWh in PyPSA-GB), smaller boundaries.
+* **Offers.** A pay-as-bid equilibrium within each zone (`constraint_offers: "equilibrium"`) gives CCGT
+  offers at x 1.27 of SRMC against x 1.29 measured: [self_dispatch.md](self_dispatch.md).
+

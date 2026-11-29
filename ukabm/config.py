@@ -561,6 +561,14 @@ class Policy:
     # pay-as-bid against its outlook of imbalance prices), "observed" (GB levels, config.BM_OFFERS: a
     # reference), "fundamentals" (the costs alone: as if offers were held to them) or "cost"
     bm_offer_regime: str = "observed"
+    # Ofgem's Transmission Constraint Licence Condition (standard licence condition 20A, since 2012; guidance
+    # decision June 2024): a generator's bids in constraint periods must not be excessive against its cost of
+    # being turned down (lost support, less fuel saved). Since 2024 it covers bids only. True: constraint-period
+    # bids are held to that cost (full compliance) in the network stage's equilibrium; offers stay free. False
+    # (default): enforced after the fact and selectively (redress cases: Beatrice GBP 33m, EP SHB 24m, SSE Foyers
+    # 10m, Drax pumped storage 6m, Dorenell 6m), so not binding up front; 2025 constraint cost GBP 1.71bn
+    # against 1.83 outturn (full compliance 1.31). Enforcement as an expected cost is the Ofgem agent (to come).
+    bm_tclc: bool = False
 
     def carbon_price(self, year: int) -> float:
         if year < 2025 or self.history_basis == "nominal":        # outturn (config.HISTORY) where there is one

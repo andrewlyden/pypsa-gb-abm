@@ -43,6 +43,8 @@ SCENARIO_KEYS = {
     "locational_signal": "site new plant on zonal prices of the network stage (default false)",
     "network_model": "network stage: 'boundaries' (B2, B4, B6, B9 at NESO or ETYS limits; default) or 'zonal' (20-zone links)",
     "network_sample": "network stage hours: 'year' (every hour; default), 'weeks' (a week a month) or 'stratified' (wind-stratified sample)",
+    "constraint_offers": "network stage offers and bids: 'cost' (default), 'observed' (gas offers x 1.29, config.BM_OFFERS) or 'equilibrium' (pay-as-bid equilibrium within each zone; docs/self_dispatch.md)",
+    "constraint_markup_cap": "constraint_offers 'equilibrium': largest markup considered, (share of cost on thermal offers, GBP/MWh otherwise); default (1.5, 150)",
     "cfd_bm_bid": "what a CfD unit bids to be turned down: 'strike' (default, PyPSA-GB) or 'contract_value' (strike - price)",
     "reserve": "overrides of config.RESERVE; `scale` multiplies the requirement (0 = off)",
     "supplier_logic": "decision maker of the supplier agents (default rules; item 59)",

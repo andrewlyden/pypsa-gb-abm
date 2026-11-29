@@ -25,7 +25,7 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER,
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS, FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
-                     NIV_TRADING, BM_FUNDAMENTALS)
+                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
@@ -2546,6 +2546,71 @@ class GBMarketModel(ModelBase):
                 bids[:, j] = self.plant_srmc(p, year)
         return bids
 
+    def _constraint_equilibrium(self, y, plants, blocks, sched, avail, offers, bids, out, zmap):
+        """Network stage, constraint_offers "equilibrium" (docs/self_dispatch.md): in each zone, the volume the
+        redispatch at cost accepted up (down) there is what only that zone's units can provide. Each firm's
+        technology in the zone chooses a markup on its offers (bids) against that residual demand (decision
+        bm_markup; thermal offers as a share of cost, everything else in GBP/MWh), iterated to the pay-as-bid
+        equilibrium (bm_equilibrium.equilibrium). Returns the offers and bids at the equilibrium prices."""
+        from .bm_equilibrium import equilibrium
+        pmap = {p.pid: p for p in plants}
+        S = sched.shape[0]
+        thermal = ("ccgt", "ocgt", "gas_ccs", "h2_turbine", "coal", "biomass")
+        zone = [(zmap or {}).get(pmap[b.key].zone, pmap[b.key].zone) for b in blocks]
+        offers, bids = offers.copy(), bids.copy()
+        log_mk = {}
+        # the largest markup considered (a share of cost on thermal offers, GBP/MWh otherwise): a pivotal unit has
+        # no competitive limit, so this stands in for regulation until Ofgem's licence conditions are modelled
+        cap_s, cap_a = self.scenario.get("constraint_markup_cap", (1.5, 150.0))
+        for side in ("offer", "bid"):
+            if side == "bid" and self.policy.bm_tclc:
+                continue        # Ofgem's TCLC: bids in constraint periods held to their cost (Policy.bm_tclc)
+            acc = np.asarray(out["up"] if side == "offer" else out["down"])
+            vol_all = np.clip(avail - sched, 0.0, None) if side == "offer" else np.clip(sched, 0.0, None)
+            price_all = offers if side == "offer" else bids
+            for z in sorted(set(zone)):
+                cols = [j for j in range(len(blocks)) if zone[j] == z]
+                need = acc[:, cols].sum(1)
+                if need.sum() <= 1.0:
+                    continue
+                members = {}
+                fixed = []
+                for j in cols:
+                    p = pmap[blocks[j].key]
+                    strategic = p.tech != "nuclear" and (side == "bid" or p.tech in thermal)
+                    if strategic:
+                        members.setdefault((p.owner, p.tech), []).append(j)
+                    else:
+                        fixed.append(j)
+                keys = list(members)
+                groups = []
+                for (owner, tech) in keys:
+                    js = members[(owner, tech)]
+                    v = vol_all[:, js].sum(1)
+                    c = np.where(v > 1e-9, (vol_all[:, js] * price_all[:, js]).sum(1) / np.maximum(v, 1e-9),
+                                 price_all[:, js].mean(1))
+                    share = side == "offer" and tech in thermal
+                    groups.append(dict(cost=c, vol=v, mode="share" if share else "abs",
+                                       grid=np.linspace(0, cap_s, 31) if share else np.linspace(0, cap_a, 31)))
+                fP = price_all[:, fixed] if fixed else None
+                fQ = vol_all[:, fixed] if fixed else None
+
+                def decide(k, g, prices, accepted, side=side, keys=keys):
+                    owner, tech = keys[k]
+                    market = dict(side=side, mode=g["mode"], grid=g["grid"], cost=g["cost"], prices=prices,
+                                  accepted=accepted)
+                    return owner.bm_markup(tech, y, market)
+                m, _ = equilibrium(groups, fP, fQ, need, side, decide)
+                for (owner, tech), mk, g in zip(keys, m, groups):
+                    for j in members[(owner, tech)]:
+                        if side == "offer":
+                            offers[:, j] = offers[:, j] * (1 + mk) if g["mode"] == "share" else offers[:, j] + mk
+                        else:
+                            bids[:, j] = bids[:, j] - mk
+                    log_mk[f"{z}/{side}/{owner.name}/{tech}"] = float(mk)
+        self._constraint_markups = log_mk
+        return np.maximum(offers, bids), bids
+
     def network_boundaries(self, y, links, hours):
         """The boundary model (docs/network_study.md): every link at a capacity that never binds, and the
         stage's ETYS boundaries (ukabm.boundaries.STAGE_BOUNDARIES, mapped to the zones by geometry)
@@ -2607,7 +2672,15 @@ class GBMarketModel(ModelBase):
             links, lpu, bnds = self.network_boundaries(y, links, hours)
             zmap = self._zone_map
         dem = (res["demand"] - res["export"])[hours]
-        try:   # solved week by week (168 hours) so each LP stays small
+        mode = self.scenario.get("constraint_offers", "cost")
+        if mode == "observed":     # gas offers at the uplift measured on accepted BM offers (config.BM_OFFERS)
+            for j, b in enumerate(blocks):
+                s = BM_OFFERS["offer_share"].get(self._tech_of.get(b.key, ""), 0.0)
+                if s:
+                    offers[:, j] = offers[:, j] * (1 + s)
+            offers = np.maximum(offers, bids)
+
+        def solve(offers, bids):   # solved week by week (168 hours) so each LP stays small
             parts = []
             for k in range(0, len(hours), 168):
                 sl = slice(k, k + 168)
@@ -2616,9 +2689,18 @@ class GBMarketModel(ModelBase):
                                                bids[sl], links, lpu.iloc[sl].reset_index(drop=True),
                                                injection=inj.iloc[sl].reset_index(drop=True), boundaries=b_k,
                                                zone_map=zmap))
-            out = {key: np.concatenate([p_[key] for p_ in parts]) for key in ("cost_h", "up", "down", "shed")}
-            out["zonal_price"] = pd.concat([p_["zonal_price"] for p_ in parts], ignore_index=True)
-            out["flows"] = pd.concat([p_["flows"] for p_ in parts], ignore_index=True)
+            o = {key: np.concatenate([p_[key] for p_ in parts]) for key in ("cost_h", "up", "down", "shed")}
+            o["zonal_price"] = pd.concat([p_["zonal_price"] for p_ in parts], ignore_index=True)
+            o["flows"] = pd.concat([p_["flows"] for p_ in parts], ignore_index=True)
+            return o
+        try:
+            out = solve(offers, bids)
+            if mode == "equilibrium":
+                # the pay-as-bid equilibrium within each zone, on the volumes the redispatch at cost needed there
+                offers, bids = self._constraint_equilibrium(y, plants, blocks, sched, avail, offers, bids, out, zmap)
+                out_cost = out
+                out = solve(offers, bids)
+                self._constraint_cost_at_cost = float(wts @ out_cost["cost_h"]) / 1e9
         except Exception as e:  # keep the annual loop robust
             log.warning("network stage failed: %s", e)
             return {}
