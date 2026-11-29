@@ -111,6 +111,8 @@ def load_outturn() -> pd.DataFrame:
         s["h"] = (s["settlementPeriod"] - 1) // 2
         hh = s.groupby(["settlementDate", "h"]).agg(sp=("system_price", "mean"), niv=("niv_mwh", "sum"))
         rows[int(f.stem.split("_")[-1])] = dict(niv_sd_gw=float(hh["niv"].std(ddof=0)) / 1e3,
+                                                 niv_mean_mw=float(hh["niv"].mean()),
+                                                 niv_long_share=float((hh["niv"] < 0).mean()),
                                                  sp_mean=float(hh["sp"].mean()),
                                                  sp_p05=float(hh["sp"].quantile(0.05)),
                                                  sp_p95=float(hh["sp"].quantile(0.95)))
@@ -123,6 +125,19 @@ def load_outturn() -> pd.DataFrame:
                                                     sp_mid_long=float(sp[d["niv_mwh"] < 0].mean()))
     if rows:
         out = out.join(pd.DataFrame.from_dict(rows, orient="index"), how="left")
+    bal = OUTTURN.parent / "neso_balancing_daily.csv"   # NESO balancing costs and volumes by category
+    if bal.exists():
+        b = pd.read_csv(bal, parse_dates=["date"])
+        b = b.groupby(b["date"].dt.year).sum(numeric_only=True)
+        b = b[b.index.map(lambda y: (pd.read_csv(bal, usecols=["date"])["date"].str[:4] == str(y)).sum() >= 365)]
+        nb = pd.DataFrame(index=b.index)
+        cost = [c for c in b.columns if c.startswith("cost_")]
+        for c in cost:
+            nb[f"neso_{c}_bn"] = b[c] / 1e9
+        nb["neso_balancing_total_bn"] = b[cost].sum(axis=1) / 1e9
+        for c in [c for c in b.columns if c.startswith("volume_")]:
+            nb[f"neso_{c[:-4] if c.endswith('_mwh') else c}_twh"] = b[c] / 1e6
+        out = out.join(nb, how="left")
     val = OUTTURN.parents[1] / "profiles" / "validation.csv"
     if val.exists():
         v = pd.read_csv(val, index_col="year")
