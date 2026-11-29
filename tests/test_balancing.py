@@ -7,7 +7,7 @@ import pytest
 
 from ukabm import GBMarketModel, decisions
 from ukabm.balancing import balance, forecast_errors
-from ukabm.config import FORECAST_ERROR
+from ukabm.config import FORECAST_ERROR, IMPLICIT_IC_MARKETS
 from ukabm.market import Block
 
 warnings.filterwarnings("ignore")
@@ -89,7 +89,7 @@ def test_a_firms_day_ahead_position_is_its_decision(year2025):
 def test_explicit_links_follow_trader_nominations(year2025):
     m, plants, res = year2025
     nom = res["ic_nominations"]
-    assert nom and not ({"NO2", "SEM"} & set(nom))           # coupled links are not nominated
+    assert nom and not (set(IMPLICIT_IC_MARKETS) & set(nom)) and "SEM" in nom   # coupled links are not nominated
     for name, (f_imp, f_exp) in nom.items():
         assert not ((f_imp > 0) & (f_exp > 0)).any()          # one direction per hour
     # the nominated volumes flow whatever the day-ahead price turns out to be

@@ -247,8 +247,12 @@ INTEGRATED_SUPPLY = {
 # MID + 35 (Historic GTMA Trades, Apr 2023 - Dec 2024; PyPSA-GB config/defaults/source/CP30.yaml); was an
 # assumed 20 until self-dispatch stage 2.
 BM_INTERCONNECTOR_PREMIUM = 35.0
-# implicitly coupled interconnector markets (the rest are explicitly allocated since 2021, item 61)
-IMPLICIT_IC_MARKETS = ("NO2", "SEM")
+# implicitly coupled interconnector markets (the rest are explicitly allocated since 2021, item 61). North Sea
+# Link: a day-ahead implicit auction coupling N2EX GB and NO2 (NSL access rules, Ofgem 2021). GB-SEM (Moyle,
+# EWIC, Greenlink): explicit day-ahead capacity auctions since GB left EU coupling on 31 Dec 2020; Ofgem and the
+# Utility Regulator were still asking TSOs to develop implicit day-ahead allocation in Oct 2024 (informal
+# feedback, ofgem.gov.uk). SEM was treated as coupled until 29 Nov 2026.
+IMPLICIT_IC_MARKETS = ("NO2",)
 
 
 def inertia_level(path: dict, year: int) -> float:
