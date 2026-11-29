@@ -27,7 +27,7 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, INTRADAY_ONLY_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS,
                      FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
-                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, INTEGRATED_SUPPLY, IC_NOMINATION_COST, REGO_PRICE,
+                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, BM_STARTS, INTEGRATED_SUPPLY, IC_NOMINATION_COST, REGO_PRICE,
                      CFD_FROM_AR4_OFFER)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
@@ -1377,6 +1377,23 @@ class GBMarketModel(ModelBase):
                 if extra.any():
                     premium = self.start_cost(p.tech) / max(INFLEXIBILITY["min_run_hours"], 1)
                     offers.append(Block(len(offers), offer + float(pol["offer_markup"]) + premium, extra))
+                    o_ref.append(("start", j))
+            if (policy_kind == "bm_policy" and on is not None and self.scenario.get("bm_starts", True)
+                    and p.tech in ("ccgt", "gas_ccs", "h2_turbine")):
+                # synchronised through the BM (config.BM_STARTS): hot capacity not running offers from 0 MW, a start
+                # recovered over the minimum zero time at stable export limit, at the SEL cost per MWh
+                onv = np.broadcast_to(np.asarray(on, dtype=float), (H,))
+                k_hot = int(BM_STARTS["hot_hours"])
+                hot = np.zeros(H, bool)
+                ran = onv > 1e-6
+                for lag in range(1, k_hot + 1):
+                    hot[lag:] |= ran[:-lag]
+                extra = np.clip(avail - np.maximum(np.minimum(onv, avail), q), 0.0, None) * hot
+                if extra.any():
+                    ms = max(ms_all.get(p.tech, 0.45), 1e-3)
+                    premium = self.start_cost(p.tech) / (ms * float(BM_STARTS["mzt_hours"]))
+                    offers.append(Block(len(offers), offer * float(BM_STARTS["sel_cost_factor"]) + premium
+                                        + float(pol["offer_markup"]), extra))
                     o_ref.append(("start", j))
             bids.append(Block(len(bids), offer - k_b - float(pol["bid_discount"]), np.clip(down_mw, 0.0, None)))
             b_ref.append(("plant", j))

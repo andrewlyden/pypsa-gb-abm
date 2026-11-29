@@ -94,6 +94,16 @@ INFLEXIBILITY = dict(
                 "ocgt": 20.0},
     min_run_hours=4,
 )
+# Units synchronised through the Balancing Mechanism (scenario bm_starts): a gas unit not running can be offered to
+# NESO from 0 MW if it can synchronise within BM timescales; its offer recovers a start over its minimum zero time at
+# stable export limit, and running at SEL costs more per MWh than at full load.
+# * mzt_hours 6: "Gas-fired generators typically have an MZT of six hours" (Ofgem, IOLC statutory consultation,
+#   29 Jun 2023, para 1.6).
+# * sel_cost_factor 1.09: "SRMC at SEL assumed to be 109% of SRMC at MEL (based on typical parameters for CCGT)"
+#   (LCP Delta for ESO, Balancing Reserve CBA, Jan 2023, p.34); SEL is min_stable above.
+# * hot_hours 8: ASSUMPTION, a unit can synchronise within BM timescales only if it ran in the last 8 hours (a hot
+#   start); NESO's BM Start-Up service paid units "unavailable within BM timescales of 89 minutes" (NESO).
+BM_STARTS = dict(mzt_hours=6.0, sel_cost_factor=1.09, hot_hours=8)
 
 # System inertia (README item 57). NESO keeps enough synchronous plant online for the system's minimum
 # inertia; wind, solar and batteries (grid-following) provide none. Each hour, the inertia of the

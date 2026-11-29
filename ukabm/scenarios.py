@@ -52,6 +52,7 @@ SCENARIO_KEYS = {
     "intraday_storage_value": "how storage values its energy in the intraday auction: 'water_value' (default; the hour's value from its own daily schedule, bm_equilibrium.storage_water_values) or 'day_mean' (the earlier rule: the day's mean day-ahead price)",
     "ic_intraday": "interconnectors in the intraday auction: 'traders' (default; explicit continental capacity re-traded at the neighbour's price +/- IC_NOMINATION_COST, North Sea Link fixed, the Irish links as before) or 'bm_premium' (the earlier rule: offered at NESO's cross-border balancing premium)",
     "bm_single_offer": "True (default): a gas unit's Balancing Mechanism offer is one price for energy balancing and constraint actions (BSC Section Q; Elexon stacks 2025: identical prices for flagged and unflagged acceptances of a unit in a period), so its markup is chosen against both, using its latest network stage's constraint acceptance; False: energy balancing alone",
+    "bm_starts": "True (default): hot gas units not running are offered in the Balancing Mechanism from 0 MW, a start recovered over the minimum zero time at stable export limit (config.BM_STARTS); False: only committed headroom",
     "cfd_bm_bid": "what a CfD unit bids to be turned down: 'contract_value' (default: strike - price, the difference payment it loses) or 'strike' (PyPSA-GB's convention)",
     "reserve": "overrides of config.RESERVE; `scale` multiplies the requirement (0 = off)",
     "supplier_logic": "decision maker of the supplier agents (default rules; item 59)",
