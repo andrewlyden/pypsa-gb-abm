@@ -137,6 +137,7 @@ share compares the two spreads in the same unit (GBP bn, PV).
 * With three seeds a standard deviation is rough. Report it with the seeds, not as a precise number.
 * The two spreads do not add up to a fixed total, and they are not independent. The share says who
   moves more, not who owns a fixed amount of risk.
+* Return cover is empty when no plant was built by that route.
 * Return cover covers the model's horizon only. A plant built in 2045 has six years of profit against
   six years of capital charge, so the ratio is a running rate, not a lifetime return.
 * Investors' profit includes the plant from before the model starts, whose capital is sunk. Its
@@ -160,3 +161,12 @@ Means over seeds (the full model has three seeds; the others have one):
 
 For the full model, consumers' cost varies by £4.9bn (one standard deviation, PV) across the three
 seeds, and the household bill by £4 a year.
+
+**The risk columns on a fresh run.** Three seeds of the baseline (model runs only, no planner, code at
+the F1 commit) give the columns the saved batch lacks:
+* 68 % of GB generation over 2025–2050 is paid under a CfD; 72 % with the RO added.
+* Support is 26 % of what consumers pay (£371bn of £1,427bn, PV).
+* New contracted plant earned 0.99–1.00 times its required capital charge. No merchant plant was
+  built, so the merchant return cover is empty.
+* Across seeds, consumers' cost varies by £4.3bn (standard deviation, PV) and investors' profit by
+  £2.5bn: a consumer risk share of 0.63.
