@@ -1089,8 +1089,10 @@ class GBMarketModel(ModelBase):
                         st[pid] = st.get(pid, 0.0) + float(np.clip(np.diff(v, prepend=0.0), 0.0, None).sum())
                 else:              # no intraday market: NESO balances the whole day-ahead error
                     idr, rt = None, -e_pos + uns
+                ref_id = (np.asarray(idr["price_imbalance"], dtype=float) if idr is not None and
+                          self.scenario.get("bm_storage_reference", "intraday") == "intraday" else None)
                 b_ = self._balance(year, plants, allb, d_, price, s_, resp, actual_avail, target,
-                                   rt, len(plant_blocks), len(ic_blocks), h2=h2, forced=forced_ms)
+                                   rt, len(plant_blocks), len(ic_blocks), h2=h2, forced=forced_ms, ref_price=ref_id)
                 b_["intraday"] = idr
                 return b_, st
             bal, starts = rt_stages(0.0)
@@ -1279,7 +1281,7 @@ class GBMarketModel(ModelBase):
         return ic_blocks, x_blocks, nom
 
     def _balance(self, year, plants, allb, disp, price_da, stor_da, resp, actual_avail, offered, dem_dev,
-                 n_plant, n_import, policy_kind="bm_policy", uniform=False, h2=None, forced=None):
+                 n_plant, n_import, policy_kind="bm_policy", uniform=False, h2=None, forced=None, ref_price=None):
         """README item 58: real-time balancing by NESO after the day-ahead market.
 
         The system is short by the demand above forecast plus the wind and solar output below what was
@@ -1385,8 +1387,10 @@ class GBMarketModel(ModelBase):
                 pol = dict(pol, offer_share=0.0, bid_share=0.0)
             elif policy_kind == "bm_policy":
                 # in the Balancing Mechanism storage prices around the hour's price (Elexon 2024: offers and bids
-                # against MID; config.BM_OFFERS)
-                ref_o = ref_b = np.asarray(price_da, dtype=float)
+                # against MID; config.BM_OFFERS). MID is near-delivery intraday trading (Elexon MIDS), so the
+                # reference is the intraday price when an intraday stage ran (*ref_price*; scenario
+                # bm_storage_reference "intraday", default), else the day-ahead price
+                ref_o = ref_b = np.asarray(price_da if ref_price is None else ref_price, dtype=float)
             else:     # intraday: the value of the day's energy, with round-trip losses
                 ref_o, ref_b = pday / e, pday * e
             s_o, s_b = float(pol.get("offer_share", 0.0)), float(pol.get("bid_share", 0.0))

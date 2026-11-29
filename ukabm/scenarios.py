@@ -48,6 +48,7 @@ SCENARIO_KEYS = {
     "bm_markup_period": "pay-as-bid equilibrium markups (BM regime best_response, constraint_offers equilibrium): 'day' (default: one markup a day, as GB CCGTs reprice a few times a day, Elexon BOD 2025), 'hour' (per hour, against the need forecast at gate closure) or 'year'",
     "closure_logic": "plant closure (decision closure): 'forward' (default: plant that come up after two loss-making years close only if their expected margin over the coming years, with the closures already announced, does not cover their fixed costs) or 'losses' (the earlier rule: they all close)",
     "closure_batch_mw": "MW of closures between re-forecasts in closure_logic 'forward' (default 2000)",
+    "bm_storage_reference": "the price storage offers and bids in the Balancing Mechanism are set around (bm_offer_regime 'observed'): 'intraday' (default; the measured offsets are against Elexon's MID, which is near-delivery intraday trading) or 'day_ahead' (the earlier basis)",
     "cfd_bm_bid": "what a CfD unit bids to be turned down: 'contract_value' (default: strike - price, the difference payment it loses) or 'strike' (PyPSA-GB's convention)",
     "reserve": "overrides of config.RESERVE; `scale` multiplies the requirement (0 = off)",
     "supplier_logic": "decision maker of the supplier agents (default rules; item 59)",
