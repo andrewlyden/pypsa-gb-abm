@@ -64,7 +64,8 @@ Set so that the 2025 operating year matches outturn, and not changed for other y
 | Availability of the existing nuclear fleet | 0.62 (AGRs), 0.88 (Sizewell B) | nuclear output in 2024 and 2025 |
 | Availability of biomass and hydro | 0.78, 0.26 | 2025 output on the capacity in the model |
 | Efficiency of existing gas plant by age | 0.54 (new) to 0.46 (oldest) | the fleet's published mean efficiency of about 50 % (DUKES) |
-| Battery revenue outside the hourly market | two pots, £128m and £4,780 per MW of wind and solar | the 2025 revenue index for GB batteries (Modo Energy) |
+| Battery revenue outside the hourly market | two pots, £128m and £4,780 per MW of wind and solar | the 2025 revenue index for GB batteries (Modo Energy). Since README items 56 and 58 only in the scenario `ancillary: "pot"`: batteries are now paid by the reserve, response and balancing markets |
+| Error left in the forecast at intraday, as a share of the day-ahead error (`INTRADAY_ERROR_SHARE`) | 0.3 | the standard deviation of Elexon's hourly net imbalance volume in 2025 (0.60 GW); checked on 2021–2024 (0.5–0.6 GW against 0.6) |
 | Output of "other" plant (waste, CHP) | 0.7 GW at 0.65 | NESO's 2024 and 2025 mix |
 
 Everything else in the register is `sourced`, `measured` or `assumed`. The `assumed` ones are the
@@ -119,6 +120,30 @@ What it shows:
   against 10.4 TWh of renewable output turned down.
 * **Nuclear output** is right in 2021 and 2025 and 10–20 % low in 2022–2024: availability was set on a
   poor year. Coal and biomass in 2021–2023 are off by a few TWh in both directions.
+
+### Re-calibration of the short-run markets (29 Nov 2026)
+
+After roadmap group G the 2025 back-cast mean price had fallen to £70 against £80. The cause was a
+behaviour, not a parameter: interconnector traders forecast GB prices before plant commitment. Fixing
+that, the back-cast is (model / outturn):
+
+| | 2021 | 2022 | 2023 | 2024 | 2025 |
+|---|---|---|---|---|---|
+| mean price against MID (£/MWh) | 105 / 115 | 176 / 198 | 88 / 94 | 71 / 71 | 78 / 80 |
+| price p05 (£/MWh) | 40 / 42 | 62 / 61 | 7 / 21 | 7 / 9 | 7 / 9 |
+| negative-price hours | 42 / 33 | 29 / 66 | 135 / 214 | 103 / 248 | 92 / 244 |
+| net imports (TWh) | 16 / 25 | −15 / −4 | 12 / 23 | 24 / 33 | 19 / 29 |
+| imbalance volume, standard deviation (GW; Elexon net imbalance volume) | 0.5 / 0.6 | 0.5 / 0.6 | 0.6 / 0.6 | 0.6 / 0.6 | 0.6 / 0.6 |
+| imbalance price p05 / p95 (£/MWh; Elexon system price, hourly) | 36 / 20, 127 / 257 | 82 / 35, 221 / 428 | 13 / 0, 117 / 190 | 10 / −3, 94 / 123 | 11 / −3, 103 / 136 |
+
+Elexon's half-hourly imbalance prices and volumes for 2021–2025 are in `data/outturn/system_prices_<year>.csv`
+(`scripts/fetch_system_prices.py`).
+* **The intraday share of forecast error** is the one new calibrated parameter (table above).
+* **Balancing premiums are not identified.** The imbalance price tails are too narrow, and a premium of
+  up to £30 on offers and bids closes only £8 of the £46 gap in the 2025 range, because the gap is the
+  day-ahead price's own tails. The premium therefore stays 0.
+* **Reserve is sized from a source** (NESO's Dynamic Reserve Setting, the 0.997 quantile of upward
+  reserve error), not fitted. The back-cast does not move with it.
 
 ## Check 2: the first auctions
 
@@ -197,6 +222,29 @@ model has no re-trading (churn) and one intraday stage; the forward volume is li
 generators offer. One change was prompted by this comparison: RO plant may sell forward (they are
 exposed to the wholesale price; a CfD already hedges its plant), a behavioural correction rather than
 a fit.
+
+**Bilateral contracts and PPAs (re-calibration, 29 Nov 2026).** In GB most energy is sold
+bilaterally (over the counter, or directly between two parties), not on an exchange. The model's
+bilateral contracts are its year-ahead forwards, its PPAs and its route-to-market contracts. They are
+settled financially against the day-ahead price, while physical dispatch clears in the day-ahead
+auction. That is equivalent when contract prices follow the expected day-ahead price and dispatch
+stays efficient.
+
+The PPA check failed: no PPA was ever signed. Wider evidence on the discount:
+* **Greencoat UK Wind, half-year report 2026, p. 13:** 39 operating GB wind farms (4.5 TWh a year,
+  mostly on the RO) on floating PPAs, at a 5 % generation-weighted discount to market (median 6.5 %,
+  range 1–16 %, expiries 2027–2040);
+* **KYOS, PPA Insights, June 2026:** a "conservative 20% risk discount" on 10-year fixed-price capture
+  prices (P25);
+* **Chatziandreou and Karbach (2026):** the pure fixed-price risk premium is small once the production
+  profile is accounted for.
+
+GB's PPA market is mostly floating route-to-market contracts on operating plant, so:
+* wind and solar past its support now counts as route-to-market volume (the floating discount pays for
+  balancing and shape, which the model settles as imbalance);
+* the suppliers' 10 % fixed-price discount sits inside the evidence and stays;
+* new-build fixed-price PPAs remain zero because merchant wind and solar does not pay in the baseline,
+  which is a result, not a fit.
 
 ## What has not been done
 

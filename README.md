@@ -129,6 +129,13 @@ dispatch over 8,760 h, both holding the same reserve and response requirement
 ([method and results](docs/gap.md)). Present value of system cost 2025–2054, £bn, for the seed with
 the median gap; the baseline on seeds 1–3 [range], other runs on seed 1:
 
+**After the re-calibration of the short-run markets (29 Nov 2026):** baseline **£106bn [102–111], 25.1 %**
+(investment 71, operation 35), convergence 11.1–12.7 %. The changes: interconnector traders forecast
+the committed market (the 2025 back-cast mean price is £78 against £80 outturn), the intraday share of
+forecast error is set on 2025 Elexon imbalance volumes, reserve is sized on forecast error (NESO's
+Dynamic Reserve Setting), and PPAs are sourced. Details, the table and what is left open:
+[docs/gap.md](docs/gap.md). The table below is from before the re-calibration.
+
 **With the short-run markets (roadmap group G, 28 Nov 2026):** every item has a coarse first version,
 and every choice in it is an agent decision:
 * reserve and response;
@@ -316,7 +323,8 @@ re-run `scripts/run_gap.py` and update [docs/gap.md](docs/gap.md).
    time, e.g. by caching or reduced-hour forecasts. Items 14–17 and section D need many more runs.
 9. ✅ **Reserve and response in the optimum.** Done: `planner.plan` and `planner.evaluate` hold 1,800 MW
    of frequency response on storage (an hour of energy behind it) and operating reserve of 10 % of
-   available wind and solar on thermal and storage headroom, shortfall at £1,000/MWh (`config.RESERVE`,
+   available wind and solar (sized on forecast error since the re-calibration of 29 Nov 2026) on thermal
+   and storage headroom, shortfall at £1,000/MWh (`config.RESERVE`,
    scenario key `reserve`). It removes none of the gap (£31.7bn on, off and ~£31.4bn doubled): the
    optimum adds 3 GW of batteries (5 GW doubled) against the agents' 25 GW, so the agents' batteries follow
    their revenue pots, not system value ([docs/gap.md](docs/gap.md#does-valuing-reserve-and-response-close-it)). Planner
@@ -571,7 +579,7 @@ reserve; stochastic or rolling dispatch for forecast error).
 56. ✅ **Reserve and response market.** Done: hourly holding auctions for the item 9 requirement in the
     agents' world (`GBMarketModel.ancillary_market`, `market.clear_holding`). Response (1.8 GW) is
     auctioned before the energy market on storage ratings, and that capacity does not arbitrage;
-    reserve (10 % of available wind and solar) after it, on thermal and storage headroom. Providers
+    reserve (sized on forecast error since the re-calibration; 10 % of available wind and solar before) after it, on thermal and storage headroom. Providers
     offer at their holding cost (`config.RESERVE["holding_cost"]`: storage £3/MW/h, the low end of
     Dynamic Containment prices after saturation; thermal £4), the price is the marginal offer, and a
     shortfall clears at £1,000/MWh and is costed with unserved energy. The holding cost is a resource
@@ -609,7 +617,7 @@ reserve; stochastic or rolling dispatch for forecast error).
     Balancing Mechanism, Balancing Mechanism premiums (rules offer at cost, so imbalance prices are
     too tame and battery trading revenue low: 2025 stack ~GBP 46k/MW against Modo's 73k).
     *Intraday added (28 Nov, maintainer's request):* between day-ahead and balancing, on an intraday forecast
-    half as wrong (`INTRADAY_ERROR_SHARE`), wind and solar owners trade out a share of their expected
+    with 30 % of the day-ahead error left (`INTRADAY_ERROR_SHARE`, set on 2025 Elexon imbalance volumes; first assumed 50 %), wind and solar owners trade out a share of their expected
     deviation (GenCo decision `intraday_policy`, rules: all of it) and demand its expected change; flexible
     units clear it at one price; NESO balances only the rest (2025: imbalance sd 1.0 GW, from 2.1).
     Commitment is final at the intraday stage: plant not committed day-ahead may start there (offer +
