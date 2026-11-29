@@ -2,7 +2,9 @@
 
     python scripts/run_gap.py                      # ladder (baseline, 4 rungs) + levers + sensitivities, seeds 1-3
     python scripts/run_gap.py --only ladder --seeds 1 --jobs 4
-Writes results/gap_costs.csv, gap_capacity.csv, gap_annual.csv and gap_summary.csv.
+    python scripts/run_gap.py --metrics-from results/sd_gap   # no runs: metrics of a saved batch
+Writes results/gap_costs.csv, gap_capacity.csv, gap_annual.csv, gap_summary.csv and gap_metrics.csv
+(the five metrics per run and seed: docs/metrics.md).
 
 Memory: each worker holds ~3 GB during its planner solve (full horizon, reserve on, ~30 min), so --jobs
 is limited by RAM before cores: 11 jobs is the limit on 32 GB. The full 33-run batch took 4.4 h on 11.
@@ -18,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from ukabm.gap import ladder_tasks, run_many, summarise  # noqa: E402
+from ukabm.metrics import from_csv, summarise_metrics  # noqa: E402
 
 # market-design and policy levers, full model (deck slide 13)
 LEVERS = ["no_cfd", "no_capacity_market", "heat_push", "high_carbon", "high_gas"]
@@ -42,7 +45,14 @@ def main():
     p.add_argument("--only", choices=["ladder", "levers", "sensitivities"], default=None)
     p.add_argument("--jobs", type=int, default=max((os.cpu_count() or 2) - 2, 1))
     p.add_argument("--end", type=int, default=2050)
+    p.add_argument("--metrics-from", default=None, help="prefix of a saved batch ({prefix}_annual.csv, "
+                   "_costs.csv): write {prefix}_metrics.csv and stop")
     a = p.parse_args()
+    if a.metrics_from:
+        t = from_csv(a.metrics_from)
+        t.to_csv(f"{a.metrics_from}_metrics.csv", index=False)
+        print(summarise_metrics(t).round(2).T.to_string())
+        return
     tasks = []
     if a.only in (None, "ladder"):
         tasks += ladder_tasks("baseline", a.seeds)
@@ -53,7 +63,7 @@ def main():
     t0 = time.time()
     out = run_many(tasks, jobs=a.jobs, end=a.end)
     res = ROOT / "results"
-    for k in ("costs", "capacity", "annual"):
+    for k in ("costs", "capacity", "annual", "metrics"):
         out[k].to_csv(res / f"gap_{k}.csv", index=False)
     for label, seed, err in out["failed"]:
         print(f"FAILED: {label} seed {seed}: {err}")

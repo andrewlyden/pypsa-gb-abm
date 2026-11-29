@@ -37,6 +37,7 @@ from .scenarios import IDEAL_TRAITS, validate as validate_scenario
 from .multienergy import HeatModule, GasNetworkModule, EVModule, HydrogenModule
 from . import network as netmod
 from .balancing import balance, forecast_errors
+from .metrics import year_record
 
 log = logging.getLogger(__name__)
 
@@ -2341,6 +2342,8 @@ class GBMarketModel(ModelBase):
             rec[f"battery_{k}_k_per_mw"] = v / 1e3
         # services paid to batteries (not yet passed to retail prices or the levy)
         rec["battery_services_bn"] = st["battery"]["services"] * sum(p.mw for p in plants if p.tech == "battery") / 1e9
+        # the metrics table (ukabm.metrics): retail wholesale part, output by support scheme, profits and returns
+        rec.update(year_record(self, y, plants, res, hp_price))
         # suppliers, forwards and PPAs (README item 59)
         rec["forward_price_next"] = fwd["price"] if fwd else np.nan
         rec["forward_premium_next"] = (fwd["price"] / fwd["expected"] - 1) if fwd else np.nan
