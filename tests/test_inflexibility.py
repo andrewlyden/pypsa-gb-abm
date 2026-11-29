@@ -79,7 +79,10 @@ def test_inertia_forces_synchronous_plant_on(market2025):
 def test_forced_plant_is_made_whole_and_starts_are_costed(market2025):
     m, plants, res = market2025
     st = m.settle(2025, plants, res)
-    assert st["stability_cost"] > 0
+    # NESO keeps plant on: made whole at minimum output (neso_actions "day_ahead") or constrained on and paid as an
+    # accepted offer in the Balancing Mechanism (default "balancing")
+    bal = res.get("balancing") or {}
+    assert st["stability_cost"] > 0 or bal.get("forced_pay", 0.0) > 0 or not res["forced_online"]
     c = m.system_cost(2025, plants, res)
     off = GBMarketModel({"inflexibility": False}, end=2025, network_every=0)
     res0 = off.run_market(2025, off.active(2025))

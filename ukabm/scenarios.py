@@ -52,6 +52,7 @@ SCENARIO_KEYS = {
     "interconnector_allocation": "explicit (default: capacity auctions on FR/BE/NL/DK/DE links, flows nominated by traders on forecasts; item 61) | coupled",
     "trader_logic": "decision maker of the interconnector traders (default rules)",
     "intraday": "an intraday market between day-ahead and balancing (default true; item 58)",
+    "neso_actions": "where NESO keeps plant on for inertia and reserve: 'balancing' (default: constrained on in the Balancing Mechanism after the day-ahead market, as in GB; docs/self_dispatch.md) or 'day_ahead' (offered into the day-ahead market as must-run)",
     "dispatch": "self (default: firms commit on their own price forecasts and trade the residual on the exchange; docs/self_dispatch.md) | central (one auction commits on the market's own first pass)",
     "price_forecast_sd": "self-dispatch: a firm's day-ahead price forecast error, share of the median price (config.SELF_DISPATCH)",
     "niv_traders": "self-dispatch stage 2: imbalance traders take intraday positions against the expected imbalance (default true; needs the intraday market)",

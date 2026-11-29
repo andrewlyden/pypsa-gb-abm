@@ -286,8 +286,12 @@ def _add_inertia(n, model, year):
         p = m["Generator-p"].sel(name=list(oth))
         lhs = lhs + (p * p.lower.copy(data=np.broadcast_to(c, (ns, len(oth))).copy())).sum("name")
     short = m.add_variables(lower=snap.copy(data=np.zeros(ns)), name="Inertia-shortfall")
-    req = required - const
-    m.add_constraints(lhs + short >= snap.copy(data=np.full(ns, req)), name="Inertia")
+    # inertia from demand and embedded generation at each snapshot's load (config.INERTIA), as in the market
+    from .config import demand_inertia
+    load = n.loads_t.p_set.sum(axis=1).reindex(n.snapshots).fillna(0.0).values if len(n.loads_t.p_set.columns) \
+        else np.zeros(ns)
+    req = required - const - demand_inertia(load)
+    m.add_constraints(lhs + short >= snap.copy(data=np.broadcast_to(req, (ns,)).copy()), name="Inertia")
     w = n.snapshot_weightings.objective.values.astype(float)
     m.add_objective(m.objective.expression + (short * snap.copy(data=w * INERTIA_SHORTFALL_COST)).sum(),
                     overwrite=True)

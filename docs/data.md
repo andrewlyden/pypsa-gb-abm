@@ -133,6 +133,7 @@ shaped by GB wind (`ukabm/data/pypsagb.py`).
 | `neso_thermal_constraints.csv` (2024–2025) | By calendar year: thermal constraint cost and volume, voltage and inertia costs ("Constraint breakdown"), and the thermal cost NESO assigns to each named constraint group ("Thermal constraint costs") | NESO Data Portal, https://www.neso.energy/data-portal/constraint-breakdown and https://www.neso.energy/data-portal/thermal-constraint-costs; downloaded 29 November 2026 | NESO Open Data Licence v1.0 | NESO statement | `scripts/fetch_neso_constraints.py` |
 | `system_prices_<year>.csv` (2021–2025) | Half-hourly GB imbalance (system) price and net imbalance volume | Elexon Insights Solution API, dataset DISEBSP (`/balancing/settlement/system-prices/{date}`), https://data.elexon.co.uk/bmrs/api/v1; downloaded 28 November 2026 | Elexon BMRS licence | Elexon statement | `scripts/fetch_system_prices.py` |
 | `mid_<year>.csv` (2021–2025) | Half-hourly Market Index Data price and volume (provider APXMIDP) | Elexon Insights Solution API (`/balancing/pricing/market-index`), https://data.elexon.co.uk/bmrs/api/v1; downloaded 29 November 2026 | Elexon BMRS licence | Elexon statement | `scripts/fetch_mid.py` |
+| `neso_system_inertia_2024_2025.csv` | Half-hourly GB outturn inertia and market-provided inertia (GVA.s), 2024–2025 | NESO Data Portal, System Inertia (`system-inertia`); downloaded 29 November 2026 | NESO Open Data Licence | NESO | used for `config.INERTIA` demand inertia (with Elexon FUELHH) |
 
 ## `data/pypsagb_snapshot/`: extracts of PyPSA-GB
 

@@ -116,7 +116,21 @@ INERTIA = dict(
     power_factor=0.85,
     # technologies committed to meet a shortfall, in this order of preference within the merit order
     committable=("ccgt", "gas_ccs", "h2_turbine", "biomass", "coal", "ocgt"),
+    # inertia from demand (motors) and embedded generation, which no unit in the model carries: GVA.s =
+    # demand_base + demand_per_gw x GB demand (GW). Estimated from data, not from the model: NESO's "Market
+    # Provided Inertia" (System Inertia dataset, half-hourly) less the inertia of transmission plant by fuel
+    # (Elexon FUELHH output at the h_s above, CCGT and OCGT at 80 % load), regressed on transmission demand,
+    # 2025: 14.4 + 1.64 per GW (mean 59 GVA.s); checked on 2024: 61 against 59 predicted (sd 16). Without
+    # it the model's market inertia averaged 122 GVA.s against NESO's 161 (5th percentile 41 against 88).
+    demand_base_gva_s=14.4,
+    demand_gva_s_per_gw=1.64,
 )
+
+
+def demand_inertia(demand_mw):
+    """Inertia (MVA.s) from demand and embedded generation at *demand_mw* (MW, scalar or array; INERTIA)."""
+    import numpy as _np
+    return (INERTIA["demand_base_gva_s"] + INERTIA["demand_gva_s_per_gw"] * _np.asarray(demand_mw, dtype=float) / 1e3) * 1e3
 
 
 # Day-ahead forecast error (README item 58): standard deviations of forecast minus actual, AR(1) with

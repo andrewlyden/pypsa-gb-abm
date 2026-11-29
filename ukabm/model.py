@@ -23,6 +23,7 @@ from .agents import GenCo, ImbalanceTrader, InterconnectorTrader, Plant, Supplie
 from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_kw, fleet_mw, fom_kw, history_value, INTERCONNECTOR_DERATING, RO_BANDS, BIOMASS_CFD, CFD_MAX_LOAD_FACTOR, SCARCITY_STEPS, EXISTING_LIFE, EXISTING_MIN_YEARS, NEW_BUILD_CF, VRE_PROFILE, LEGACY_CM_PRICE, CPI_2012_TO_2024, RO_LAST_ONLINE, RO_SCHEME_END, RO_YEARS, TECHS, VRE_TECHS, STORAGE_TECHS, INITIAL_FLEET_MW, EXISTING_FLEET_EFFICIENCY,
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
                      BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER,
+                     demand_inertia,
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS, FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
                      NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, INTEGRATED_SUPPLY)
@@ -630,7 +631,9 @@ class GBMarketModel(ModelBase):
         self._positions = positions
         # inertia online: committed thermal at its committed MW, other synchronous plant at its output
         required, contracted = self.operator.inertia_requirement(year)    # NESO's decision, MVA.s
-        have = np.full(H, contracted)
+        # plus inertia from demand and embedded generation, at the day-ahead demand forecast (config.INERTIA)
+        dem_f = getattr(self, "_inertia_demand", None)
+        have = np.full(H, contracted) + (demand_inertia(dem_f) if dem_f is not None else 0.0)
         for g, b in enumerate(blocks):
             tech = tech_of[g]
             if tech not in hs:
@@ -701,10 +704,13 @@ class GBMarketModel(ModelBase):
             ms = ms_all.get(tech_of[g], 0.0)
             if g in forced:     # forced-on MW: minimum stable output as must-run, the rest at cost
                 add = forced[g]
-                uncommitted = tr[-1]
-                tr = tr[:-1] + [(uncommitted[0], np.clip(uncommitted[1] - add, 0.0, None))]
-                tr.append((np.full(H, MUST_RUN_OFFER), max(ms, 1e-3) * add))
-                tr.append((np.broadcast_to(np.asarray(b.price, dtype=float), (H,)).copy(), (1 - max(ms, 1e-3)) * add))
+                if self.scenario.get("neso_actions", "balancing") == "day_ahead":
+                    uncommitted = tr[-1]
+                    tr = tr[:-1] + [(uncommitted[0], np.clip(uncommitted[1] - add, 0.0, None))]
+                    tr.append((np.full(H, MUST_RUN_OFFER), max(ms, 1e-3) * add))
+                    tr.append((np.broadcast_to(np.asarray(b.price, dtype=float), (H,)).copy(), (1 - max(ms, 1e-3)) * add))
+                # under "balancing" the day-ahead market does not see NESO's needs: the plant is constrained on in
+                # the Balancing Mechanism (GBMarketModel._balance, *forced*)
                 tot = on + add
                 st = float(np.clip(np.diff(tot, prepend=tot[0]), 0.0, None).sum())
             for price, avail in tr:
@@ -863,6 +869,7 @@ class GBMarketModel(ModelBase):
         # (minimum stable output below cost, committed capacity at cost, the rest with a start premium)
         tranche_of, starts = None, {}
         if self.inflexibility:
+            self._inertia_demand = d1                    # GB demand forecast (exports are bid separately)
             tblocks, tranche_of, starts, forced = self._commit(plants, plant_blocks, blocks, members, disp1, p1,
                                                                year, res_storage=None)
             allb = tblocks + ic_blocks + x_blocks
@@ -968,6 +975,13 @@ class GBMarketModel(ModelBase):
                 s = float(self._policy(p, "intraday_policy")["trade_share"])
                 target[pid] = offered[pid] + s * (id_av - offered[pid])
             online0, starts0, disp_da, stor_da0 = dict(getattr(self, "_online_pid", {})), dict(starts), disp, stor
+            # NESO's inertia and reserve actions in real time (scenario neso_actions "balancing"): the forced plant's
+            # minimum stable output, by plant
+            forced_ms = None
+            if self.inflexibility and self.scenario.get("neso_actions", "balancing") == "balancing" and forced:
+                pt = {p.pid: p.tech for p in plants}
+                forced_ms = {pid: INFLEXIBILITY["min_stable"].get(pt.get(pid, ""), 0.0) * np.asarray(v, dtype=float)
+                             for pid, v in forced.items()}
 
             def rt_stages(x):
                 """Intraday (with the imbalance traders' positions *x*, MW bought) and real-time balancing."""
@@ -988,7 +1002,7 @@ class GBMarketModel(ModelBase):
                 else:              # no intraday market: NESO balances the whole day-ahead error
                     idr, rt = None, -e_pos + uns
                 b_ = self._balance(year, plants, allb, d_, price, s_, resp, actual_avail, target,
-                                   rt, len(plant_blocks), len(ic_blocks), h2=h2)
+                                   rt, len(plant_blocks), len(ic_blocks), h2=h2, forced=forced_ms)
                 b_["intraday"] = idr
                 return b_, st
             bal, starts = rt_stages(0.0)
@@ -1171,7 +1185,7 @@ class GBMarketModel(ModelBase):
         return ic_blocks, x_blocks, nom
 
     def _balance(self, year, plants, allb, disp, price_da, stor_da, resp, actual_avail, offered, dem_dev,
-                 n_plant, n_import, policy_kind="bm_policy", uniform=False, h2=None):
+                 n_plant, n_import, policy_kind="bm_policy", uniform=False, h2=None, forced=None):
         """README item 58: real-time balancing by NESO after the day-ahead market.
 
         The system is short by the demand above forecast plus the wind and solar output below what was
@@ -1191,6 +1205,24 @@ class GBMarketModel(ModelBase):
         names = sorted(self.data.interconnector_mw_by_market(year))
         disp = disp.copy()
         q_da = disp.copy()
+        # NESO constrains plant on for inertia and reserve (neso_actions "balancing"): its minimum stable output is
+        # an accepted offer at the plant's BM offer, and the system is that much longer, so NESO must also bid
+        # other units down
+        forced_up, forced_pay = np.zeros(H), {}
+        if forced:
+            pm_f = {p.pid: p for p in plants}
+            for j in range(n_plant):
+                pid = allb[j].key
+                if pid in forced and pid in pm_f:
+                    f = np.broadcast_to(np.asarray(forced[pid], dtype=float), (H,))
+                    if not f.any():
+                        continue
+                    pol_f = self._policy(pm_f[pid], "bm_policy")
+                    off = np.broadcast_to(np.asarray(allb[j].price, dtype=float), (H,))
+                    off = off + float(pol_f.get("offer_share", 0.0)) * np.abs(off) + float(pol_f["offer_markup"])
+                    disp[:, j] = disp[:, j] + f
+                    forced_up = forced_up + f
+                    forced_pay[pid] = (float(f.sum()), float((off * f).sum()))
         offers, bids, o_ref, b_ref = [], [], [], []      # refs: ("plant", col) / ("storage", tech) / ("ic", col)
         # wind and solar: output follows the weather unless curtailed day-ahead
         out_pre = {}
@@ -1202,7 +1234,7 @@ class GBMarketModel(ModelBase):
                 curtailed = q < offered[pid] - 1e-6
                 out_pre[j] = np.where(curtailed, np.minimum(q, actual_avail[pid]), actual_avail[pid])
                 dev_vre += out_pre[j] - q
-        imbalance = dem_dev - dev_vre
+        imbalance = dem_dev - dev_vre - forced_up
         out_pre0 = {j: v.copy() for j, v in out_pre.items()}
         online = getattr(self, "_online_pid", {})
         ms_all = INFLEXIBILITY["min_stable"]
@@ -1354,6 +1386,8 @@ class GBMarketModel(ModelBase):
         price = np.where(np.abs(imbalance) < 1e-6, price_da, price)
         stor = {t: v.copy() for t, v in stor_da.items()}
         bm = {}                                       # pid -> dict(up, up_pay, down, down_pay)
+        for pid, (vol, pay) in forced_pay.items():    # NESO's constrained-on plant (inertia, reserve)
+            bm[pid] = dict(up=vol, up_pay=pay, down=0.0, down_pay=0.0)
         store_bm = {t: 0.0 for t in stor}
         ic_pay = 0.0                                  # NESO's net payments to the coupled links
         h2_after = None if h2 is None else np.broadcast_to(np.asarray(h2, dtype=float), (H,)).copy()
@@ -1422,7 +1456,8 @@ class GBMarketModel(ModelBase):
         return dict(disp=disp, storage=stor, storage_da=stor_da, price_imbalance=price, imbalance=imbalance,
                     bm=bm, carry=carry, ic_bm_pay=ic_pay, xtrade=xtrade, h2=h2_after,
                     storage_bm=store_bm, vre_imbalance=imb, unserved=np.clip(unresolved, 0.0, None),
-                    unresolved=unresolved, uniform=uniform, started=started,
+                    unresolved=unresolved, uniform=uniform, started=started, forced_up=forced_up,
+                    forced_pay=sum(p_ for _, p_ in forced_pay.values()),
                     q_da=q_da, demand_dev=dem_dev)
 
     # ------------------------------------------------------------ settlement
@@ -1488,6 +1523,8 @@ class GBMarketModel(ModelBase):
                 extra += roc
                 ro_cost += roc
             forced = res.get("forced_online", {}).get(p.pid)
+            if bal is not None and bal.get("forced_pay", 0.0):
+                forced = None         # constrained on in the Balancing Mechanism and paid there (neso_actions)
             if forced is not None:    # kept on for inertia (item 57): NESO makes good the loss at minimum output
                 ms = INFLEXIBILITY["min_stable"].get(p.tech, 0.0)
                 mw = float((np.clip(self.plant_srmc(p, year) - price, 0.0, None) * ms * forced).sum())
@@ -2413,6 +2450,8 @@ class GBMarketModel(ModelBase):
             tech_of = {p.pid: p.tech for p in plants}
             rec["start_cost_bn"] = sum(self.start_cost(tech_of[k]) * v for k, v in res.get("starts_mw", {}).items()) / 1e9
             rec["stability_payments_bn"] = st["stability_cost"] / 1e9
+            # NESO's constrain-on payments for inertia and reserve in the Balancing Mechanism (neso_actions)
+            rec["inertia_bm_pay_bn"] = float((res.get("balancing") or {}).get("forced_pay", 0.0)) / 1e9
         anc = res["ancillary"]
         if anc is not None:   # reserve and response market (README item 56)
             rec["response_price_mean"] = float(anc["price_response"].mean())
