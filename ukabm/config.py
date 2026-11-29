@@ -289,9 +289,16 @@ BATTERY_FLEET_FLOOR_MW = 6400.0          # 2025 fleet in INITIAL_FLEET_MW
 # to the two pots:
 # * response (matches the fixed ancillary pot): a fixed MW of headroom on storage every hour, sized to
 #   the largest infrequent infeed loss of the GB SQSS (1,800 MW);
-# * reserve (matches the trading pot, which scales with wind and solar): headroom on any flexible plant
-#   or storage equal to a share of the hour's available wind and solar output (forecast error), plus a
-#   share of load.
+# * reserve: headroom on any flexible plant or storage to cover the forecast error left in real time.
+#   NESO's Dynamic Reserve Setting targets the 0.997 quantile of upward reserve error (a 1-in-365 risk
+#   appetite; NESO/Smith Institute DRS reports, neso.energy/document/354026). Here: `forecast_z` (2.75,
+#   the 0.997 quantile of a normal error) x the real-time error's size, from FORECAST_ERROR scaled by
+#   INTRADAY_ERROR_SHARE: demand_sd + wind_sd_cf x wind capacity + solar_sd_cf x solar capacity in
+#   daylight hours. The components are added, not combined as a root sum of squares (as if the errors
+#   were perfectly correlated; conservative by up to ~50 %), so the rule is linear in capacity and the
+#   planner applies exactly the agents' rule (README re-calibration of group G, Nov 2026). The earlier
+#   rule, a share of the hour's wind and solar output (`vre_share`) and of load (`load_share`), stays
+#   available; both are 0 by default.
 # Storage needs `hours` of stored energy behind each MW it holds. Reserve not held costs
 # `shortfall_cost` per MWh, so a fleet that cannot meet it is costed rather than infeasible.
 # A scenario can override any key with `reserve: {...}`; `scale` multiplies the three sizes (0 = off).
@@ -306,7 +313,8 @@ BATTERY_FLEET_FLOOR_MW = 6400.0          # 2025 fleet in INITIAL_FLEET_MW
 # for reserve on part-loaded plant). A technology not listed holds at the "default" cost.
 RESERVE = dict(
     response_mw=1800.0,
-    vre_share=0.10,
+    forecast_z=2.75,
+    vre_share=0.0,
     load_share=0.0,
     hours=1.0,
     shortfall_cost=1000.0,

@@ -630,11 +630,11 @@ class GBMarketModel(ModelBase):
         # fast plant (OCGT) and storage less response must reach it; where short, the cheapest committable
         # gas is kept on at minimum stable output (its headroom is the rest of the MW kept on)
         s_res = self.reserve_settings(year)
-        if s_res is not None and s_res["vre_share"] > 0:
+        if s_res is not None and (s_res["vre_share"] > 0 or s_res.get("forecast_z", 0) > 0):
             pmap_c = {p.pid: p for p in plants}
             vre_fc = sum((np.broadcast_to(b.avail, (H,)) for b in plant_blocks
                           if pmap_c[b.key].tech in VRE_TECHS), np.zeros(H))
-            req = s_res["vre_share"] * vre_fc
+            req = s_res["vre_share"] * vre_fc + self.forecast_reserve(s_res, plants)
             head = np.zeros(H)
             for g, b in enumerate(blocks):
                 if tech_of[g] not in s_res["generators"]:
@@ -1404,6 +1404,18 @@ class GBMarketModel(ModelBase):
         return BATTERY_TRADING_PER_MW_VRE * vre / max(fleet, BATTERY_FLEET_FLOOR_MW)
 
     # ------------------------------------------------ reserve and response market (README item 56)
+    def forecast_reserve(self, s, plants):
+        """Hourly reserve for forecast error (config.RESERVE forecast_z; planner.forecast_reserve_coeffs):
+        the same linear rule the optimum uses, on this fleet's wind and solar capacity."""
+        from .planner import forecast_reserve_coeffs
+        if not s or s.get("forecast_z", 0) <= 0:
+            return np.zeros(self.H)
+        a, b_w, c_s = forecast_reserve_coeffs(s)
+        wind = sum(p.mw for p in plants if p.tech in ("wind_onshore", "wind_offshore"))
+        solar = sum(p.mw for p in plants if p.tech == "solar")
+        day = np.asarray(self.prof.solar_cf.values) > 0
+        return a + b_w * wind + c_s * solar * day
+
     def reserve_settings(self, year=None):
         """NESO's reserve and response requirement for *year* (SystemOperator.reserve_requirement)."""
         return self.operator.reserve_requirement(self.year if year is None else year)
@@ -1491,7 +1503,7 @@ class GBMarketModel(ModelBase):
         head_r = {**gen_head, **left}
         ids_r = list(head_r)
         load = res["base"] + res["heat"] + res["ev"]
-        req_r = s["vre_share"] * vre + s["load_share"] * load
+        req_r = s["vre_share"] * vre + s["load_share"] * load + self.forecast_reserve(s, plants)
         pr, held_r, short_r = clear_holding(req_r, [Block(i, bid[i], head_r[i]) for i in ids_r],
                                             s["shortfall_cost"])
         revenue = {i: 0.0 for i in ids_r}

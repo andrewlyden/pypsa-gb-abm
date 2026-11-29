@@ -72,9 +72,9 @@ year,metric,model,outturn,diff
 2023,price p50 (GBP/MWh),99.479,91.465,8.014
 2023,price p95 (GBP/MWh),118.066,161.373,-43.307
 2023,negative-price hours,135.0,214.0,-79.0
-2023,"carbon intensity, NESO basis (g/kWh)",151.938,151.229,0.709
+2023,"carbon intensity, NESO basis (g/kWh)",151.939,151.229,0.71
 2023,"carbon intensity, NESO basis, after BM redispatch (g/kWh)",158.205,151.229,6.976
-2023,"carbon intensity, direct combustion (g/kWh)",121.424,,
+2023,"carbon intensity, direct combustion (g/kWh)",121.425,,
 2023,constraint cost (GBP bn),0.594,,
 2023,constraint cost excl. BM premia (GBP bn),0.594,,
 2023,renewable curtailment in BM (TWh),4.36,,

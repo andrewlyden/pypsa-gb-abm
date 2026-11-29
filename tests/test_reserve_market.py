@@ -102,7 +102,8 @@ def test_optimum_pays_the_holding_cost():
     n.add("Generator", "ccgt", bus="b", carrier="ccgt", p_nom=100.0, marginal_cost=50.0)
     n.add("Generator", "wind", bus="b", carrier="wind_onshore", p_nom=100.0, p_max_pu=0.5, marginal_cost=0.0)
     n.add("StorageUnit", "bat", bus="b", carrier="battery", p_nom=10.0, max_hours=2.0, cyclic_state_of_charge=True)
-    s = dict(RESERVE, response_mw=3.0, vre_share=0.1, holding_cost={"battery": 3.0, "default": 4.0})
+    s = dict(RESERVE, response_mw=3.0, vre_share=0.1, forecast_z=0.0,   # the output-share rule
+             holding_cost={"battery": 3.0, "default": 4.0})
     status, _ = n.optimize(solver_name="highs", solver_options={"output_flag": False},
                            extra_functionality=lambda n_, _s: _add_reserve(n_, s))
     assert status == "ok"

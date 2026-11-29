@@ -86,11 +86,20 @@ def reserve_settings(model) -> dict | None:
     s = dict(RESERVE)
     s.update(model.scenario.get("reserve", {}) or {})
     k = float(s.pop("scale", 1.0))
-    for key in ("response_mw", "vre_share", "load_share"):
-        s[key] = float(s[key]) * k
-    if s["response_mw"] <= 0 and s["vre_share"] <= 0 and s["load_share"] <= 0:
+    for key in ("response_mw", "vre_share", "load_share", "forecast_z"):
+        s[key] = float(s.get(key, 0.0)) * k
+    if s["response_mw"] <= 0 and s["vre_share"] <= 0 and s["load_share"] <= 0 and s["forecast_z"] <= 0:
         return None
     return s
+
+
+def forecast_reserve_coeffs(s) -> tuple[float, float, float]:
+    """Reserve for forecast error (config.RESERVE forecast_z): MW = a + b x wind MW + c x solar MW in
+    daylight hours, with (a, b, c) = forecast_z x the real-time error's standard deviations (demand MW,
+    wind and solar per MW of capacity), FORECAST_ERROR x INTRADAY_ERROR_SHARE."""
+    from .config import FORECAST_ERROR, INTRADAY_ERROR_SHARE
+    z = float(s.get("forecast_z", 0.0)) * INTRADAY_ERROR_SHARE
+    return (z * FORECAST_ERROR["demand_sd_mw"], z * FORECAST_ERROR["wind_sd_cf"], z * FORECAST_ERROR["solar_sd_cf"])
 
 
 def _neso_reserve(model, year):
@@ -202,7 +211,7 @@ def _add_reserve(n, s):
         m.add_constraints(held_storage_response + short >= snap.copy(data=np.full(ns, s["response_mw"])),
                           name="Reserve-response")
         cost = cost + (short * snap.copy(data=w * s["shortfall_cost"])).sum()
-    if s["vre_share"] > 0 or s["load_share"] > 0:
+    if s["vre_share"] > 0 or s["load_share"] > 0 or s.get("forecast_z", 0) > 0:
         req = s["load_share"] * load
         lhs = held
         if s["vre_share"] > 0 and len(vre):
@@ -211,6 +220,21 @@ def _add_reserve(n, s):
             req = req + s["vre_share"] * const
             if expr is not None:
                 lhs = lhs - s["vre_share"] * expr
+        if s.get("forecast_z", 0) > 0:        # forecast error: wind and solar capacity (solar in daylight)
+            a, b_w, c_s = forecast_reserve_coeffs(s)
+            req = req + a
+            pmax_all = n.get_switchable_as_dense("Generator", "p_max_pu")
+            for names, coef, daylight in ((n.generators.index[n.generators.carrier.isin(["wind_onshore", "wind_offshore"])], b_w, False),
+                                          (n.generators.index[n.generators.carrier == "solar"], c_s, True)):
+                if not len(names) or coef <= 0:
+                    continue
+                fac = _active(n, "Generator", names)
+                if daylight:
+                    fac = fac * (pmax_all[names].values > 0)
+                const, expr = _capacity(m, n, "Generator", list(names), fac)
+                req = req + coef * const
+                if expr is not None:
+                    lhs = lhs - coef * expr
         short = m.add_variables(lower=_zeros(snap), name="Reserve-reserve-shortfall")
         m.add_constraints(lhs + short >= snap.copy(data=req), name="Reserve-reserve")
         cost = cost + (short * snap.copy(data=w * s["shortfall_cost"])).sum()

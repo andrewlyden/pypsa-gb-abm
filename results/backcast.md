@@ -1,6 +1,6 @@
 # Operating back-cast: model against GB outturn
 
-Baseline, seed 42; each year on its own weather, fleet and prices (money of the day); code at e1cc349.
+Baseline, seed 42; each year on its own weather, fleet and prices (money of the day); code at 77a6ba9.
 Parameters fitted to an operating year were set on 2025; the other years check them.
 
 | metric | 2021 model / outturn | 2022 model / outturn | 2023 model / outturn | 2024 model / outturn | 2025 model / outturn |
