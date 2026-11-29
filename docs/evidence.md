@@ -1,0 +1,149 @@
+# Evidence register
+
+What we found, where it comes from, and what the model does with it. Started on 29 Nov 2026 and
+added to as research and data checks happen. Every number has a source. **Status** says how it was
+obtained:
+* **data**: computed by us from public data (script or data file named);
+* **source**: stated in a published source;
+* **inference**: our reading of sources or data, not stated anywhere.
+
+**Use** says where the model uses it: a config value, a rule, a check against outturn, or not (yet) used.
+Detail lives in the linked docs; this page is the index of evidence.
+
+## 1. Self-dispatch and dispatch frictions ([self_dispatch.md](self_dispatch.md))
+
+| Claim | Number | Source | Status | Use |
+|---|---|---|---|---|
+| Gain from central dispatch in GB (REMA) | £1.9–8.2bn PV 2030–40, all network and forecast error (day-ahead costs assumed equal) | FTI for NESO 2025, core report and update | source | context: not the pure dispatch effect |
+| Self-commitment raises production cost | 0.5–4 %; 4.3 % ISO-NE | Ahlqvist, Holmberg & Tangerås 2022; Sioshansi, Oren & O'Neill 2009 | source | check: model back-cast +2.0–2.6 % |
+| Cause: "differences among producers in their assessment of the likely market price" | – | Wolak 2021 | source | mechanism of stage 1 |
+| GB day-ahead price forecast error | MAE £8–10/MWh (2023–25) | Frontiers in Energy Research 2025; arXiv 2611.03661 | source | `SELF_DISPATCH.price_forecast_sd` 0.14 |
+| Near-term bid-offer spread | about £0.4/MWh | DESNZ Statutory Security of Supply Report 2025 | source | `exchange_policy` margin |
+| Exchange fees | about €0.055/MWh | EPEX SPOT, Nord Pool | source | `exchange_policy` margin |
+| GB exchange volumes | day-ahead about 170 TWh; intraday 56 TWh (EPEX) | EPEX annual results 2025; Nord Pool volumes 2025 | source | check (lower bound) |
+| Vertical integration "no longer significant"; integrated firms trade several times their volumes | – | Ofgem CSS decision 2024; CMA 2016 | source | stage 3: internal hedging only, dispatch unchanged |
+| System runs long after P305 | about 55 MW | Ofgem 2018, balancing SCR analysis | source | `SUPPLY_LONG_BIAS_MW` |
+| NIV-chasing traders | 123–198 MWh per period; imbalance −16–20 %; balancing cost −6 % | Cary & Morstyn 2026 (Elexon party data) | source | check: model −7–8 % (a miss) |
+| Response to the expected imbalance price | 2.2 MW per €1/MWh | Eicke, Ruhnau & Hirth 2021 (German data) | source | `NIV_TRADING.response_mw_per_gbp` |
+| NIV-chasing capacity | up to 2 GW | NESO 2026 RNP call for input | source | `NIV_TRADING.cap_mw` |
+
+## 2. Imbalance prices and Balancing Mechanism offers ([self_dispatch.md](self_dispatch.md), stage 2)
+
+| Claim | Number | Source | Status | Use |
+|---|---|---|---|---|
+| System price − MID, short / long | 2021 +35/−42; 2022 +54/−56; 2023 +34/−29; 2024 +20/−18; 2025 +22/−18 | Elexon system prices and MID (`data/outturn/system_prices_*.csv`, `mid_*.csv`) | data | check |
+| Correlation of NIV with system price − MID | 0.26–0.54 | same | data | check |
+| Imbalance price uses the most expensive 1 MWh (PAR 1) | since Nov 2018 (was 50) | Elexon P305 pages | source | model's marginal pricing |
+| Accepted gas offers against SRMC | × 1.29, weighted by volume | FTI for Ofgem 2023, App. A1 p. 278 (via PyPSA-GB CP30 config) | source | regime `observed`; check for behaviour |
+| Mean CCGT uplift in NESO data, 2023 | × 1.6 | FTI for NESO 2025 | source | context |
+| Battery offers / bids against MID, 2024 | +£28 / −£44 (medians, 82 units) | Elexon BOD via PyPSA-GB balancing config | source | regime `observed`; check |
+| Pumped storage offers / bids against MID | +£50 / −£79 (16 units) | same | source | regime `observed`; check |
+| NESO SO-to-SO / GTMA trades at interconnector landing boundaries | MID + £35 (Apr 2023 – Dec 2024) | NESO Historic GTMA trades (via PyPSA-GB) | source | `BM_INTERCONNECTOR_PREMIUM` 35 |
+| Interconnector counter-trade price | £128–131/MWh | FTI 2025; NESO GTMA | source | ready for the network stage (not yet used) |
+| P305 effect | short prices +£10/MWh, long −£5.4/MWh (2016 against 2015) | Ofgem 2018 | source | context |
+
+## 3. What explains Balancing Mechanism offers (fundamentals)
+
+| Claim | Number | Source | Status | Use |
+|---|---|---|---|---|
+| CCGT part-load efficiency | 58–59 % at full load, 50–52 % at half load | JRC EUR 25406 (2012) p. 19, citing IEA-ETSAP 2010 | source | `BM_FUNDAMENTALS.bid_share` 0.15 |
+| OCGT part load | 71 % of design heat at 66.7 % load | GE GER-3567H | source | `bid_share` 0.13 |
+| Cycling costs, gas CC (2011 $/MW) | hot start 35, warm 55, cold 79; load-follow 0.64 | Kumar et al. 2012, NREL Table 1-1 | source | start costs; `offer_markup` 0.5 |
+| Response headroom must be withheld from the BM | – | NESO response stacking guidance, Nov 2025 | source | no reserve opportunity cost in offers |
+| Balancing Reserve keeps its payment when used | – | NESO Balancing Reserve guidance | source | same |
+| Pay-as-bid lifts infra-marginal offers towards the expected clearing price | – | NESO pricing proposal; Kahn, Cramton, Porter & Tabors 2001 | source | the reason to mark up at all |
+| Pay-as-clear would cost about £48m a year more (static) | – | NESO pricing proposal | source | context |
+| Model: full-information pay-as-bid equilibrium, system-wide | CCGT markup +4 % (2022, 2024, 2025) | `ukabm/bm_equilibrium.py` | data (model) | finding: balancing is competitive |
+| Model: flexibility on offer against need, 2025 | median need 421 MW against 25 GW on offer; no firm pivotal | model diagnostic | data (model) | finding |
+| Model: zonal equilibrium in constraint zones, 2025 | CCGT offers × 1.27 (FTI × 1.29) | `constraint_offers: "equilibrium"` | data (model) | finding: premium is local market power |
+
+## 4. Market power and its regulation
+
+| Claim | Number | Source | Status | Use |
+|---|---|---|---|---|
+| Scottish generators bid lower (cost NESO more) when the Scottish export constraint bound | – | Ofgem / LECG response to market power concerns, 2009 | source | motivation of the zonal equilibrium |
+| TCLC (SLC 20A): no "excessive benefit" in transmission constraint periods; bids only since 2024 | – | Ofgem TCLC guidance 2017; decision June 2024 | source | `Policy.bm_tclc` |
+| TCLC redress | Beatrice £33.14m; SSE Foyers £9.78m (penalty, Sep 2023); Drax pumped storage £6.12m (2019–22); Dorenell £5.53m; EP SHB (penalty Dec 2023); "fifth action since 2023" | ofgem.gov.uk decisions and press releases (verified 29 Nov 2026) | source | `bm_tclc` default off (enforced after the fact) |
+| IOLC (SLC 20B, Oct 2023): clean spark spread in accepted offers | £421/MWh (winter 2022–23) → £75–82; spend £23m → under £3m a winter; 8 Jan 2025 offers £2,900–5,750/MWh legal, £19m to three gas plants | Ofgem, Nov 2025 | source | check for per-period markups |
+| BM concentration | HHI mean 2,680, median 2,376 | NESO pricing proposal | source | context |
+| Wind generators set BM turn-off prices above opportunity cost | – | Intini & Waterson 2023, IJIO (WRAP) | source (full text not yet read) | check for wind markups |
+| Bid-offer prices are submitted per settlement period | – | BSC / Elexon BOD | source | per-period markups |
+
+## 5. Constraints and the network ([network_study.md](network_study.md))
+
+| Claim | Number | Source | Status | Use |
+|---|---|---|---|---|
+| NESO thermal constraint cost and turn-down | 2021–25: £0.84/1.71/0.98/1.48/1.83bn; 3.3/4.7/5.1/11.0/12.5 TWh | NESO constraint breakdown (`data/outturn/neso_thermal_constraints.csv`) | source | check |
+| Constraint premia, 2025 | £0.54bn | LCP Delta | source | check |
+| NESO day-ahead flows are unconstrained forecasts (since 22 Apr 2024) | – | NESO Day Ahead Constraint Flows and Limits | source | comparison with market flows |
+| Day-ahead excess over limits, 2025, largest hour by hour across groups | 3 mapped groups 7.8 TWh; all 6 Scottish/N England groups 9.3 TWh | NESO day-ahead flows and limits | data | finding: groups bind in different hours |
+| Scottish wind turned down, 2025 | 10.0 TWh; 1.7 TWh in hours with no day-ahead excess | Elexon BOAV against NESO day-ahead | data | check; within-day remainder |
+| Model market flows against NESO day-ahead flows, 2025 | B2 2.2/1.9 GW, B6 3.0/3.3 GW, B7a 3.6/4.3 GW | model and NESO | data | check |
+| NESO weekly actual limits against forecasts | ratio 0.94–1.19 (48 weeks from Dec 2025) | NESO OTF network congestion data | data | ruled out systematic real-time limit cuts |
+| Offshore turned down by farm, 2025 | Seagreen 2.85, Moray East 1.75, Moray West 1.38, NnG 0.11, Beatrice ~0 TWh; English offshore ~0.1 | Elexon BOAV by BM unit | data | check; motivated contract-value bids |
+| CfD contract status 2025 | Seagreen CfD 454 MW Pre-Start to 2026-09; Moray West Pre-Start 2027; NnG started 2025-04-16; Moray East live since 2024 (£77.67) | LCCC portfolio and generation data (via PyPSA-GB) | source | `cfd_start`, CfD by project |
+| CfD wind BM acceptances averaged £64.6/MWh in 2024 | – | PyPSA-GB (Elexon) | source | option `cfd_bm_bid: "strike"` |
+| Scottish wind peaks at other hours than English wind | regional series built from BM units | `scripts/build_profiles.py` | data | regional wind shapes |
+| CP30 constraint cost, 2030 | £3.57bn | NESO Clean Power 2030 | source | check for projections |
+| LCP Delta projection | £4–6bn around 2030 | LCP Delta | source | check for projections |
+
+## 6. Inertia
+
+| Claim | Number | Source | Status | Use |
+|---|---|---|---|---|
+| Minimum inertia | 120 → 102 GVA.s (FRCR 2025, for 2025/26–2026/27) | NESO FRCR 2025; Ofgem decision 2025/26 | source | `INERTIA.requirement_gva_s` |
+| Market-provided inertia, 2025 | mean 161, median 153, 5th pct 88, min 71 GVA.s | NESO System Inertia dataset (`data/outturn/neso_system_inertia_2024_2025.csv`) | data | check |
+| Market below 102 GVA.s | 17 % of half-hours; mean shortfall 1.9 GVA.s | same | data | check |
+| Inertia not explained by transmission plant | 14.4 + 1.64 GVA.s per GW of demand (2025); 2024 check 61 against 59 | NESO inertia less Elexon FUELHH × h_s | data | `INERTIA.demand_*` |
+| NESO inertia cost, 2025 | about £43m | NESO data / constraint breakdown | source | check (model £5m) |
+| NESO keeps plant on after gate closure, in the BM | – | GB arrangements (BSC) | source | `neso_actions: "balancing"` |
+
+## 7. Interconnectors
+
+| Claim | Number | Source | Status | Use |
+|---|---|---|---|---|
+| North Sea Link: implicit day-ahead auction coupling N2EX GB and NO2 (09:50 UK); ramping constraint; no intraday allocation in 2025 | – | NSL access rules (Ofgem 2021, 2026); Statnett consultation; Nord Pool | source | NO2 coupled day-ahead |
+| NSL capacity cap | 1,100 MW (Statnett, Mar 2023); NESO NTC 2025 "no restriction" | Statnett; NESO NSL data | source | not used (2025 flows reach 1,420 MW) |
+| NSL flows, 2025 | imports 9.4, exports 0.5 TWh; in GB-negative hours −235 MW mean | Elexon FUELHH | data | check |
+| GB–SEM (Moyle, EWIC, Greenlink): no day-ahead allocation since 31 Dec 2020; coupled intraday auctions only (IDA1 17:30, IDA2 08:00) | – | Greenlink access rules V2.1; JAO; Ofgem/UR feedback 2024; EPRG 2026 | source | `INTRADAY_ONLY_IC_MARKETS` |
+| Continental links explicit day-ahead in 2025; recoupling only "explored" | – | JAO; UK–EU summit May 2025; UK govt Mar 2026 | source | explicit traders |
+| Daily explicit capacity is use-it-or-lose-it, so its cost is sunk at nomination | – | JAO daily rules (GB–BE, Art. 35) | source | `IC_NOMINATION_COST` |
+| Flows against the price difference after decoupling | 13.8 % (Q1 2021), 8.7 % (Q2 2021); 2–4.5 % when coupled | Guo & Newbery, EPRG 2102 | source | check for traders |
+| Flows by link, 2025 (import/export TWh) | France 22.6/0.7; NSL 9.4/0.5; Nemo 3.7/1.8; BritNed 2.9/2.5; Viking 4.8/2.2; Ireland 0.5/7.2 | Elexon FUELHH | data | check |
+| French links in GB-negative hours | still importing about 1.1 GW | Elexon FUELHH, MID | data | check |
+
+## 8. Negative prices and renewable bidding
+
+| Claim | Number | Source | Status | Use |
+|---|---|---|---|---|
+| GB negative day-ahead hours, 2025 | 190 h (min −£30.5); 305 negative half-hours; MID-based 244 h | Electricity Maps; Modo; our MID count | source / data | check (counts differ by series) |
+| CfD negative-price rules | investment contracts and AR1: paid; AR2–3: no payment in runs of 6+ negative hours; AR4+: no payment in any negative hour | DECC 2015 consultation; BEIS 2020 AR4 consultation; Modo | source | offer rules (AR1–3 bid −strike) |
+| RO buy-out price | £64.73 (2024–25); £67.06 (2025–26) | Ofgem | source | `Policy.ro_value` |
+| REGO prices | under £1 to Mar 2023; above £15 by Oct 2023; under £1 by Apr 2025; £0.3–2 late 2025 | Cornwall Insight; Good Energy; TotalEnergies; Drax | source | `REGO_PRICE` |
+| FiT capacity | about 6.5 GW, 99 % rooftop PV | Ofgem FiT annual report 2024 | source | not yet used |
+| Minimum half-hourly CCGT output | 2.5 GW (2019) → 1.2 GW (2025) | NESO data via pv-magazine, Jun 2026 | source | CHP must-run share 0.30 |
+| CCGTs in GB-negative hours, 2025 | 2.7 GW (model 0.3) | Elexon FUELHH | data | motivated CHP must-run |
+| CHP CCGTs | Grain 1,404, VPI Immingham 1,252, Saltend 1,200, Fellside 105 MW | DUKES 5.11 (CHP flag) | source | `support: chp` |
+| Who sets GB negative prices | not found in any source | – | – | open |
+
+## 9. PPAs and contracts ([calibration.md](calibration.md))
+
+| Claim | Number | Source | Status | Use |
+|---|---|---|---|---|
+| Floating PPA discount, operating GB wind | 5 % (generation-weighted), median 6.5 %, range 1–16 % | Greencoat UK Wind half-year report 2026, p. 13 | source | route-to-market volume |
+| Fixed-price PPA risk discount | 20 % (P25, 10-year) | KYOS PPA Insights, June 2026 | source | supplier 10 % discount within range |
+| Pure fixed-price risk premium small | – | Chatziandreou & Karbach 2026 | source | context |
+
+## 10. Reserve
+
+| Claim | Number | Source | Status | Use |
+|---|---|---|---|---|
+| Dynamic Reserve Setting targets the 0.997 quantile of upward reserve error | z = 2.75 | NESO | source | `RESERVE.forecast_z` |
+| Imbalance volume (NIV) standard deviation | 0.60 GW hourly (2025) | Elexon | data | `INTRADAY_ERROR_SHARE` 0.31 |
+
+## Open questions the evidence does not yet settle
+
+* Who sets GB's shallow negative prices (£0 to −£30): no source found.
+* Why North Sea Link rarely exports: no source found. The auction timing (09:50, before the main GB auction) is the likely reason.
+* Hourly markups by wind farm in constraint periods: Intini & Waterson to read in full.
+* The 1.7 TWh of 2025 Scottish turn-down in hours with no day-ahead excess: within-day (NESO BMU wind forecasts by region are a usable source).

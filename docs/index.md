@@ -16,6 +16,8 @@ linked to [PyPSA-GB](https://github.com/andrewlyden/PyPSA-GB), with heat, gas, E
   standards for reusable models), the assumptions that do not hold up, and a proposed order of work.
   The literature survey's sections 4–8 hold the sources. [Code review, Nov 2026](review_2026-11.md).
 
+* [Evidence register](evidence.md): every sourced number and data check, and what the model does with it.
+
 ## 2. Model design
 * [Architecture, agents, annual loop, extension hooks](model_design.md)
 * [Assumptions & limitations](assumptions.md)
