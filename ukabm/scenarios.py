@@ -69,11 +69,11 @@ SCENARIO_KEYS = {
     "agent_build_limits": "firms face the planner's build-rate limits per technology and year (default true)",
     "firms": "firms: real (default: data/fleet/firms.csv, with their actual plants) | stylised (five firm types)",
     "planner_target": ("the gap's planner held to the agents' target (README item 10a): none (default, least cost) | "
-                       "emissions (a CO2 budget over the horizon = the agents' realised emissions) | emissions_period "
+                       "emissions (a CO2 budget over the horizon = the agents' emissions; both sides scored at the carbon price it implies) | emissions_period "
                        "(the same as a cap in each period after the first) | pathway (at least the government's "
                        "pathway capacity of wind, solar, gas CCS and hydrogen power in each period)"),
-    "planner_emissions": ("the agents' emissions that cap an emissions-matched planner: realised (default, from "
-                          "the agents' market) | evaluated (the evaluator's least-cost dispatch of the agents' fleet)"),
+    "planner_emissions": ("the agents' emissions that cap an emissions-matched planner: evaluated (default, the "
+                          "evaluator's least-cost dispatch of the agents' fleet) | realised (from the agents' market)"),
 }
 PLANNER_TARGETS = ("none", "emissions", "emissions_period", "pathway")   # the values of planner_target
 _SUBTABLES = {
@@ -95,7 +95,7 @@ def validate(scenario: dict) -> dict:
             raise ValueError(f"unknown key(s) {bad} in scenario['{table}']; valid keys: {sorted(allowed)}")
     if scenario.get("planner_target", "none") not in PLANNER_TARGETS:
         raise ValueError(f"planner_target must be one of {PLANNER_TARGETS}, not {scenario['planner_target']!r}")
-    if scenario.get("planner_emissions", "realised") not in ("realised", "evaluated"):
+    if scenario.get("planner_emissions", "evaluated") not in ("realised", "evaluated"):
         raise ValueError(f"planner_emissions must be 'realised' or 'evaluated', not {scenario['planner_emissions']!r}")
     return scenario
 
