@@ -87,3 +87,15 @@ def test_bm_markup_accepts_one_value_per_hour():
     assert len(validate("bm_markup", np.array([0.1, 0.2, 0.0]), obs)) == 3
     with pytest.raises(ValueError):
         validate("bm_markup", np.array([0.1, -0.2]), obs)
+
+
+def test_daily_markup_is_one_price_per_day():
+    """Block 24: one markup a day (GB CCGTs reprice a few times a day, not every period; Elexon BOD 2025)."""
+    H, grid = 48, np.linspace(0, 1, 11)
+    cost = np.full(H, 40.0)
+    p = cost[:, None] * (1 + grid[None, :])
+    acc = np.ones((H, len(grid)))
+    acc[:24, 6:] = 0.0                 # day 1: accepted only up to a markup of 0.5
+    m = pay_as_bid_markup(cost, p, acc, grid, per_hour=True, block=24)
+    assert m.shape == (H,) and len(set(m[:24])) == 1 and len(set(m[24:])) == 1
+    assert m[0] == 0.5 and m[24] == 1.0

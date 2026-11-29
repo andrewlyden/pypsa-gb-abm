@@ -101,13 +101,20 @@ def residual_acceptance(Ps, cum, own_now, vol, need, p, side):
     return np.clip(np.asarray(need, dtype=float)[:, None] - ahead, 0.0, vol[:, None])
 
 
-def pay_as_bid_markup(cost, p, accepted, grid, per_hour: bool = False):
+def pay_as_bid_markup(cost, p, accepted, grid, per_hour: bool = False, block: int = 1):
     """The markup that maximises the pay-as-bid profit |price - cost| x accepted MW: summed over the hours
-    (one markup for the year) or, *per_hour*, hour by hour (an array, one markup per hour)."""
+    (one markup for the year) or, *per_hour*, an array with one markup per hour; with *block* > 1 the markup is
+    held for blocks of that many hours (block 24: one markup a day, as GB CCGTs reprice a few times a day)."""
     profit = np.abs(p - np.asarray(cost, dtype=float)[:, None]) * accepted
     g = np.asarray(grid, dtype=float)
     if per_hour:
-        return g[np.argmax(profit, axis=1)]
+        if block <= 1:
+            return g[np.argmax(profit, axis=1)]
+        H = profit.shape[0]
+        idx = np.arange(H) // block
+        sums = np.zeros((idx[-1] + 1, profit.shape[1]))
+        np.add.at(sums, idx, profit)
+        return g[np.argmax(sums, axis=1)][idx]
     return float(g[int(np.argmax(profit.sum(0)))])
 
 

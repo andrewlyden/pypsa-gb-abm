@@ -1,0 +1,7 @@
+bm_unit,periods,offer_median,offer_change_share,distinct_offers_per_day,days_single_price
+T_CNQPS-1,1352,143.0,0.152,6.61,0.394
+T_GRAI-6,1352,109.0,0.143,6.15,0.182
+T_KEAD-2,1352,115.0,0.03,1.85,0.485
+T_PEMB-11,1352,153.0,0.043,1.82,0.545
+T_SPLN-1,1352,139.5,0.114,4.52,0.242
+T_STAY-1,1352,149.0,0.06,2.06,0.333

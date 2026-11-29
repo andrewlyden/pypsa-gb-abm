@@ -174,7 +174,9 @@ class RuleBased(DecisionMaker):
         # summed over the year ("year")
         from .bm_equilibrium import pay_as_bid_markup
         b = obs.bm_market
-        return pay_as_bid_markup(b["cost"], b["prices"], b["accepted"], b["grid"], per_hour=b.get("period") == "hour")
+        period = b.get("period")
+        return pay_as_bid_markup(b["cost"], b["prices"], b["accepted"], b["grid"], per_hour=period in ("hour", "day"),
+                                 block=24 if period == "day" else 1)
 
     def niv_policy(self, obs):
         # the measured response of balancing positions to the expected imbalance price (config.NIV_TRADING)

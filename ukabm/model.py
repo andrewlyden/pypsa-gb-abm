@@ -1132,12 +1132,13 @@ class GBMarketModel(ModelBase):
                 groups.append(dict(cost=cost, vol=v, mode="abs" if sto else "share",
                                    grid=np.linspace(0, 100, 26) if sto else np.linspace(0, 1.0, 26)))
 
-            per_hour = self.scenario.get("bm_markup_period", "hour") == "hour"
+            period_m = self.scenario.get("bm_markup_period", "day")
+            per_hour = period_m in ("hour", "day")
 
             def decide(k, g, prices, accepted, side=side):
                 owner, tech = keys[k]
                 market = dict(side=side, mode=g["mode"], grid=g["grid"], cost=g["cost"], prices=prices, accepted=accepted,
-                              period="hour" if per_hour else "year")
+                              period=period_m)
                 return owner.bm_markup(tech, year, market)
             m, _ = equilibrium(groups, fP, fQ, need, side, decide, per_hour=per_hour)
             new = list(blocks)
@@ -2753,12 +2754,13 @@ class GBMarketModel(ModelBase):
                 fQ = vol_all[:, fixed] if fixed else None
                 v_by = {key: g["vol"] for key, g in zip(keys, groups)}
 
-                per_hour = self.scenario.get("bm_markup_period", "hour") == "hour"
+                period_m = self.scenario.get("bm_markup_period", "day")
+                per_hour = period_m in ("hour", "day")
 
                 def decide(k, g, prices, accepted, side=side, keys=keys, per_hour=per_hour):
                     owner, tech = keys[k]
                     market = dict(side=side, mode=g["mode"], grid=g["grid"], cost=g["cost"], prices=prices,
-                                  accepted=accepted, period="hour" if per_hour else "year")
+                                  accepted=accepted, period=period_m)
                     return owner.bm_markup(tech, y, market)
                 m, _ = equilibrium(groups, fP, fQ, need, side, decide, per_hour=per_hour)
                 for (owner, tech), mk, g in zip(keys, m, groups):
