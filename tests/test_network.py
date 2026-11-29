@@ -3,6 +3,7 @@ import warnings
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import pandas as pd
 
 from ukabm import GBMarketModel
@@ -165,7 +166,7 @@ def test_b5_available_share_over_whole_cut():
 
 
 def test_network_sample_skips_empty_strata():
-    m = GBMarketModel(end=2025, network_every=0, network_hours=96)
+    m = GBMarketModel({"network_sample": "stratified"}, end=2025, network_every=0, network_hours=96)
     m.prof = m.prof.copy()
     m.prof["wind_cf"] = 0.3                                          # flat: every hour in one stratum
     hours, w = m.network_sample(2025)
@@ -186,7 +187,7 @@ def test_link_availability_profile():
 
 
 def test_network_sample_stratified_weights():
-    m = GBMarketModel(end=2025, network_every=0, network_hours=96)
+    m = GBMarketModel({"network_sample": "stratified"}, end=2025, network_every=0, network_hours=96)
     hours, w = m.network_sample(2025)
     assert len(set(hours)) == len(hours) == 96
     assert np.isclose(w.sum(), m.H)                                   # weights annualise to 8760 h
@@ -194,8 +195,31 @@ def test_network_sample_stratified_weights():
     assert cf[hours].min() < np.quantile(cf, 0.125) and cf[hours].max() > np.quantile(cf, 0.875)
 
 
-def test_bm_bid_prices_by_support():
+def test_network_sample_default_is_every_hour_and_weeks_option():
     m = GBMarketModel(end=2025, network_every=0)
+    hours, w = m.network_sample(2025)
+    assert len(hours) == m.H and np.allclose(w, 1.0)
+    m2 = GBMarketModel({"network_sample": "weeks"}, end=2025, network_every=0)
+    h2, w2 = m2.network_sample(2025)
+    assert len(h2) == 12 * 168 and np.isclose(w2.sum(), m2.H)
+
+
+def test_cfd_units_bid_their_strike_by_default():
+    """PyPSA-GB's convention: a CfD unit bids its whole strike while the contract pays."""
+    m = GBMarketModel(end=2025, network_every=0)
+    plants = m.active(2025)
+    blocks = [SimpleNamespace(key=p.pid) for p in plants]
+    bids = m.bm_bids(plants, blocks, np.array([60.0, -5.0]), 2025)
+    cfd = [j for j, p in enumerate(plants) if p.support == "cfd" and p.tech.startswith("wind") and p.cfd_end >= 2025]
+    assert cfd
+    for j in cfd:
+        p = plants[j]
+        assert bids[0, j] == pytest.approx(-p.strike)
+        assert bids[1, j] == pytest.approx(-p.strike if p.cfd_paid_negative else 0.0)
+
+
+def test_bm_bid_prices_by_support():
+    m = GBMarketModel({"cfd_bm_bid": "contract_value"}, end=2025, network_every=0)
     plants = m.active(2025)
     blocks = [SimpleNamespace(key=p.pid) for p in plants]
     price = np.full(4, 60.0)
