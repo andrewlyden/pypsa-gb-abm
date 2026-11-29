@@ -49,6 +49,7 @@ SCENARIO_KEYS = {
     "closure_logic": "plant closure (decision closure): 'forward' (default: plant that come up after two loss-making years close only if their expected margin over the coming years, with the closures already announced, does not cover their fixed costs) or 'losses' (the earlier rule: they all close)",
     "closure_batch_mw": "MW of closures between re-forecasts in closure_logic 'forward' (default 2000)",
     "bm_storage_reference": "the price storage offers and bids in the Balancing Mechanism are set around (bm_offer_regime 'observed'): 'intraday' (default; the measured offsets are against Elexon's MID, which is near-delivery intraday trading) or 'day_ahead' (the earlier basis)",
+    "intraday_storage_value": "how storage values its energy in the intraday auction: 'water_value' (default; the hour's value from its own daily schedule, bm_equilibrium.storage_water_values) or 'day_mean' (the earlier rule: the day's mean day-ahead price)",
     "cfd_bm_bid": "what a CfD unit bids to be turned down: 'contract_value' (default: strike - price, the difference payment it loses) or 'strike' (PyPSA-GB's convention)",
     "reserve": "overrides of config.RESERVE; `scale` multiplies the requirement (0 = off)",
     "supplier_logic": "decision maker of the supplier agents (default rules; item 59)",

@@ -1391,7 +1391,14 @@ class GBMarketModel(ModelBase):
                 # reference is the intraday price when an intraday stage ran (*ref_price*; scenario
                 # bm_storage_reference "intraday", default), else the day-ahead price
                 ref_o = ref_b = np.asarray(price_da if ref_price is None else ref_price, dtype=float)
-            else:     # intraday: the value of the day's energy, with round-trip losses
+            elif self.scenario.get("intraday_storage_value", "water_value") == "water_value":
+                # intraday: the value of the stored energy in the hour, from the fleet's own daily schedule (water
+                # value), with round-trip losses. (The earlier rule, "day_mean", valued it at the day's mean
+                # day-ahead price, which flattened intraday prices towards it: +GBP 33 in the cheapest tenth of
+                # 2025 hours, -11 in the dearest, where GB's MID follows the day-ahead price hour by hour)
+                lam = self.storage_water_value(year, tech, price_da, mw)
+                ref_o, ref_b = lam / e, lam * e
+            else:     # intraday, "day_mean": the value of the day's energy, with round-trip losses
                 ref_o, ref_b = pday / e, pday * e
             s_o, s_b = float(pol.get("offer_share", 0.0)), float(pol.get("bid_share", 0.0))
             offers.append(Block(len(offers), ref_o + s_o * np.abs(ref_o) + float(pol["offer_markup"]),

@@ -16,8 +16,15 @@ CONSTRAINTS = OUTTURN.with_name("gb_constraints.csv")   # hand-entered from cite
 
 # (label, model column or callable on the annual record, outturn column)
 METRICS = [
-    # the model clears a day-ahead market: the day-ahead baseload price is its like-for-like comparator
-    ("price, mean vs day-ahead baseload (GBP/MWh)", "price_mean", "power_day_ahead_nominal"),
+    # the model clears a day-ahead market: its like-for-like comparator is the GB day-ahead auction price, LCCC's
+    # IMRP (volume-weighted EPEX 60-minute and N2EX hourly auctions; data/outturn/imrp_hourly.csv)
+    ("day-ahead price, mean vs IMRP (GBP/MWh)", "price_mean", "price_da_mean"),
+    ("day-ahead price p05 vs IMRP (GBP/MWh)", "price_p05", "price_da_p05"),
+    ("day-ahead price p50 vs IMRP (GBP/MWh)", "price_p50", "price_da_p50"),
+    ("day-ahead price p95 vs IMRP (GBP/MWh)", "price_p95", "price_da_p95"),
+    ("day-ahead negative-price hours vs IMRP", "hours_negative", "price_da_negative_hours"),
+    # Ofgem's monthly day-ahead baseload series (an OTC day-ahead product, source not named): GBP 3 above IMRP in 2025
+    ("price, mean vs Ofgem day-ahead baseload (GBP/MWh)", "price_mean", "power_day_ahead_nominal"),
     # MID (Elexon Market Index Data) is near-delivery intraday trading: EPEX half-hour to 4-hour products traded
     # within 8 hours of the submission deadline, the day-ahead auction excluded (Elexon MIDS review 2023). Its
     # like-for-like model price is the intraday price; the day-ahead rows against MID are kept as before, labelled
@@ -86,6 +93,14 @@ def load_outturn() -> pd.DataFrame:
     hist = OUTTURN.parents[1] / "history" / "annual_inputs.csv"
     if hist.exists():
         out = out.join(pd.read_csv(hist, index_col="year")[["power_day_ahead_nominal"]], how="left")
+    imrp = OUTTURN.parent / "imrp_hourly.csv"        # the GB day-ahead auction price (LCCC IMRP)
+    if imrp.exists():
+        d = pd.read_csv(imrp)
+        d["year"] = pd.to_datetime(d["start_utc"].str[:16]).dt.year
+        g = d.groupby("year")["price"]
+        out = out.join(pd.DataFrame({"price_da_mean": g.mean(), "price_da_p05": g.quantile(0.05),
+                                     "price_da_p50": g.quantile(0.5), "price_da_p95": g.quantile(0.95),
+                                     "price_da_negative_hours": g.apply(lambda s: int((s < 0).sum()))}), how="left")
     neso = OUTTURN.parent / "neso_thermal_constraints.csv"
     if neso.exists():
         out = out.join(pd.read_csv(neso, index_col="year")[["thermal_cost_bn"]].rename(
