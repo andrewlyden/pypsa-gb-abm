@@ -105,11 +105,13 @@ def cuts(buses: pd.DataFrame, links: pd.DataFrame, demand_share: pd.Series) -> d
     return out
 
 
-# The network stage's boundaries (docs/network_study.md: these four capture 94-97 % of all mapped ETYS
-# boundaries in 2030-2040, and the Scottish three ~90 % of 2025), with the NESO day-ahead constraint
+# The network stage's boundaries (docs/network_study.md: B2, B4, B6 and B9 capture 94-97 % of all mapped
+# ETYS boundaries in 2030-2040, and the Scottish three ~90 % of 2025), with the NESO day-ahead constraint
 # group whose half-hourly limit stands for each in historical years (B4: SSEN_S, the tighter of the
-# two groups on that cut; B9 has no NESO group: ETYS capability).
-STAGE_BOUNDARIES = {"B2": "NKILGRMO", "B4": "SSEN_S", "B6": "SCOTEX", "B9": None}
+# two groups on that cut; B9 has no NESO group: ETYS capability). B7a (north England, NESO group
+# HARSPNBLY) added on 29 Nov 2026: on NESO's own day-ahead flows it binds in hours the Scottish groups do
+# not (+0.9 TWh of the 2025 excess; docs/network_study.md, "Constraint volume").
+STAGE_BOUNDARIES = {"B2": "NKILGRMO", "B4": "SSEN_S", "B6": "SCOTEX", "B7a": "HARSPNBLY", "B9": None}
 SCOTTISH = {"B0", "B1", "B1a", "B2", "B2a", "B3b", "B4", "B5", "B6"}
 PATHWAY_CODE = {"Holistic Transition": "HT", "Electric Engagement": "EE", "Hydrogen Evolution": "HE"}
 NESO_LIMITS = Path(__file__).resolve().parents[1] / "data" / "outturn" / "neso_da_constraint_limits.csv"
