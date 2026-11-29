@@ -208,6 +208,9 @@ class GenCo(AgentBase):
     def da_position(self, tech: str, year: int) -> dict:
         return self._decide("da_position", tech=tech, year=year)
 
+    def exchange_policy(self, tech: str, year: int) -> dict:
+        return self._decide("exchange_policy", tech=tech, year=year)
+
     def bm_policy(self, tech: str, year: int) -> dict:
         return self._decide("bm_policy", tech=tech, year=year)
 

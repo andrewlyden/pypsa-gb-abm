@@ -24,7 +24,7 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      NESO_CI_FACTORS, Policy, Fuels, BATTERY_ANCILLARY_POT, BATTERY_TRADING_PER_MW_VRE,
                      BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER,
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS, FUTURE_SHOCKS,
-                     SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM)
+                     SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
@@ -203,6 +203,10 @@ class GBMarketModel(ModelBase):
         self.ancillary_mode = self.scenario.get("ancillary", "market")   # README item 56
         self.inflexibility = bool(self.scenario.get("inflexibility", True))   # README item 57
         self.balancing_on = bool(self.scenario.get("balancing", True))         # README item 58
+        self.dispatch = str(self.scenario.get("dispatch", "self"))              # docs/self_dispatch.md
+        if self.dispatch not in ("self", "central"):
+            raise ValueError(f"scenario dispatch must be 'self' or 'central', not {self.dispatch!r}")
+        self._sd_now = False      # self-dispatch in the market being cleared (set by run_market)
         # the battery fleet's net margin (GBP/yr) in the Balancing Mechanism last year (adaptive
         # expectation for new batteries, replacing the trading pot); None before the first year
         self.bm_net_battery = None
@@ -560,6 +564,8 @@ class GBMarketModel(ModelBase):
             if self.inflexibility and (p.tech in INFLEXIBILITY["min_stable"] or p.tech in INFLEXIBILITY["start_cost"]):
                 c = self._policy(p, "commitment_policy")
                 pol = (float(c["bridge_factor"]), float(c["min_stable_discount"]))
+                if self._sd_now:       # self-dispatch: each firm schedules its own plant
+                    pol = pol + (p.owner.name,)
             groups.setdefault((float(b.price), shape, pol), []).append(j)
         merged, members = [], []
         for g, ((price, _, _), idx) in enumerate(groups.items()):
@@ -589,15 +595,35 @@ class GBMarketModel(ModelBase):
         pf, hs = inr["power_factor"], inr["h_s"]
         tech_of = [pmap[plant_blocks[members[g][0][0]].key].tech for g in range(len(blocks))]
         online, plain = {}, {}
+        positions = {}           # self-dispatch: each committable block's scheduled position (MW by hour)
         for g, b in enumerate(blocks):
             tech = tech_of[g]
             if tech in sc_all or tech in ms_all:
-                pol = self._policy(pmap[plant_blocks[members[g][0][0]].key], "commitment_policy")
-                online[g] = commitment_tranches(b.price, b.avail, disp1[:, g], p1, ms_all.get(tech, 0.0),
-                                                sc_all.get(tech, 0.0), INFLEXIBILITY["min_run_hours"],
-                                                float(pol["bridge_factor"]), float(pol["min_stable_discount"]))
+                p0 = pmap[plant_blocks[members[g][0][0]].key]
+                pol = self._policy(p0, "commitment_policy")
+                d_g, p_g = disp1[:, g], p1
+                if self._sd_now:
+                    # self-dispatch: the firm commits on its own forecast of the day-ahead price, and expects
+                    # to run its plant in full where that forecast is above its offer, not where below
+                    p_g = p1 + self.firm_price_error(year, p0.owner.name, p1)
+                    o = np.broadcast_to(np.asarray(b.price, dtype=float), (H,))
+                    a = np.broadcast_to(np.asarray(b.avail, dtype=float), (H,))
+                    d_g = np.where(p_g > o, a, np.where(p_g < o, 0.0, disp1[:, g]))
+                tr, st, on = commitment_tranches(b.price, b.avail, d_g, p_g, ms_all.get(tech, 0.0),
+                                                 sc_all.get(tech, 0.0), INFLEXIBILITY["min_run_hours"],
+                                                 float(pol["bridge_factor"]), float(pol["min_stable_discount"]))
+                if self._sd_now:
+                    # the residual is traded on the exchange: committed MW are bought back (turned down) only
+                    # below the offer less the firm's buy-back margin, uncommitted MW sold only above the
+                    # offer plus its sell margin (decision exchange_policy)
+                    ex = self._policy(p0, "exchange_policy")
+                    tr = ([(pr - float(ex["buyback_margin"]), av) for pr, av in tr[:-1]]
+                          + [(tr[-1][0] + float(ex["sell_margin"]), tr[-1][1])])
+                    positions[g] = np.where(d_g > 0, np.minimum(d_g, on), ms_all.get(tech, 0.0) * on)
+                online[g] = (tr, st, on)
             else:
                 plain[g] = b
+        self._positions = positions
         # inertia online: committed thermal at its committed MW, other synchronous plant at its output
         required, contracted = self.operator.inertia_requirement(year)    # NESO's decision, MVA.s
         have = np.full(H, contracted)
@@ -690,6 +716,32 @@ class GBMarketModel(ModelBase):
         self._online_pid = online_pid          # committed MW by plant and hour (balancing, item 58)
         return out, owner, starts, forced_pid
 
+    def firm_price_error(self, year, firm, p1):
+        """Self-dispatch (docs/self_dispatch.md): the error of *firm*'s own day-ahead price forecast in *year*,
+        GBP/MWh by hour. Hourly AR(1) (config.FORECAST_ERROR autocorrelation) with standard deviation
+        config.SELF_DISPATCH price_forecast_sd x the year's median price of *p1*; a share firm_correlation of
+        the variance is common to all firms. Drawn from generators of their own (seed, year, 62, firm) so
+        other draws are unchanged."""
+        import zlib
+        cache = self.__dict__.setdefault("_firm_err", {})
+        rho = float(FORECAST_ERROR["autocorrelation"])
+        c = float(self.scenario.get("firm_correlation", SELF_DISPATCH["firm_correlation"]))
+
+        def ar1(rng):
+            e = rng.standard_normal(self.H)
+            x = np.empty(self.H)
+            x[0] = e[0]
+            for h in range(1, self.H):
+                x[h] = rho * x[h - 1] + np.sqrt(1 - rho ** 2) * e[h]
+            return x
+        key = (int(year), firm)
+        if key not in cache:
+            common = ar1(np.random.default_rng([int(self._fe_seed), int(year), 62, 0]))
+            own = ar1(np.random.default_rng([int(self._fe_seed), int(year), 62, zlib.crc32(firm.encode()) + 1]))
+            cache[key] = np.sqrt(c) * common + np.sqrt(1 - c) * own
+        sd = float(self.scenario.get("price_forecast_sd", SELF_DISPATCH["price_forecast_sd"]))
+        return sd * max(float(np.median(p1)), 10.0) * cache[key]
+
     def _draw_future(self, seed):
         """{"gas": {year: multiplier}, "carbon": {...}}: log-normal AR(1) multipliers from FUTURE_SHOCKS["start"]
         to 2070, from a generator of their own (seed, 35) so other random draws are unchanged."""
@@ -748,6 +800,10 @@ class GBMarketModel(ModelBase):
         self._tech_of = {p.pid: p.tech for p in plants}
         plant_blocks = self.blocks(plants, year)
         fe = self._forecast_errors(year) if (self.balancing_on and not expected) else None
+        # self-dispatch (docs/self_dispatch.md) in the year's market with forecast error (README item 58), not
+        # in investors' expected years nor with balancing off (no forecast error of any kind)
+        self._sd_now = self.dispatch == "self" and self.inflexibility and fe is not None
+        self._positions = {}
         actual_avail, offered = {}, {}
         if fe is not None:     # wind and solar offered day-ahead at the owner's position on the forecast
             pmap0 = {p.pid: p for p in plants}
@@ -869,11 +925,14 @@ class GBMarketModel(ModelBase):
             d2 = base + heat + ev + h2 - net_st
             price, disp, uns = clear(d2 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
             price = np.where(part & (f > 0), wtp, price)
+        self_traded = 0.0
         if tranche_of is not None:                       # tranches back to their merged blocks
             nt = len(tranche_of)
             dm = np.zeros((self.H, len(blocks)))
             for k, g in enumerate(tranche_of):
                 dm[:, g] += disp[:, k]
+            # self-dispatch: MWh thermal plant traded away from its own scheduled position on the exchange
+            self_traded = float(sum(np.abs(dm[:, g] - pos).sum() for g, pos in self._positions.items()))
             disp = np.concatenate([dm, disp[:, nt:]], axis=1)
             allb = blocks + ic_blocks + x_blocks
         xj = [j for j, b in enumerate(allb) if b.key <= -11]
@@ -926,7 +985,7 @@ class GBMarketModel(ModelBase):
         # demand = everything GB generation/imports serve (incl. exports, net storage), for the network
         # stage; demand_domestic = GB final consumption, the volume policy costs are recovered from
         return dict(price=price, disp=disp, unserved=uns, blocks=allb, demand=d2 + export, export=export,
-                    starts_mw=starts, forced_online=forced if self.inflexibility else {},
+                    starts_mw=starts, forced_online=forced if self.inflexibility else {}, self_traded_mwh=self_traded,
                     demand_domestic=base + heat + ev + h2, balancing=bal, ic_nominations=ic_nom,
                     base=base, heat=heat, ev=ev, h2=h2, storage=stor, ic_cap=ic_cap)
 
@@ -1424,7 +1483,7 @@ class GBMarketModel(ModelBase):
         """A plant owner's decision for this model year (README items 56-57), asked once per year and
         cached: the market runs many times a year (forecasts) and the strategy is the year's."""
         cache = self.__dict__.setdefault("_policy_cache", {})
-        by_tech = kind in ("commitment_policy", "da_position", "bm_policy", "intraday_policy")
+        by_tech = kind in ("commitment_policy", "da_position", "bm_policy", "intraday_policy", "exchange_policy")
         key = (self.year, kind, id(plant.owner), plant.tech if by_tech else plant.pid)
         if key not in cache:
             if by_tech:
@@ -2139,6 +2198,8 @@ class GBMarketModel(ModelBase):
             rec["vol_intraday_twh"] = (sum(d["up"] + d["down"] for d in idr["bm"].values())
                                        + sum(abs(v[0]) for v in idr["vre_imbalance"].values())) / 1e6 if idr else 0.0
             rec["vol_balancing_twh"] = sum(d["up"] + d["down"] for d in bal["bm"].values()) / 1e6
+        if self.dispatch == "self":   # docs/self_dispatch.md: thermal MWh traded away from self-scheduled positions
+            rec["vol_self_traded_twh"] = res.get("self_traded_mwh", 0.0) / 1e6
         if self.inflexibility:   # plant inflexibility and inertia (README item 57)
             fo = res.get("forced_online", {})
             tot = sum(fo.values()) if fo else np.zeros(self.H)

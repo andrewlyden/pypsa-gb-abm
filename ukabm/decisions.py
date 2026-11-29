@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .config import (DEFAULTS, CFD_FROM_AR4_OFFER, MERCHANT_RENEWABLE_OFFER, MUST_RUN_OFFER, RO_BANDS, STORAGE_TECHS,  # noqa: F401
-                     TECHS, VRE_TECHS, capex_kw, fom_kw)
+                     TECHS, VRE_TECHS, capex_kw, fom_kw, SELF_DISPATCH)
 
 if TYPE_CHECKING:  # pragma: no cover
     from .observations import Observation, Outcome
@@ -80,6 +80,11 @@ class DecisionMaker:
     def da_position(self, obs: "Observation") -> dict:
         """Day-ahead position of the firm's ``obs.tech`` (wind or solar) for ``obs.year``: ``{"bias": b}``,
         selling forecast x (1 + b) (README item 58)."""
+        raise NotImplementedError
+
+    def exchange_policy(self, obs: "Observation") -> dict:
+        """Self-dispatch (docs/self_dispatch.md): ``{"sell_margin", "buyback_margin"}``, GBP/MWh the firm's
+        ``obs.tech`` plant needs to trade away from its own scheduled position on the day-ahead exchange."""
         raise NotImplementedError
 
     def intraday_policy(self, obs: "Observation") -> dict:
@@ -161,6 +166,12 @@ class RuleBased(DecisionMaker):
         if obs.tech in STORAGE_TECHS:          # storage: a margin over the day-ahead price for cycling
             return {"offer_markup": 5.0, "bid_discount": 5.0}
         return {"offer_markup": 0.0, "bid_discount": 0.0}   # cost-reflective
+
+    def exchange_policy(self, obs):
+        # trade away from the position only when the price covers the cost of crossing the spread and the
+        # exchange fee (config.SELF_DISPATCH)
+        m = float(SELF_DISPATCH["half_spread"]) + float(SELF_DISPATCH["exchange_fee"])
+        return {"sell_margin": m, "buyback_margin": m}
 
     def commitment_policy(self, obs):
         # bridge a gap when that costs less than a new start; bid minimum stable output down to the

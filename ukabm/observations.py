@@ -189,6 +189,10 @@ ACTIONS = {
     # (offer = its day-ahead offer + offer_markup; bid = day-ahead offer - bid_discount; storage around
     # the day-ahead price)
     "da_position": Policy((("bias", -0.5, 0.5),)),
+    # self-dispatch (docs/self_dispatch.md): the margin (GBP/MWh) a firm's ``obs.tech`` plant needs to
+    # trade away from its own scheduled position on the day-ahead exchange: sell more above offer +
+    # sell_margin, buy back (turn down) below offer - buyback_margin
+    "exchange_policy": Policy((("sell_margin", 0.0, 1e3), ("buyback_margin", 0.0, 1e3))),
     "bm_policy": Policy((("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4))),
     # intraday: the share of its expected deviation a wind or solar owner trades out intraday, and the
     # mark-ups at which a firm offers its flexibility in the intraday auction

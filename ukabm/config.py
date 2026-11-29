@@ -129,6 +129,18 @@ INERTIA = dict(
 # deviation of Elexon's hourly net imbalance volume (0.60 GW; data/outturn/system_prices_2025.csv);
 # 0.5, the earlier assumption, gave 1.0 GW. Checked on 2021-2024 in the back-cast.
 INTRADAY_ERROR_SHARE = 0.3
+# Self-dispatch (docs/self_dispatch.md): GB firms self-commit and self-schedule their plant on their own
+# day-ahead price forecasts, and trade the residual on the exchanges.
+# * price_forecast_sd: standard deviation of a firm's hourly day-ahead price forecast error, as a share of
+#   the year's median price. GB day-ahead price forecasts in 2023-2025 have a mean absolute error of
+#   about GBP 8-10/MWh at prices of about GBP 70-90/MWh (Frontiers in Energy Research 2025; arXiv
+#   2611.03661): MAE/price ~0.11, and sd = MAE x sqrt(pi/2) for a normal error -> 0.14.
+# * firm_correlation: correlation of the errors between firms (ASSUMPTION: 0, independent; no source
+#   separates the common and the firm-specific part; 0.5 is a sensitivity).
+# * half_spread + exchange_fee: the cost of trading away from a position. Bid-offer spread on near-term
+#   GB power about GBP 0.4/MWh (DESNZ Statutory Security of Supply Report 2025), half of it paid by the
+#   side that crosses; EPEX SPOT and Nord Pool auction fees about EUR 0.055/MWh -> GBP 0.05.
+SELF_DISPATCH = dict(price_forecast_sd=0.14, firm_correlation=0.0, half_spread=0.2, exchange_fee=0.05)
 FORECAST_ERROR = dict(demand_sd_mw=750.0, wind_sd_cf=0.06, solar_sd_cf=0.03, autocorrelation=0.9,
                       foreign_price_sd=0.10)   # neighbours' day-ahead price, share of price (ASSUMPTION)
 # Retail electricity price (GBP/MWh): wholesale + network + BSUoS + levies + supplier. The fixed network

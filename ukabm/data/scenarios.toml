@@ -62,6 +62,8 @@ firms = "stylised"
 # stays: the optimum is evaluated on the same forecasts (two stages).
 uncertain_future = false
 interconnector_allocation = "coupled"
+# complete information: the market commits plant on its own first pass, not on firms' price forecasts
+dispatch = "central"
 
 [benchmarks.competitive_benchmark.policy]
 cfd_enabled = false
