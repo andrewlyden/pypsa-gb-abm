@@ -25,7 +25,7 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      BATTERY_FLEET_FLOOR_MW, holding_cost, INFLEXIBILITY, INERTIA, inertia_level, MUST_RUN_OFFER,
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS, FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
-                     NIV_TRADING, BM_FUNDAMENTALS)
+                     NIV_TRADING, BM_FUNDAMENTALS, INTEGRATED_SUPPLY)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
 from . import decisions
@@ -171,6 +171,8 @@ class GBMarketModel(ModelBase):
         self.traders = {}                     # interconnector traders by market (item 61), made on first use
         self.suppliers = []                   # supplier agents (item 59), made once the firms exist
         self.forward_book = {}                # delivery year -> [(party, MW baseload, GBP/MWh)] (item 59)
+        # self-dispatch stage 3: hedges met inside an integrated group, delivery year -> [(party, MW, GBP/MWh)]
+        self.internal_book = {}
         self.data = data or PyPSAGBData()
         self.prof = self.data.profiles
         self.H = len(self.prof)
@@ -824,7 +826,12 @@ class GBMarketModel(ModelBase):
         curve = merit_order(allb, self.H)                # offers are fixed within the year
         base, heat, ev0, _ = self.demand(year)
         e_dem = fe["demand"] if fe is not None else 0.0      # the day-ahead demand forecast's error
-        base = base + e_dem
+        # self-dispatch stage 3 (docs/self_dispatch.md): suppliers buy day-ahead their forecast plus a long bias,
+        # which they still hold in real time; under central clearing the market schedules forecast demand
+        long_mw = self.supplier_long_mw(year) if (fe is not None and self.dispatch == "self") else 0.0
+        self._long_mw = long_mw
+        e_pos = e_dem + long_mw                            # day-ahead demand position less actual demand
+        base = base + e_pos
         d1 = base + heat + ev0
         # de-rated supply for the scarcity mark-up: GB plant as offered (thermal at its availability, wind
         # and solar at output), storage and interconnectors at their Capacity Market de-rating factors
@@ -882,7 +889,7 @@ class GBMarketModel(ModelBase):
         vre = sum(np.broadcast_to(b.avail, (self.H,)) for b in plant_blocks
                   if self._tech_of.get(b.key) in VRE_TECHS)
         base, heat, ev, h2 = self.demand(year, p1, residual=d1 - vre)
-        base = base + e_dem
+        base = base + e_pos
         # storage: the fleet is dispatched in tranches, each a price-taker on the price left by the flexible
         # demand and the tranches before it; a tranche skips days on which its own trades would lose money
         # at the price they produce, so the fleet does not trade away its own spread
@@ -946,7 +953,7 @@ class GBMarketModel(ModelBase):
         disp, allb = full, plant_blocks + ic_blocks + x_blocks
         bal = None
         if fe is not None:     # README item 58: NESO balances the actual values in real time
-            base = base - e_dem
+            base = base - e_pos
             # a shortfall in the day-ahead market (on forecasts) is not yet lost load: the intraday market and
             # then NESO have to cover it, and only what balancing cannot cover is unserved
             # intraday (README item 58): on the intraday forecast, wind and solar owners trade out a share of
@@ -970,14 +977,15 @@ class GBMarketModel(ModelBase):
                                         fid["demand"] - e_dem + uns + x, len(plant_blocks), len(ic_blocks),
                                         policy_kind="intraday_policy", uniform=True)
                     d_, s_ = idr["disp"], idr["storage"]
-                    # what the traders bought intraday was generated: real time is that much less short
-                    rt = -fid["demand"] - x + idr["unresolved"]
+                    # what the traders bought intraday was generated: real time is that much less short;
+                    # suppliers keep their long position to real time (stage 3)
+                    rt = -fid["demand"] - x - long_mw + idr["unresolved"]
                     # plant started in the intraday auction is online in real time; its starts are counted
                     for pid, v in idr["started"].items():
                         self._online_pid[pid] = self._online_pid.get(pid, 0.0) + v
                         st[pid] = st.get(pid, 0.0) + float(np.clip(np.diff(v, prepend=0.0), 0.0, None).sum())
                 else:              # no intraday market: NESO balances the whole day-ahead error
-                    idr, rt = None, -e_dem + uns
+                    idr, rt = None, -e_pos + uns
                 b_ = self._balance(year, plants, allb, d_, price, s_, resp, actual_avail, target,
                                    rt, len(plant_blocks), len(ic_blocks), h2=h2)
                 b_["intraday"] = idr
@@ -1011,7 +1019,7 @@ class GBMarketModel(ModelBase):
         # stage; demand_domestic = GB final consumption, the volume policy costs are recovered from
         return dict(price=price, disp=disp, unserved=uns, blocks=allb, demand=d2 + export, export=export,
                     starts_mw=starts, forced_online=forced if self.inflexibility else {}, self_traded_mwh=self_traded,
-                    demand_domestic=base + heat + ev + h2, balancing=bal, ic_nominations=ic_nom,
+                    demand_domestic=base + heat + ev + h2, balancing=bal, ic_nominations=ic_nom, supplier_long_mw=long_mw,
                     base=base, heat=heat, ev=ev, h2=h2, storage=stor, ic_cap=ic_cap)
 
     def storage_water_value(self, year, tech, price_da, mw):
@@ -1921,12 +1929,20 @@ class GBMarketModel(ModelBase):
             self.suppliers = [Supplier(self, s["name"], s["share"], s["risk_aversion"], decider=logic)
                               for s in SUPPLIERS]
 
-    def _supplier_policy(self, s, year):
+    def _supplier_policy(self, s, year, kind="hedge_policy"):
         cache = self.__dict__.setdefault("_policy_cache", {})
-        key = (year, "hedge_policy", id(s))
+        key = (year, kind, id(s))
         if key not in cache:
-            cache[key] = s.hedge_policy(year)
+            cache[key] = getattr(s, kind)(year)
         return cache[key]
+
+    def supplier_long_mw(self, year):
+        """Self-dispatch stage 3 (docs/self_dispatch.md): MW by which suppliers together buy more day-ahead than
+        their forecast demand (each supplier's supply_policy; 0 with scenario ``supplier_long_bias`` false)."""
+        if not self.scenario.get("supplier_long_bias", True):
+            return 0.0
+        self._ensure_suppliers()
+        return float(sum(float(self._supplier_policy(s, year, "supply_policy")["long_mw"]) for s in self.suppliers))
 
     def ppa_terms(self, year):
         """The PPA market this year: (discount, MWh a year still wanted, buyer). Each supplier wants PPAs up
@@ -1963,13 +1979,20 @@ class GBMarketModel(ModelBase):
         """At the end of year *y*, the year-ahead baseload forward for y + 1: suppliers buy forward_share of
         their expected demand, GenCos sell sell_share of their expected unsupported output (last year's),
         the price is the expected day-ahead average x (1 + slope x imbalance), the volume the smaller side,
-        shared pro rata. Recorded in forward_book for settlement in y + 1."""
+        shared pro rata. Recorded in forward_book for settlement in y + 1.
+
+        Vertical integration (docs/self_dispatch.md stage 3; scenario ``vertical_integration``): the forward
+        hedge of an integrated group's supply book (config.INTEGRATED_SUPPLY) is met first from the group's
+        own expected unsupported output, at the expected price (no premium) and off the market (internal_book).
+        The supplier buys only the rest on the market, and the group's generator sells there only what its
+        sell_share leaves beyond the internal hedge. Hedges are financial: dispatch does not change."""
         self._ensure_suppliers()
         dy = y + 1
         expected = float(np.mean(self.forecast(dy)))
         dem_mw = float(np.mean(self.demand(dy)[0]))
-        buy = {s.name: float(self._supplier_policy(s, y)["forward_share"]) * s.share * dem_mw for s in self.suppliers}
-        sell = {}
+        pol = {s.name: self._supplier_policy(s, y) for s in self.suppliers}
+        buy = {s.name: float(pol[s.name]["forward_share"]) * s.share * dem_mw for s in self.suppliers}
+        sell, out_of = {}, {}
         for g in self.gencos:
             # plant exposed to the wholesale price: merchant and RO plant (a CfD already hedges its plant)
             out = sum(p.energy_mwh_last for p in self.plants if p.owner is g and p.scheme(dy) != "cfd"
@@ -1977,14 +2000,34 @@ class GBMarketModel(ModelBase):
                       and p.retire >= dy and getattr(p, "energy_mwh_last", 0.0)) / self.H
             if out > 0:
                 sell[g.name] = float(g.forward_policy(y)["sell_share"]) * out
+                out_of[g.name] = out
+        internal = []
+        if self.scenario.get("vertical_integration", True):
+            by_name = {s.name: s for s in self.suppliers}
+            for gname, (sname, book_share) in INTEGRATED_SUPPLY.items():
+                if gname not in out_of or sname not in by_name:
+                    continue
+                share_in = float(self._supplier_policy(by_name[sname], y, "supply_policy")["internal_share"])
+                want = share_in * float(pol[sname]["forward_share"]) * book_share * dem_mw
+                x = min(want, out_of[gname], buy[sname])
+                if x <= 0:
+                    continue
+                buy[sname] -= x
+                sell[gname] = max(sell[gname] - x, 0.0)
+                internal += [(sname, x, expected), (gname, -x, expected)]
+        self.internal_book[dy] = internal
+        internal_mw = sum(v for _, v, _ in internal if v > 0)
         D, S = sum(buy.values()), sum(sell.values())
         if D <= 0 or S <= 0:
-            return None
+            if not internal:
+                return None
+            self.forward_book[dy] = []
+            return dict(price=expected, expected=expected, mw=0.0, demand_mw=D, supply_mw=S, internal_mw=internal_mw)
         F = expected * (1 + HEDGING["forward_premium_slope"] * (D - S) / max(D, S))
         V = min(D, S)
         book = [(n, v * V / D, F) for n, v in buy.items()] + [(n, -v * V / S, F) for n, v in sell.items()]
         self.forward_book[dy] = book
-        return dict(price=F, expected=expected, mw=V, demand_mw=D, supply_mw=S)
+        return dict(price=F, expected=expected, mw=V, demand_mw=D, supply_mw=S, internal_mw=internal_mw)
 
     def settle_hedges(self, y, price):
         """Forwards for *y* and this year's PPA flows, settled against the realised day-ahead price (both are
@@ -1993,7 +2036,7 @@ class GBMarketModel(ModelBase):
         settle())."""
         pnl = {}
         avg = float(np.mean(price))
-        for party, mw, F in self.forward_book.get(y, []):
+        for party, mw, F in self.forward_book.get(y, []) + self.internal_book.get(y, []):
             pnl[party] = pnl.get(party, 0.0) + mw * self.H * (avg - F)
         return pnl
 
@@ -2306,6 +2349,9 @@ class GBMarketModel(ModelBase):
         rec["ppa_mw"] = sum(p.mw for p in plants if p.ppa_end >= y and p.ppa_buyer) / 1e3
         gen_p = {p.pid: getattr(p, "energy_mwh_last", 0.0) for p in plants}
         rec["vol_forward_twh"] = sum(mw for _, mw, _ in self.forward_book.get(y, []) if mw > 0) * self.H / 1e6
+        # self-dispatch stage 3: hedges met inside integrated groups, off the forward market
+        rec["vol_internal_hedge_twh"] = sum(mw for _, mw, _ in self.internal_book.get(y, []) if mw > 0) * self.H / 1e6
+        rec["internal_hedge_next_twh"] = fwd["internal_mw"] * self.H / 1e6 if fwd else np.nan
         rec["vol_ppa_twh"] = sum(gen_p[p.pid] for p in plants if p.ppa_end >= y and p.ppa_buyer) / 1e6
         # route to market (bilateral, at an index price): the output of CfD and RO plant, and of wind and
         # solar past its support (or merchant) and not on a fixed-price PPA, which in GB sells through
@@ -2323,6 +2369,9 @@ class GBMarketModel(ModelBase):
         if bal is not None:      # forecast error and balancing (README item 58)
             ip = bal["price_imbalance"]
             rec["imbalance_sd_gw"] = float(np.std(bal["imbalance"])) / 1e3
+            # mean net imbalance (MW, + short, as Elexon's net imbalance volume) and suppliers' long bias (stage 3)
+            rec["imbalance_mean_mw"] = float(np.mean(bal["imbalance"]))
+            rec["supplier_long_mw"] = float(res.get("supplier_long_mw", 0.0))
             rec["imbalance_price_mean"] = float(np.mean(ip))
             rec["imbalance_price_p95"] = float(np.percentile(ip, 95))
             rec["imbalance_price_p05"] = float(np.percentile(ip, 5))
