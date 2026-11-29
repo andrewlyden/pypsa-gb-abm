@@ -6,6 +6,23 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Self-dispatch (29 Nov 2026; branch `roadmap/self-dispatch`)
+
+* **Stage 1:** firms commit thermal plant on their own day-ahead price forecasts and trade the residual
+  on the exchange (decision `exchange_policy`); scenario key `dispatch` ("self" default, "central").
+* **Stage 2:**
+  * imbalance traders (`ImbalanceTrader`, decision `niv_policy`, scenario `niv_traders`);
+  * cross-border flows fixed at gate closure (NESO trades with neighbouring operators in real time on
+    every link);
+  * Balancing Mechanism offers by regime (`Policy.bm_offer_regime`): `observed` (default: measured GB levels),
+    `fundamentals` (sourced costs; storage at its water value from a daily LP), `best_response` (pay-as-bid
+    equilibrium, `ukabm/bm_equilibrium.py`, decision `bm_markup`), `cost`; `bm_policy` gains `offer_share`
+    and `bid_share`; SO-to-SO trades at £35 (was £20);
+  * `INTRADAY_ERROR_SHARE` 0.3 → 0.31;
+  * new data: `data/outturn/mid_<year>.csv` (Elexon MID, half-hourly, 2021–2025);
+  * new records: `imbalance_spread_short`, `imbalance_spread_long`, `niv_position_mw_mean`,
+    `niv_imbalance_cut`, `niv_profit_m`.
+
 ### Re-calibration of the short-run markets (29 Nov 2026; branch `roadmap/recalibration-g`)
 
 * **Interconnector traders** nominate after plant commitment, the flow a coupled market would give on

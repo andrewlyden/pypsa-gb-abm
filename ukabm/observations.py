@@ -125,6 +125,10 @@ class Observation:
     options: tuple = ()              # candidate actions where the action space is a choice
     holding_cost: float | None = None   # GBP/MW/h, the plant's own cost of holding reserve (reserve_offer)
     ppa: tuple | None = None         # (discount, MWh a year still wanted) of the PPA market (merchant_investment)
+    # bm_markup (docs/self_dispatch.md): the firm's residual demand in the Balancing Mechanism for one of its
+    # technologies: {"side", "mode", "grid", "cost" [H], "prices" [H, M] (its price at each markup in grid),
+    # "accepted" [H, M] (MW NESO would accept at that price, given the competitors' current offers)}
+    bm_market: dict | None = None
 
     def to_dict(self) -> dict:
         """JSON-safe summary: arrays as mean / percentiles, tools and the generator left out."""
@@ -193,7 +197,16 @@ ACTIONS = {
     # trade away from its own scheduled position on the day-ahead exchange: sell more above offer +
     # sell_margin, buy back (turn down) below offer - buyback_margin
     "exchange_policy": Policy((("sell_margin", 0.0, 1e3), ("buyback_margin", 0.0, 1e3))),
-    "bm_policy": Policy((("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4))),
+    # self-dispatch stage 2: an imbalance trader's position per GBP/MWh of expected spread between the
+    # imbalance and day-ahead prices, its largest position, and the spread it needs before trading
+    # the markup on a technology's cost of flexibility in the Balancing Mechanism (a share of the cost for
+    # thermal plant, GBP/MWh for storage), chosen against its residual demand (bm_market)
+    "bm_markup": Continuous(0.0, 1e4),
+    "niv_policy": Policy((("response_mw_per_gbp", 0.0, 1e3), ("cap_mw", 0.0, 1e4), ("trading_cost", 0.0, 1e3))),
+    # (self-dispatch stage 2: offer_share and bid_share scale the offer; storage's markup and discount are
+    # around the hour's day-ahead price)
+    "bm_policy": Policy((("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4), ("offer_share", 0.0, 5.0),
+                         ("bid_share", 0.0, 5.0))),
     # intraday: the share of its expected deviation a wind or solar owner trades out intraday, and the
     # mark-ups at which a firm offers its flexibility in the intraday auction
     "intraday_policy": Policy((("trade_share", 0.0, 1.0), ("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4))),

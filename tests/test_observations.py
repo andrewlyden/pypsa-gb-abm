@@ -58,7 +58,7 @@ def test_actions_are_validated():
             validate(kind, bad, obs)
     assert set(ACTIONS) == {"offer_price", "expected_carbon", "merchant_investment", "cfd_bid", "cm_bid",
                             "reserve_offer", "commitment_policy", "da_position", "bm_policy", "ic_nomination", "intraday_policy",
-                            "hedge_policy", "forward_policy", "exchange_policy"}
+                            "hedge_policy", "forward_policy", "exchange_policy", "niv_policy", "bm_markup"}
     # a policy (README items 56-57): named parameters within bounds; extra keys pass through
     ok = {"bridge_factor": 2.0, "min_stable_discount": 0.5, "table": [1, 2]}
     assert validate("commitment_policy", ok, obs) is ok

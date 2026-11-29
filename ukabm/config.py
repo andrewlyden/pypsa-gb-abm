@@ -128,7 +128,7 @@ INERTIA = dict(
 # day-ahead error's size. CALIBRATED on 2025: the real-time imbalance it leaves has the standard
 # deviation of Elexon's hourly net imbalance volume (0.60 GW; data/outturn/system_prices_2025.csv);
 # 0.5, the earlier assumption, gave 1.0 GW. Checked on 2021-2024 in the back-cast.
-INTRADAY_ERROR_SHARE = 0.3
+INTRADAY_ERROR_SHARE = 0.31
 # Self-dispatch (docs/self_dispatch.md): GB firms self-commit and self-schedule their plant on their own
 # day-ahead price forecasts, and trade the residual on the exchanges.
 # * price_forecast_sd: standard deviation of a firm's hourly day-ahead price forecast error, as a share of
@@ -141,6 +141,44 @@ INTRADAY_ERROR_SHARE = 0.3
 #   GB power about GBP 0.4/MWh (DESNZ Statutory Security of Supply Report 2025), half of it paid by the
 #   side that crosses; EPEX SPOT and Nord Pool auction fees about EUR 0.055/MWh -> GBP 0.05.
 SELF_DISPATCH = dict(price_forecast_sd=0.14, firm_correlation=0.0, half_spread=0.2, exchange_fee=0.05)
+# Imbalance traders ("NIV chasing", docs/self_dispatch.md stage 2): traders without plant take intraday
+# positions against the imbalance they expect, and are paid the imbalance price in real time.
+# * response_mw_per_gbp: MW of position per GBP/MWh of expected spread between the imbalance price and the
+#   day-ahead price: 2.2 MW per EUR 1/MWh (Eicke, Ruhnau and Hirth 2021, Energy Economics 102; German
+#   balancing) at GBP 1 = EUR 1.16 -> 2.5;
+# * cap_mw: the traders' largest position, "up to 2 GW" of NIV chasing (NESO 2026, RNP call for input);
+# * persistence: the traders expect last hour's spread to persist at the forecast errors' hourly
+#   autocorrelation (config.FORECAST_ERROR);
+# * trading_cost: the spread they need first (half the bid-offer spread plus the fee, as SELF_DISPATCH).
+# Check, not fitted: imbalance volume reduced by 16-20 % (Cary and Morstyn 2026, Elexon party data).
+# Balancing Mechanism offers and bids at the levels observed in GB (decision bm_policy, rule; docs/self_dispatch.md
+# stage 2). Not fitted: the direction spread of imbalance prices (system price - MID: +GBP 22 short, -18 long
+# in 2025) is the check.
+# * offer_share: gas-fired plant offers at SRMC x (1 + 0.29): FTI for Ofgem (2023), App. A1, p.278, accepted
+#   gas offers against SRMC weighted by accepted volume ("c.129%"; the uplift NESO and Arup use for CCGT;
+#   PyPSA-GB config/defaults/source/CP30.yaml). Bids at cost.
+# * storage: offers and bids around the hour's day-ahead price, GBP/MWh, from 2024 Elexon bid-offer data
+#   against MID (82 battery and 16 pumped storage BMUs, medians; PyPSA-GB balancing.yaml): battery offers
+#   MID + 28 and bids MID - 44; pumped storage MID + 50 and MID - 79.
+BM_OFFERS = dict(offer_share={"ccgt": 0.29, "ocgt": 0.29, "gas_ccs": 0.29, "h2_turbine": 0.29},
+                 storage={"battery": (28.0, 44.0), "pumped_hydro": (50.0, 79.0)})
+# What sourced fundamentals alone give (Policy.bm_offer_regime "fundamentals"; docs/self_dispatch.md):
+# * bid_share: a gas unit turned down burns its remaining output less efficiently, so it saves less than its
+#   average fuel cost per MWh: CCGT 58.5 % LHV at full load, 51 % at half load (JRC EUR 25406, 2012, p.19,
+#   citing IEA-ETSAP 2010) -> fuel saved per MWh turned down = (1 - 0.5 x 0.585 / 0.51) / 0.5 = 0.85 of the
+#   full-load average: bid at SRMC x (1 - 0.15). OCGT: 71 % of design heat at 66.7 % load (GE GER-3567H) ->
+#   (1 - 0.71) / 0.333 = 0.87: 0.13.
+# * offer_markup: load-following wear, gas CC USD 0.64 per MW per cycle (Kumar et al. 2012, NREL Table 1-1,
+#   median, 2011 USD) -> under GBP 0.5/MWh; 0.5.
+# * storage: an extra MWh discharged must be bought back with round-trip losses, an extra MWh charged sold
+#   with them: offers at price / efficiency, bids at price x efficiency (TECHS round-trip efficiency); no
+#   wear cost (a lower bound).
+# * reserve: no opportunity cost in the BM: headroom held for response is withheld from the BM (NESO
+#   response stacking guidance, Nov 2025; the model already removes it), and Balancing Reserve keeps its
+#   payment when used (NESO Balancing Reserve guidance).
+BM_FUNDAMENTALS = dict(bid_share={"ccgt": 0.15, "gas_ccs": 0.15, "h2_turbine": 0.15, "ocgt": 0.13},
+                       offer_markup={"ccgt": 0.5, "gas_ccs": 0.5, "h2_turbine": 0.5, "ocgt": 0.5})
+NIV_TRADING = dict(response_mw_per_gbp=2.5, cap_mw=2000.0, persistence=0.9, trading_cost=0.25)
 FORECAST_ERROR = dict(demand_sd_mw=750.0, wind_sd_cf=0.06, solar_sd_cf=0.03, autocorrelation=0.9,
                       foreign_price_sd=0.10)   # neighbours' day-ahead price, share of price (ASSUMPTION)
 # Retail electricity price (GBP/MWh): wholesale + network + BSUoS + levies + supplier. The fixed network
@@ -161,9 +199,11 @@ SUPPLIERS = ({"name": "BigSupplier", "share": 0.40, "risk_aversion": 0.2},
              {"name": "MidSupplier", "share": 0.35, "risk_aversion": 0.1},
              {"name": "Challenger", "share": 0.25, "risk_aversion": 0.05})
 HEDGING = dict(forward_premium_slope=0.10, ppa_years=15)
-# NESO's cross-border balancing trades (SO-to-SO) on explicitly allocated links: GBP/MWh above the
-# neighbour's price it pays to import more, or below it accepts to export more (ASSUMPTION).
-BM_INTERCONNECTOR_PREMIUM = 20.0
+# NESO's cross-border balancing trades (SO-to-SO): GBP/MWh above the neighbour's price it pays to import more,
+# or below it accepts to export more. NESO's GTMA trades at the interconnector landing boundaries bought at
+# MID + 35 (Historic GTMA Trades, Apr 2023 - Dec 2024; PyPSA-GB config/defaults/source/CP30.yaml); was an
+# assumed 20 until self-dispatch stage 2.
+BM_INTERCONNECTOR_PREMIUM = 35.0
 # implicitly coupled interconnector markets (the rest are explicitly allocated since 2021, item 61)
 IMPLICIT_IC_MARKETS = ("NO2", "SEM")
 
@@ -516,6 +556,11 @@ class Policy:
     voll: float = 6000.0
     dpa_enabled: bool = True             # government tenders gas CCS and hydrogen power to its pathway (with fes_pathway)
     history_basis: str = "real"          # historical years: 2024 prices ("real") or money of the day ("nominal")
+    # Balancing Mechanism offers (docs/self_dispatch.md stage 2), the regulatory regime firms see:
+    # "best_response" (costs = config.BM_FUNDAMENTALS; each firm marks up to maximise expected profit under
+    # pay-as-bid against its outlook of imbalance prices), "observed" (GB levels, config.BM_OFFERS: a
+    # reference), "fundamentals" (the costs alone: as if offers were held to them) or "cost"
+    bm_offer_regime: str = "observed"
 
     def carbon_price(self, year: int) -> float:
         if year < 2025 or self.history_basis == "nominal":        # outturn (config.HISTORY) where there is one

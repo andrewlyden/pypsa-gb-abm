@@ -126,6 +126,28 @@ class InterconnectorTrader(AgentBase):
         pass
 
 
+class ImbalanceTrader(AgentBase):
+    """Traders without plant who take intraday positions against the imbalance they expect ("NIV chasing",
+    docs/self_dispatch.md stage 2), one agent standing for the group. Decision ``niv_policy``; its profit
+    is its position times the imbalance price less what it paid intraday, less the cost of trading."""
+
+    def __init__(self, model, decider=None):
+        super().__init__(model)
+        self.name = "imbalance_traders"
+        self.wacc, self.expectation, self.markup, self.risk_aversion = 0.08, "adaptive", 0.0, 0.0
+        self.budget, self.tech_preference, self.hurdle, self.merchant_uplift = 0.0, [], {}, 0.0
+        self.decider = decisions.make(decider or "rules")
+        self.profit_history = []
+        self.panel = {}
+
+    def niv_policy(self, year: int) -> dict:
+        obs = self.model.observation(self, "niv_policy", year=year)
+        return validate("niv_policy", self.decider.niv_policy(obs), obs)
+
+    def step(self):
+        pass
+
+
 class Supplier(AgentBase):
     """An electricity supplier with a share of GB demand (README item 59). It hedges next year's demand
     forward and contracts PPAs with new wind and solar (decision ``hedge_policy``); its reward is the
@@ -213,6 +235,9 @@ class GenCo(AgentBase):
 
     def bm_policy(self, tech: str, year: int) -> dict:
         return self._decide("bm_policy", tech=tech, year=year)
+
+    def bm_markup(self, tech: str, year: int, market: dict) -> float:
+        return self._decide("bm_markup", tech=tech, year=year, bm_market=market)
 
     def intraday_policy(self, tech: str, year: int) -> dict:
         return self._decide("intraday_policy", tech=tech, year=year)

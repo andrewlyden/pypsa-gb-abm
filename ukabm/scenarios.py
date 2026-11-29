@@ -52,6 +52,8 @@ SCENARIO_KEYS = {
     "intraday": "an intraday market between day-ahead and balancing (default true; item 58)",
     "dispatch": "self (default: firms commit on their own price forecasts and trade the residual on the exchange; docs/self_dispatch.md) | central (one auction commits on the market's own first pass)",
     "price_forecast_sd": "self-dispatch: a firm's day-ahead price forecast error, share of the median price (config.SELF_DISPATCH)",
+    "niv_traders": "self-dispatch stage 2: imbalance traders take intraday positions against the expected imbalance (default true; needs the intraday market)",
+    "niv_trader_logic": "decision maker of the imbalance traders (default rules)",
     "firm_correlation": "self-dispatch: correlation of firms' price forecast errors (config.SELF_DISPATCH; default 0)",
     "balancing": "day-ahead on forecasts, NESO balancing in real time, imbalance settlement (default true; item 58)",
     "inflexibility": "thermal minimum stable generation and start costs in the market and the evaluator (default true; item 57)",

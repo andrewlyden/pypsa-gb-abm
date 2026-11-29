@@ -59,6 +59,9 @@ METRICS = [
     ("imbalance price, mean (GBP/MWh)", "imbalance_price_mean", "sp_mean"),
     ("imbalance price p05 (GBP/MWh)", "imbalance_price_p05", "sp_p05"),
     ("imbalance price p95 (GBP/MWh)", "imbalance_price_p95", "sp_p95"),
+    # self-dispatch stage 2 (docs/self_dispatch.md): imbalance price against the market price by direction
+    ("imbalance price - day-ahead, system short (GBP/MWh; Elexon: - MID)", "imbalance_spread_short", "sp_mid_short"),
+    ("imbalance price - day-ahead, system long (GBP/MWh; Elexon: - MID)", "imbalance_spread_long", "sp_mid_long"),
 ]
 
 
@@ -85,6 +88,13 @@ def load_outturn() -> pd.DataFrame:
                                                  sp_mean=float(hh["sp"].mean()),
                                                  sp_p05=float(hh["sp"].quantile(0.05)),
                                                  sp_p95=float(hh["sp"].quantile(0.95)))
+        mid = f.with_name(f.name.replace("system_prices", "mid"))   # Elexon MID, half-hourly
+        if mid.exists():
+            m = pd.read_csv(mid)
+            d = s.merge(m[m["volume"] > 0], on=["settlementDate", "settlementPeriod"])
+            sp = d["system_price"] - d["price"]
+            rows[int(f.stem.split("_")[-1])].update(sp_mid_short=float(sp[d["niv_mwh"] > 0].mean()),
+                                                    sp_mid_long=float(sp[d["niv_mwh"] < 0].mean()))
     if rows:
         out = out.join(pd.DataFrame.from_dict(rows, orient="index"), how="left")
     val = OUTTURN.parents[1] / "profiles" / "validation.csv"

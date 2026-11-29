@@ -65,7 +65,7 @@ Set so that the 2025 operating year matches outturn, and not changed for other y
 | Availability of biomass and hydro | 0.78, 0.26 | 2025 output on the capacity in the model |
 | Efficiency of existing gas plant by age | 0.54 (new) to 0.46 (oldest) | the fleet's published mean efficiency of about 50 % (DUKES) |
 | Battery revenue outside the hourly market | two pots, £128m and £4,780 per MW of wind and solar | the 2025 revenue index for GB batteries (Modo Energy). Since README items 56 and 58 only in the scenario `ancillary: "pot"`: batteries are now paid by the reserve, response and balancing markets |
-| Error left in the forecast at intraday, as a share of the day-ahead error (`INTRADAY_ERROR_SHARE`) | 0.3 | the standard deviation of Elexon's hourly net imbalance volume in 2025 (0.60 GW); checked on 2021–2024 (0.5–0.6 GW against 0.6) |
+| Error left in the forecast at intraday, as a share of the day-ahead error (`INTRADAY_ERROR_SHARE`) | 0.31 (0.3 before self-dispatch stage 2) | the standard deviation of Elexon's hourly net imbalance volume in 2025 (0.60 GW); checked on 2021–2024 (0.5–0.6 GW against 0.6) |
 | Output of "other" plant (waste, CHP) | 0.7 GW at 0.65 | NESO's 2024 and 2025 mix |
 
 Everything else in the register is `sourced`, `measured` or `assumed`. The `assumed` ones are the
@@ -141,7 +141,13 @@ Elexon's half-hourly imbalance prices and volumes for 2021–2025 are in `data/o
 * **The intraday share of forecast error** is the one new calibrated parameter (table above).
 * **Balancing premiums are not identified.** The imbalance price tails are too narrow, and a premium of
   up to £30 on offers and bids closes only £8 of the £46 gap in the 2025 range, because the gap is the
-  day-ahead price's own tails. The premium therefore stays 0.
+  day-ahead price's own tails. The premium therefore stays 0. *Revised by self-dispatch stage 2
+  (29 Nov 2026, [self_dispatch.md](self_dispatch.md)):* the range was the wrong measure. The direction
+  spread (system price − MID: +£22 when the system is short, −£18 when long, in 2025) identifies the
+  premium directly. With cross-border flows fixed at gate closure and Balancing Mechanism offers at the
+  levels measured in GB (FTI's 1.29 x SRMC on gas offers, Elexon's battery and pumped storage levels),
+  2023–2025 match without fitting, and the imbalance price p95 is £130 against £136. Offers from
+  profit-maximising behaviour (a pay-as-bid equilibrium) are a regime under development.
 * **Reserve is sized from a source** (NESO's Dynamic Reserve Setting, the 0.997 quantile of upward
   reserve error), not fitted. The back-cast does not move with it.
 

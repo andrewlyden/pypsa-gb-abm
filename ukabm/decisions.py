@@ -26,7 +26,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .config import (DEFAULTS, CFD_FROM_AR4_OFFER, MERCHANT_RENEWABLE_OFFER, MUST_RUN_OFFER, RO_BANDS, STORAGE_TECHS,  # noqa: F401
-                     TECHS, VRE_TECHS, capex_kw, fom_kw, SELF_DISPATCH)
+                     TECHS, VRE_TECHS, capex_kw, fom_kw, SELF_DISPATCH, NIV_TRADING)
+from . import config as _config
 
 if TYPE_CHECKING:  # pragma: no cover
     from .observations import Observation, Outcome
@@ -102,6 +103,16 @@ class DecisionMaker:
         "share": 0-1}`` (README item 61)."""
         raise NotImplementedError
 
+    def bm_markup(self, obs: "Observation") -> float:
+        """The markup on the firm's ``obs.tech`` cost of flexibility in the Balancing Mechanism for ``obs.year``,
+        given its residual demand ``obs.bm_market`` (docs/self_dispatch.md, regime best_response)."""
+        raise NotImplementedError
+
+    def niv_policy(self, obs: "Observation") -> dict:
+        """An imbalance trader's strategy for ``obs.year`` (docs/self_dispatch.md stage 2):
+        ``{"response_mw_per_gbp", "cap_mw", "trading_cost"}``."""
+        raise NotImplementedError
+
     def hedge_policy(self, obs: "Observation") -> dict:
         """A supplier's hedging for ``obs.year`` + 1 (README item 59)."""
         raise NotImplementedError
@@ -147,6 +158,17 @@ class RuleBased(DecisionMaker):
         # to cover the cost of trading across the link (losses and fees, config IC_SPREAD)
         return {"threshold": obs.srmc if obs.srmc is not None else 12.0, "share": 1.0}
 
+    def bm_markup(self, obs):
+        # pay-as-bid: an accepted offer is paid as offered, so choose the markup with the most profit,
+        # sum over hours of (price - cost) x the MW NESO would accept at that price
+        from .bm_equilibrium import pay_as_bid_markup
+        b = obs.bm_market
+        return pay_as_bid_markup(b["cost"], b["prices"], b["accepted"], b["grid"])
+
+    def niv_policy(self, obs):
+        # the measured response of balancing positions to the expected imbalance price (config.NIV_TRADING)
+        return {k: float(NIV_TRADING[k]) for k in ("response_mw_per_gbp", "cap_mw", "trading_cost")}
+
     def hedge_policy(self, obs):
         # GB suppliers hedge most of next year's demand 12-18 months ahead; a modest PPA book
         return {"forward_share": 0.7, "ppa_share": 0.15, "ppa_discount": 0.10}
@@ -163,9 +185,31 @@ class RuleBased(DecisionMaker):
         return {"trade_share": 1.0, "offer_markup": m, "bid_discount": m}
 
     def bm_policy(self, obs):
-        if obs.tech in STORAGE_TECHS:          # storage: a margin over the day-ahead price for cycling
-            return {"offer_markup": 5.0, "bid_discount": 5.0}
-        return {"offer_markup": 0.0, "bid_discount": 0.0}   # cost-reflective
+        # under the published regime (Policy.bm_offer_regime): "observed", the levels observed in GB
+        # (config.BM_OFFERS: gas plant offers at SRMC x 1.29, storage around the hour's price at the 2024
+        # Elexon medians); "fundamentals", sourced technical and financial costs only (config.BM_FUNDAMENTALS);
+        # "cost", cost-reflective. Shares scale the offer (storage: the hour's price)
+        regime = getattr(obs.market.policy, "bm_offer_regime", "observed") if obs.market is not None else "observed"
+        zero = {"offer_markup": 0.0, "bid_discount": 0.0, "offer_share": 0.0, "bid_share": 0.0}
+        if regime == "cost":
+            return zero
+        if regime in ("fundamentals", "best_response"):
+            f = _config.BM_FUNDAMENTALS
+            if obs.tech in STORAGE_TECHS:
+                eta = TECHS[obs.tech].efficiency
+                pol = dict(zero, offer_share=1.0 / eta - 1.0, bid_share=1.0 - eta)
+            else:
+                pol = dict(zero, offer_markup=float(f["offer_markup"].get(obs.tech, 0.0)),
+                           bid_share=float(f["bid_share"].get(obs.tech, 0.0)))
+            # (under "best_response" these are the costs; the markup is the decision bm_markup)
+            return pol
+        o = _config.BM_OFFERS
+        if obs.tech in o["storage"]:
+            up, down = o["storage"][obs.tech]
+            return dict(zero, offer_markup=up, bid_discount=down)
+        # gas bids were not measured (FTI measured accepted offers): part-load efficiency, as in "fundamentals"
+        return dict(zero, offer_share=float(o["offer_share"].get(obs.tech, 0.0)),
+                    bid_share=float(_config.BM_FUNDAMENTALS["bid_share"].get(obs.tech, 0.0)))
 
     def exchange_policy(self, obs):
         # trade away from the position only when the price covers the cost of crossing the spread and the

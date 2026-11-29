@@ -99,9 +99,126 @@ Central clearing / self-dispatch (/ self-dispatch with firm errors correlated 0.
 * **Exchange volume:** 47–66 TWh of thermal output is traded away from firms' own positions, against
   GB day-ahead exchange volume of about 170 TWh. The model's figure is only the thermal residual.
 
-### Gap
+### Gap (2025–2054, PV £bn; code at 6039060, results in `results/sd_gap_*.csv`)
 
-*To be filled in from the gap batch.*
+| run | optimal | agents | gap | investment | operation | gap % |
+|---|---|---|---|---|---|---|
+| **baseline, self-dispatch (seeds 1–3; median seed, [range])** | **422** | **531** | **108.9 [104.8–114.3]** | **71.0** | **37.9** | **25.8** |
+| seed 1, self-dispatch | 429 | 533 | 104.8 | 65.5 | 39.3 | 24.4 |
+| seed 1, central clearing (`dispatch: "central"`) | 429 | 531 | 101.7 | 65.5 | 36.2 | 23.7 |
+| seed 1, firm errors correlated 0.5 | 429 | 534 | 105.3 | 65.6 | 39.7 | 24.6 |
+
+* **Self-dispatch adds £3.1bn PV, all in operation** (seed 1, against central clearing); investment
+  does not move. That is about 0.6 % of the agents' realised system cost, less than the 2–2.6 % of the
+  back-cast years, because thermal commitment matters less as the fleet decarbonises.
+* **Correlated forecast errors** add £0.5bn.
+* **Central clearing reproduces the re-calibration's seed 1 exactly** (£101.7bn).
+
+## Stage 2: imbalance traders and Balancing Mechanism offers
+
+### What the first version showed
+
+Imbalance traders ("NIV chasing") were added as one agent group: they see the published imbalance
+price of the hour before, expect its spread over the day-ahead price to persist, and buy (or sell) in
+the intraday market against the imbalance they expect. They barely traded: an average position of
+23 MW, at a small loss, with no effect on the imbalance. The reason was in the model's balancing, not
+in the traders. **The model's imbalance price did not depend on the direction of the imbalance**
+(correlation −0.03): with every offer and bid cost-reflective, the merit order is flat around the
+day-ahead price. GB's is not:
+
+| system price − MID (£/MWh; Elexon system prices and MID, half-hourly) | 2021 | 2022 | 2023 | 2024 | 2025 |
+|---|---|---|---|---|---|
+| when the system is short | +35 | +54 | +34 | +20 | +22 |
+| when the system is long | −42 | −56 | −29 | −18 | −18 |
+| difference | 76 | 109 | 63 | 38 | 40 |
+| model before stage 2 (2025 only) | | | | | −3 |
+
+The re-calibration of 29 Nov had judged balancing premiums "not identified" from the width of the
+imbalance price range. The direction spread identifies them directly.
+
+### What was changed
+
+1. **Cross-border flows are fixed at gate closure.** In real time the coupled links (Norway, Ireland)
+   no longer re-trade at their day-ahead offers. NESO can change any link's flow only by a trade with
+   the neighbouring operator, at the neighbour's price ± £35. NESO's GTMA trades at the
+   interconnector landing boundaries bought at MID + 35 (Apr 2023 – Dec 2024); the assumption was £20.
+2. **Balancing Mechanism offers by regime** (`Policy.bm_offer_regime`, the regulatory regime firms see;
+   decision `bm_policy`, and `bm_markup` under `best_response`):
+
+   | regime | gas plant | storage | status |
+   |---|---|---|---|
+   | `observed` (**default**) | offers at SRMC x 1.29 (FTI for Ofgem 2023: accepted offers weighted by volume); bids at SRMC x 0.85 (part-load efficiency: bids were not measured) | offers MID + £28 / bids MID − £44 (battery), + £50 / − £79 (pumped storage): Elexon 2024 bid-offer data | measured levels, not fitted |
+   | `fundamentals` | offers at SRMC + £0.5 (load-following wear, Kumar et al. 2012); bids at SRMC x 0.85 (CCGT 58.5 % efficient at full load, 51 % at half load: JRC/IEA-ETSAP) | offers at water value / √η, bids at water value x √η; water value from a daily state-of-charge LP on the day-ahead prices | costs only |
+   | `best_response` | fundamentals + each firm's markup | fundamentals + each owner's markup | **pay-as-bid equilibrium** (below) |
+   | `cost` | cost-reflective | around the day's value of energy | reference |
+
+   Reserve adds no opportunity cost in any regime. Headroom held for response is withheld from the
+   Balancing Mechanism, which the model already does (NESO's response stacking guidance, Nov 2025), and
+   Balancing Reserve keeps its payment when used.
+3. **The intraday share of forecast error re-set** with the traders in place, on 2025 Elexon net
+   imbalance volume (sd 0.60 GW): 0.3 → **0.31**.
+4. **Imbalance traders** (`ImbalanceTrader`, decision `niv_policy`; scenario `niv_traders`, default on):
+   - position = 2.5 MW per £/MWh of expected spread above the £0.25 trading cost, capped at 2 GW
+     (`config.NIV_TRADING`);
+   - the response is Eicke, Ruhnau and Hirth's 2.2 MW per €1/MWh, from German balancing; the cap is
+     NESO's "up to 2 GW";
+   - positions are set from the market without their own trades, then the intraday and real-time
+     stages are run again with them.
+
+### The pay-as-bid equilibrium (`ukabm/bm_equilibrium.py`)
+
+The Balancing Mechanism pays as bid, so a profit-maximising unit offers above its cost of flexibility by
+as much as competition for acceptance allows. In regime `best_response`:
+* **Strategic groups:** each firm's gas technologies, and each owner's share of a storage fleet.
+* **Residual demand:** what NESO would accept from a group at each candidate price, given its
+  competitors' current offers in price order and the hour's imbalance.
+* **Decision:** the group's decision maker (`bm_markup`; rule: the markup with the largest
+  Σ (price − cost) × accepted MW) chooses one markup on offers and one on bids for the year.
+* **Iteration:** all groups respond at once and move half-way, until markups stop moving.
+
+What it shows, against the measured levels (2025):
+
+| | short (outturn +22) | long (outturn −18) | imbalance price p95 (outturn 136) | CCGT markup offer / bid | battery markup offer / bid |
+|---|---|---|---|---|---|
+| cost-reflective, flows fixed at gate closure | +5 | −3 | 109 | – | – |
+| fundamentals (with water value) | +4 | −9 | 102 | – | – |
+| **pay-as-bid equilibrium, full information** | **+8** | **−14** | 107 | 0.04 / 0.07 | +£4 / −£8 |
+| price-taking best response (each unit ignores its own effect and rivals' reactions) | +27 | −35 | 136 | 0.37 / 0.45 | +£24 / −£22 |
+| measured levels (`observed`) | +26 | −20 | 130 | 0.29 measured | MID +28 / −44 measured |
+
+* **Profit maximisation can produce the measured markup.** A price-taking gas plant facing the model's
+  own imbalance prices chooses +37 % against the measured +29 %, with nothing fitted.
+* **Whether it survives depends on what firms know about each other.** With full knowledge of rivals'
+  offers and of the hour's imbalance, twelve firms undercut each other almost to cost (+4 %; the same in
+  2022 and 2024). The measured +29 % says real firms behave much closer to price-takers.
+* **The missing ingredient is information.** Offers are submitted before gate closure, without
+  knowing the imbalance or rivals' exact offers, and as stepped curves: the setting of supply-function
+  equilibrium under uncertainty (Klemperer and Meyer 1989; Green and Newbery 1992 for the England
+  and Wales pool), where markups lie between the two extremes. The model's hourly, copper-plate
+  Balancing Mechanism also has more units able to answer each action than notice times, ramping,
+  half-hour dynamics and local constraints allow (README item 60, Phase A).
+* **The default stays `observed`** until the behavioural regime reproduces the measured levels. The
+  information step is next.
+
+### Results with the default (`observed`; back-cast, seed 42, without the network stage; model / outturn)
+
+| | 2021 | 2022 | 2023 | 2024 | 2025 |
+|---|---|---|---|---|---|
+| short − long spread (£/MWh) | 37 / 76 | 41 / 109 | 48 / 63 | 43 / 38 | 46 / 40 |
+| short side / long side (£/MWh) | +15 −22 / +35 −42 | +22 −19 / +54 −56 | +29 −19 / +34 −29 | +24 −19 / +20 −18 | +26 −20 / +22 −18 |
+| imbalance price p95 (£/MWh, hourly) | 134 / 257 | 260 / 428 | 144 / 190 | 117 / 123 | 130 / 136 |
+| imbalance volume sd (GW) | 0.48 / 0.6 | 0.50 / 0.6 | 0.55 / 0.6 | 0.58 / 0.6 | 0.59 / 0.6 (set to 0.60 with an earlier version of the offers) |
+| imbalance volume cut by traders (Cary and Morstyn: 16–20 %) | 7 % | 8 % | 8 % | 7 % | 7 % |
+
+* **2023–2025 match without fitting.** The crisis years 2021–2022 are too low: the measured storage
+  margins are fixed £ amounts from 2024, and a behavioural markup would scale with prices.
+* **The imbalance price tails are much closer:** p95 £130 against £136 in 2025 (was £103). The low
+  tail (p05 £7 against −£3) is still too high: the model has few negative imbalance prices.
+* **The traders cut the imbalance by 7–8 %, against 16–20 % measured,** with positions of about
+  50 MW against Cary and Morstyn's 250–400 MW. The response is a German estimate; GB traders respond
+  more. This is reported as a miss, not fitted: volumes are checks.
+* **The system cost moves by less than 0.2 %.** Balancing payments are mostly transfers between NESO
+  and the units it calls on; they matter for bills, BSUoS and battery revenue.
 
 ## Sources
 
@@ -118,5 +235,16 @@ Central clearing / self-dispatch (/ self-dispatch with firm errors correlated 0.
 * CMA (2016), Energy market investigation, final report.
 * Cary and Morstyn (2026), arXiv 2610.28075.
 * Eicke, Ruhnau and Hirth (2021), Energy Economics 102.
+* FTI Consulting for Ofgem (2023), App. A1 (accepted gas offers against SRMC); NESO GTMA trades
+  (Apr 2023 – Dec 2024); Elexon 2024 bid-offer data (battery and pumped storage); via PyPSA-GB's
+  sourced config (`config/defaults/source/CP30.yaml`, `config/defaults/base/market/balancing.yaml`).
+* JRC (2012), EUR 25406, p.19 (CCGT part-load efficiency, citing IEA-ETSAP 2010); GE GER-3567H (OCGT).
+* Kumar et al. (2012), Power Plant Cycling Costs, NREL/SR-5500-55433, Table 1-1.
+* NESO (Nov 2025), frequency response stacking guidance; NESO Balancing Reserve guidance.
+* Ofgem (2024), TCLC guidance decision; Ofgem (Nov 2025), response to balancing costs in winter 2024–25
+  (Inflexible Offers Licence Condition).
+* Klemperer and Meyer (1989), Econometrica 57; Green and Newbery (1992), Journal of Political Economy 100.
+* Elexon Insights API: system prices and net imbalance volume (`data/outturn/system_prices_<year>.csv`),
+  Market Index Data (`data/outturn/mid_<year>.csv`), 2021–2025.
 * GB day-ahead price forecasting: Frontiers in Energy Research (2025) 10.3389/fenrg.2025.1477248;
   arXiv 2611.03661.
