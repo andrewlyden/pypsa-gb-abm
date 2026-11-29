@@ -2272,8 +2272,17 @@ class GBMarketModel(ModelBase):
         return inj
 
     def network_sample(self, y):
-        """Representative hours for the network stage: stratified by GB wind CF (constraint costs
-        are driven by wind), equal hours per stratum, with weights = stratum size / sampled hours."""
+        """Hours for the network stage. Default ("year"): every hour, solved week by week. "weeks": one week
+        a month, each hour weighted to the year (in 2025 it gave GBP 0.8bn against 1.07bn for the full
+        year: twelve weeks miss the windy spells). "stratified": hours stratified by GB wind CF (constraint costs are driven by wind),
+        equal hours per stratum, with weights = stratum size / sampled hours."""
+        if self.scenario.get("network_sample", "year") == "year":
+            return np.arange(self.H), np.ones(self.H)
+        if self.scenario.get("network_sample", "year") == "weeks":
+            starts = [int(d) * 24 for d in np.linspace(0, self.H // 24 - 7, 12)]
+            hours = np.concatenate([np.arange(s, s + 168) for s in starts])
+            hours = hours[hours < self.H]
+            return hours, np.full(len(hours), self.H / len(hours))
         rng = np.random.default_rng(y)
         w = self.prof.wind_cf.values
         edges = np.quantile(w, np.linspace(0, 1, NET_STRATA + 1))
@@ -2306,10 +2315,50 @@ class GBMarketModel(ModelBase):
                 if p.scheme(year) == "ro":
                     bids[:, j] = -self.policy.ro_value * RO_BANDS.get(p.tech, 1.0)
                 elif p.scheme(year) == "cfd":
-                    bids[:, j] = -(p.strike - price)     # > 0 above the strike: turn-down saves the payback
+                    if self.scenario.get("cfd_bm_bid", "strike") == "strike":
+                        # PyPSA-GB's convention (scripts/market/cfd_bm_bids.foregone_rate, bid basis
+                        # "strike"): a CfD unit bids its whole strike while the contract pays (2024 BM
+                        # acceptances on CfD wind averaged GBP 64.6/MWh, near strike); nothing in hours
+                        # the contract does not pay (price below zero, unless paid at negative prices)
+                        pays = (np.asarray(price) >= 0) | bool(getattr(p, "cfd_paid_negative", False))
+                        bids[:, j] = np.where(pays, -p.strike, 0.0)
+                    else:
+                        bids[:, j] = -(p.strike - price)  # > 0 above the strike: turn-down saves the payback
             else:
                 bids[:, j] = self.plant_srmc(p, year)
         return bids
+
+    def network_boundaries(self, y, links, hours):
+        """The boundary model (docs/network_study.md): every link at a capacity that never binds, and the
+        stage's ETYS boundaries (ukabm.boundaries.STAGE_BOUNDARIES, mapped to the zones by geometry)
+        limited to NESO's day-ahead limit of the matching constraint group when the year is a historical
+        one run on its own data, otherwise to the ETYS 2025 capability of the year and FES pathway x the
+        monthly availability (Scottish or English and Welsh profile; Scottish outage derate of the year).
+        Returns (links, link availability, [(boundary, export zones, limit per hour)])."""
+        from .boundaries import STAGE_BOUNDARIES, SCOTTISH, PATHWAY_CODE, capability, cuts, neso_limit
+        from .data.pypsagb import AVAIL_SCOT, AVAIL_EW, SCOT_OUTAGE_DERATE
+        cmap = cuts(self.data.buses, links, self.data.zone_demand_share)
+        lk = links.copy()
+        lk["p_nom"] = np.where(lk["p_nom"] > 0, 1e5, 0.0)
+        lpu = pd.DataFrame({n_: np.ones(len(hours)) for n_ in lk["name"]})
+        py = self.data.profile_year
+        times = pd.Timestamp(f"{py}-01-01") + pd.to_timedelta(np.asarray(hours), unit="h")
+        month = times.month.values - 1
+        history = self.policy.history_basis == "nominal" and y == py
+        pathway = PATHWAY_CODE.get(str(self.scenario.get("fes_pathway", "Holistic Transition")), "HT")
+        out = []
+        for b, group in STAGE_BOUNDARIES.items():
+            if b not in cmap:
+                continue
+            lim = neso_limit(group, times) if (history and group) else None
+            if lim is None:
+                cap = capability(b, y, pathway)
+                if cap is None:
+                    continue
+                prof = np.asarray(AVAIL_SCOT if b in SCOTTISH else AVAIL_EW)[month]
+                lim = cap * prof * (SCOT_OUTAGE_DERATE.get(y, 1.0) if b in SCOTTISH else 1.0)
+            out.append((b, cmap[b]["export"], np.asarray(lim, dtype=float)))
+        return lk, lpu, out
 
     def network_stage(self, y, plants, res):
         """BM-style zonal redispatch on representative hours. Returns annualised constraint cost,
@@ -2328,9 +2377,22 @@ class GBMarketModel(ModelBase):
         # add payback: their offer is raised to the bid (price - strike).
         offers = np.maximum(offers, bids)
         links = self.data.links_for_year(y)
-        try:
-            out = netmod.redispatch(self.data, plants, blocks, (res["demand"] - res["export"])[hours], sched, avail,
-                                    offers, bids, links, self.data.link_availability(y, links, hours), injection=inj)
+        lpu = self.data.link_availability(y, links, hours)
+        bnds = None
+        if self.scenario.get("network_model", "boundaries") == "boundaries":
+            links, lpu, bnds = self.network_boundaries(y, links, hours)
+        dem = (res["demand"] - res["export"])[hours]
+        try:   # solved week by week (168 hours) so each LP stays small
+            parts = []
+            for k in range(0, len(hours), 168):
+                sl = slice(k, k + 168)
+                b_k = [(n_, side, lim[sl]) for n_, side, lim in bnds] if bnds else None
+                parts.append(netmod.redispatch(self.data, plants, blocks, dem[sl], sched[sl], avail[sl], offers[sl],
+                                               bids[sl], links, lpu.iloc[sl].reset_index(drop=True),
+                                               injection=inj.iloc[sl].reset_index(drop=True), boundaries=b_k))
+            out = {key: np.concatenate([p_[key] for p_ in parts]) for key in ("cost_h", "up", "down", "shed")}
+            out["zonal_price"] = pd.concat([p_["zonal_price"] for p_ in parts], ignore_index=True)
+            out["flows"] = pd.concat([p_["flows"] for p_ in parts], ignore_index=True)
         except Exception as e:  # keep the annual loop robust
             log.warning("network stage failed: %s", e)
             return {}

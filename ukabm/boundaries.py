@@ -103,3 +103,41 @@ def cuts(buses: pd.DataFrame, links: pd.DataFrame, demand_share: pd.Series) -> d
         export = sorted(set(zones) - main)
         out[name] = {"links": sorted(cross), "export": export}
     return out
+
+
+# The network stage's boundaries (docs/network_study.md: these four capture 94-97 % of all mapped ETYS
+# boundaries in 2030-2040, and the Scottish three ~90 % of 2025), with the NESO day-ahead constraint
+# group whose half-hourly limit stands for each in historical years (B4: SSEN_S, the tighter of the
+# two groups on that cut; B9 has no NESO group: ETYS capability).
+STAGE_BOUNDARIES = {"B2": "NKILGRMO", "B4": "SSEN_S", "B6": "SCOTEX", "B9": None}
+SCOTTISH = {"B0", "B1", "B1a", "B2", "B2a", "B3b", "B4", "B5", "B6"}
+PATHWAY_CODE = {"Holistic Transition": "HT", "Electric Engagement": "EE", "Hydrogen Evolution": "HE"}
+NESO_LIMITS = Path(__file__).resolve().parents[1] / "data" / "outturn" / "neso_da_constraint_limits.csv"
+
+
+@lru_cache(maxsize=1)
+def _neso_limits() -> pd.DataFrame:
+    return pd.read_csv(NESO_LIMITS, parse_dates=["hour"], index_col="hour")
+
+
+def neso_limit(group: str, times) -> np.ndarray | None:
+    """NESO's day-ahead limit (MW) of *group* at the given hourly timestamps; None if the data do not
+    cover them (missing hours are filled from the group's median)."""
+    col = f"{group}_limit"
+    d = _neso_limits()
+    if col not in d.columns:
+        return None
+    s = d[col].astype(float).reindex(pd.DatetimeIndex(times))
+    if s.notna().mean() < 0.5:
+        return None
+    return s.fillna(float(d[col].median())).values
+
+
+def pypsa_gb(module: str):
+    """Import a PyPSA-GB module (e.g. "scripts.market.cfd_bm_bids") from the clone at pypsa_gb_root()."""
+    import importlib
+    import sys
+    r = str(pypsa_gb_root())
+    if r not in sys.path:
+        sys.path.append(r)
+    return importlib.import_module(module)
