@@ -625,10 +625,11 @@ class Policy:
     dpa_enabled: bool = True             # government tenders gas CCS and hydrogen power to its pathway (with fes_pathway)
     history_basis: str = "real"          # historical years: 2024 prices ("real") or money of the day ("nominal")
     # Balancing Mechanism offers (docs/self_dispatch.md stage 2), the regulatory regime firms see:
-    # "best_response" (costs = config.BM_FUNDAMENTALS; each firm marks up to maximise expected profit under
-    # pay-as-bid against its outlook of imbalance prices), "observed" (GB levels, config.BM_OFFERS: a
-    # reference), "fundamentals" (the costs alone: as if offers were held to them) or "cost"
-    bm_offer_regime: str = "observed"
+    # "best_response" (default since 29 Nov 2026: costs = config.BM_FUNDAMENTALS; each firm marks up to maximise
+    # expected profit under pay-as-bid against its outlook of imbalance prices), "observed" (GB levels,
+    # config.BM_OFFERS: a reference, the earlier default), "fundamentals" (the costs alone: as if offers were held
+    # to them) or "cost"
+    bm_offer_regime: str = "best_response"
     # Ofgem's Transmission Constraint Licence Condition (standard licence condition 20A, since 2012; guidance
     # decision June 2024): a generator's bids in constraint periods must not be excessive against its cost of
     # being turned down (lost support, less fuel saved). Since 2024 it covers bids only. True: constraint-period

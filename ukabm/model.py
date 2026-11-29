@@ -1428,6 +1428,28 @@ class GBMarketModel(ModelBase):
                 bids.append(Block(len(bids), p_imp, imp_now))
                 b_ref.append(("ic", ji))
                 continue
+            if policy_kind == "intraday_policy" and self.scenario.get("ic_intraday", "traders") == "traders":
+                # intraday (scenario ic_intraday "traders", default): North Sea Link has no intraday allocation (its
+                # access rules: implicit day-ahead only); on the explicitly allocated continental links (IFA, IFA2,
+                # ElecLink, Nemo, BritNed, Viking) capacity holders re-trade the capacity left after their day-ahead
+                # nominations in JAO's intraday allocation, at the neighbour's price +/- the same nomination cost as
+                # day-ahead (IC_NOMINATION_COST). The earlier rule ("bm_premium") offered them at NESO's
+                # cross-border balancing premium (BM_INTERCONNECTOR_PREMIUM) in the intraday auction too
+                if name in IMPLICIT_IC_MARKETS:
+                    continue
+                imp, exp = allb[ji], allb[jx]
+                if imp.value is not None:
+                    cap = IC_AVAILABILITY * caps.get(name, 0.0) * self.scenario.get("ic_growth", 1.0) ** max(year - 2025, 0)
+                    f_imp = np.broadcast_to(np.asarray(imp.avail, dtype=float), (H,))
+                    f_exp = np.broadcast_to(np.asarray(exp.avail, dtype=float), (H,))
+                    v_imp = np.broadcast_to(np.asarray(imp.value, dtype=float), (H,))
+                    v_exp = np.broadcast_to(np.asarray(exp.value, dtype=float), (H,))
+                    fp = v_imp - IC_SPREAD                          # the neighbour's price
+                    offers.append(Block(len(offers), fp + IC_NOMINATION_COST, np.clip(cap - f_imp + f_exp, 0.0, None)))
+                    o_ref.append(("xtrade", v_imp))
+                    bids.append(Block(len(bids), fp - IC_NOMINATION_COST, np.clip(cap - f_exp + f_imp, 0.0, None)))
+                    b_ref.append(("xtrade", v_exp))
+                    continue
             if name not in IMPLICIT_IC_MARKETS or policy_kind == "bm_policy":
                 # explicitly allocated links, and in real time every link (cross-border flows are fixed at gate
                 # closure; docs/self_dispatch.md): the flows stand; NESO may trade across them (SO-to-SO),
@@ -2593,6 +2615,7 @@ class GBMarketModel(ModelBase):
             rec["imbalance_sd_gw"] = float(np.std(bal["imbalance"])) / 1e3
             # mean net imbalance (MW, + short, as Elexon's net imbalance volume) and suppliers' long bias (stage 3)
             rec["imbalance_mean_mw"] = float(np.mean(bal["imbalance"]))
+            rec["imbalance_long_share"] = float(np.mean(np.asarray(bal["imbalance"]) < 0))
             rec["supplier_long_mw"] = float(res.get("supplier_long_mw", 0.0))
             rec["imbalance_price_mean"] = float(np.mean(ip))
             rec["imbalance_price_p95"] = float(np.percentile(ip, 95))
@@ -2970,7 +2993,7 @@ class GBMarketModel(ModelBase):
             links, lpu, bnds = self.network_boundaries(y, links, hours)
             zmap = self._zone_map
         dem = (res["demand"] - res["export"])[hours]
-        mode = self.scenario.get("constraint_offers", "cost")
+        mode = self.scenario.get("constraint_offers", "equilibrium")
         if mode == "observed":     # gas offers at the uplift measured on accepted BM offers (config.BM_OFFERS)
             for j, b in enumerate(blocks):
                 s = BM_OFFERS["offer_share"].get(self._tech_of.get(b.key, ""), 0.0)

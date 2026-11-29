@@ -6,6 +6,27 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Short-run markets on fundamentals and like-for-like outturn (29-30 Nov 2026)
+
+* **Defaults now from fundamentals and behaviour:** Balancing Mechanism offers `best_response` (pay-as-bid
+  equilibrium on sourced costs; `observed` kept), constraint offers `equilibrium` (`cost` kept).
+* **Like-for-like outturn:**
+  * Elexon's MID is near-delivery intraday trading, not a day-ahead price (MIDS: day-ahead auction weighted 0).
+  * The day-ahead comparator is LCCC's IMRP (EPEX and N2EX day-ahead auctions; `data/outturn/imrp_hourly.csv`).
+  * The intraday price is compared with MID, and imbalance - intraday with system price - MID.
+* **Intraday:**
+  * explicit continental links re-trade intraday at the neighbour's price +/- GBP 2 (`ic_intraday`);
+  * North Sea Link is fixed;
+  * storage values energy at its water value (`intraday_storage_value`).
+* **Back-cast years:** the daily gas price (ONS System Average Price; `gas_shape`).
+* **Closure:** a forward-looking agent decision (`DecisionMaker.closure`); the earlier rule closed 21.9 GW of
+  CCGT in one year in the competitive benchmark.
+* **Scorecards:**
+  * `scripts/short_run_scorecard.py`: price, volume and cost by market against outturn, using NESO balancing
+    costs and volumes by category;
+  * `scripts/future_scorecard.py`: 2030-2050 against published projections and consistency checks;
+  * forward market against LCCC's BMRP.
+
 ### Gap hunt against 2021-2025 outturn (29 Nov 2026; branch `roadmap/constraint-volume`)
 
 Each change has a source or a data check; see [docs/evidence.md](docs/evidence.md).

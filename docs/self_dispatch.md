@@ -197,10 +197,15 @@ What it shows, against the measured levels (2025):
   and Wales pool), where markups lie between the two extremes. The model's hourly, copper-plate
   Balancing Mechanism also has more units able to answer each action than notice times, ramping,
   half-hour dynamics and local constraints allow (README item 60, Phase A).
-* **The default stays `observed`** until the behavioural regime reproduces the measured levels. The
-  information step is next.
+* **Since 29 Nov 2026 the default is `best_response`** (and `constraint_offers` "equilibrium" in the network
+  stage): offers come from sourced costs and each firm's profit-maximising markup, not from a measured
+  level, so they carry over to future years and price shocks. `observed` stays as a reference. Against
+  like-for-like outturn (imbalance price - intraday price against Elexon's system price - MID, hourly,
+  2025): `best_response` +4 short and -16 long, `observed` +29 and -25, outturn +17 and -13. The short side
+  is the open gap: which actions set the system price when GB is short is being measured from Elexon's
+  system-price stacks (docs/evidence.md, section 11), to find the fundamental the model is missing.
 
-### Results with the default (`observed`; back-cast, seed 42, without the network stage; model / outturn)
+### Results with the earlier default (`observed`; back-cast, seed 42, without the network stage; model / outturn)
 
 | | 2021 | 2022 | 2023 | 2024 | 2025 |
 |---|---|---|---|---|---|
