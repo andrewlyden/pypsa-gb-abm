@@ -32,7 +32,8 @@ Rules (all in this file, none hand-tuned to model output):
   biomass stations of 100 MW or more -> biomass (the transmission-metered conversions; smaller
   bioenergy is embedded and netted off demand); hydro -> hydro; pumped hydro -> pumped_hydro; wind and
   solar as listed. Nuclear is set by ukabm.model.NUCLEAR_UNITS. Northern Ireland is excluded.
-* zone: the PyPSA-GB zone whose bus is nearest to the station's coordinates.
+* zone: the PyPSA-GB zone whose bus is nearest to the station's coordinates. Onshore wind and solar: the zone shares
+  of all operational GB sites in REPD (data/external/repd_zone_mw.csv, scripts/build_repd_zones.py), when present.
 * vintage: thermal plant and hydro: the year commissioned, in 5-year bands; offshore wind: the year
   commissioned of each station. Onshore wind and solar: the yearly additions to GB capacity 2012-2025,
   in 4-year bands, with the 2011 stock placed at FIRST_VINTAGE. A band is represented by its
@@ -111,6 +112,7 @@ VRE = ("wind_onshore", "solar")          # vintages from GB yearly additions, zo
 STATION_TECHS = ("wind_offshore",)       # wind and solar built station by station (the list is complete)
 FIRST_VINTAGE = {"wind_onshore": 2006, "solar": 2011}   # year standing for the 2011 stock
 MIN_ZONE_SHARE = 0.03      # wind and solar: zones with less than this share of the listed capacity are dropped
+MIN_ZONE_SHARE_REPD = 0.005   # the same for REPD's zone shares (all sites of 150 kW and more)
 OWNERS = OUT / "owners.csv"
 FRINGE = "Independents"
 MIN_OWNER_SHARE = 0.05     # wind and solar: a firm with less than this share of a zone is merged into the fringe
@@ -484,9 +486,17 @@ def build(fleet_year: int = 2025, lccc: Path | str | None = None):
     # onshore wind and solar: national vintages, zones from the station list; CfD stations and units
     # in their own zone (or the technology's zones) and out of the yearly additions of their year
     zs_of = {}
+    repd = ROOT / "data" / "external" / "repd_zone_mw.csv"
     for tech in VRE:
-        zs = st[st.tech == tech].groupby("zone").mw.sum()
-        zs = zs[zs / zs.sum() >= MIN_ZONE_SHARE]
+        if repd.exists():
+            # all operational GB sites of 150 kW and more (REPD; scripts/build_repd_zones.py): the station list
+            # covers major producers only, which put 12.5 GW of onshore wind in the Scottish zones against REPD's 9.5
+            r = pd.read_csv(repd)
+            zs = r[r.tech == tech].set_index("zone").mw
+            zs = zs[zs / zs.sum() >= MIN_ZONE_SHARE_REPD]
+        else:
+            zs = st[st.tech == tech].groupby("zone").mw.sum()
+            zs = zs[zs / zs.sum() >= MIN_ZONE_SHARE]
         zs_of[tech] = zs / zs.sum()
     cfd_vre = ([{**r, "zshare": pd.Series({r["zone"]: 1.0})} for r in held if r["tech"] in VRE]
                + [{**r, "zshare": zs_of[r["tech"]]} for r in unlisted])
@@ -547,11 +557,23 @@ def build(fleet_year: int = 2025, lccc: Path | str | None = None):
                          support_end=int(round((g.support_end * g.mw).sum() / mw)) if support != "merchant" else 0,
                          cfd_start=int(start)))
     years = sorted(BATTERY_MW)
+    # batteries' zones: the shares of operational GB battery sites in REPD (data/external/repd_zone_mw.csv), when
+    # present; else no zone (the model then uses its main demand zones)
+    repd = ROOT / "data" / "external" / "repd_zone_mw.csv"
+    bz = {"": 1.0}
+    if repd.exists():
+        r = pd.read_csv(repd)
+        zs = r[r.tech == "battery"].set_index("zone").mw
+        zs = zs[zs / zs.sum() >= MIN_ZONE_SHARE_REPD]
+        if len(zs):
+            bz = (zs / zs.sum()).to_dict()
     for y0, y1 in zip(years[:-1], years[1:]):
         if y1 <= fleet_year and BATTERY_MW[y1] > BATTERY_MW[y0]:
             for owner, s in BATTERY_OWNERS.items():
-                rows.append(dict(tech="battery", zone="", owner=owner, online=y1, mw=(BATTERY_MW[y1] - BATTERY_MW[y0]) * s,
-                                 support="merchant", paid_negative=0, strike_2012=0.0, support_end=0, cfd_start=0))
+                for zone, zsh in bz.items():
+                    rows.append(dict(tech="battery", zone=zone, owner=owner, online=y1,
+                                     mw=(BATTERY_MW[y1] - BATTERY_MW[y0]) * s * zsh,
+                                     support="merchant", paid_negative=0, strike_2012=0.0, support_end=0, cfd_start=0))
     fleet = pd.DataFrame(rows)
     fleet = fleet[fleet.mw >= 0.05].copy()          # slivers of a small CfD unit split over zones and firms
     fleet["share"] = fleet.mw / fleet.groupby("tech").mw.transform("sum")
