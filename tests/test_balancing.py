@@ -98,6 +98,23 @@ def test_explicit_links_follow_trader_nominations(year2025):
             assert np.allclose(res["disp"][:, k[-1 - i]], nom[name][0])
 
 
+def test_capacity_holders_nominate_partial_flows():
+    """With several capacity holders on an explicit link (scenario ic_dispersion "holders"), the nominated flow is
+    partial in many hours, as on the real GB links (Elexon FUELHH 2025: BE, NL, DK at 10-90 % of capacity in 30-60 %
+    of hours); one holder with the common forecast nominates the full capacity or nothing in most hours."""
+    def partial_share(sc):
+        m = GBMarketModel(sc, end=2025, network_every=0)
+        res = m.run_market(2025, m.active(2025), record=False)
+        caps = m.data.interconnector_mw_by_market(2025)
+        out = []
+        for name, (f_imp, f_exp) in res["ic_nominations"].items():
+            u = np.abs(f_imp - f_exp) / caps[name]
+            out.append(((u > 0.1) & (u < 0.85)).mean())
+        return float(np.mean(out))
+    many, one = partial_share({}), partial_share({"ic_dispersion": "off"})
+    assert many > 0.25 and many > 2 * one
+
+
 class Timid(decisions.ExpectationBids):
     """An interconnector trader that only trades very large forecast spreads."""
     name = "timid"
@@ -171,3 +188,18 @@ def test_intraday_trading_shrinks_what_neso_balances(year2025):
     r2 = m.run_market(2025, m.active(2025))
     sd = lambda r: float(np.std(r["balancing"]["imbalance"]))
     assert sd(res) < sd(r2)                          # firms' intraday trades leave NESO less to do
+
+
+def test_ramp_limited_paths_meet_the_link_limits():
+    """Interconnector ramp limits (config.IC_RAMP_MW_PER_H; NSL access rules Rule 3.6; the Irish links' 5 MW/min each
+    within the all-island limit): the limited path changes by at most the limit and leaves a feasible path unchanged."""
+    from ukabm.model import ic_ramp_limit, ramp_limited
+    rng = np.random.default_rng(0)
+    x = rng.choice([-1260.0, 0.0, 1260.0], 500)
+    y = ramp_limited(x, 450.0)
+    assert np.abs(np.diff(y)).max() <= 450.0 + 1e-9
+    smooth = np.cumsum(rng.uniform(-100, 100, 200))
+    assert np.allclose(ramp_limited(smooth, 450.0), smooth)
+    assert ic_ramp_limit("NO2", 2025) == 450.0 and ic_ramp_limit("NO2", 2027) == 500.0
+    assert ic_ramp_limit("SEM", 2023) == 600.0 and ic_ramp_limit("SEM", 2025) == 900.0
+    assert ic_ramp_limit("FR", 2025) is None

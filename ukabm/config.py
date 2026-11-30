@@ -330,6 +330,57 @@ REGO_PRICE = {2021: 0.5, 2022: 1.0, 2023: 12.0, 2024: 8.0, 2025: 1.0}
 # IC_SPREAD (GBP 12) until 29 Nov 2026. Check: flows against the price difference 9-14 % of hours after
 # decoupling (Guo and Newbery, EPRG 2102).
 IC_NOMINATION_COST = 2.0
+# Capacity holders on an explicitly allocated link (scenario ic_dispersion). A holder buys capacity and commits its
+# GB leg before either day-ahead price is known (JAO daily auctions 09:00-10:00 CET; EPEX GB 09:20, N2EX 09:50 UK;
+# SDAC 12:00 CET; nomination after both; Nemo Link access rules v4, Frontier/LCP 2021), so each nominates on its own
+# forecast. Their views of the neighbour's price spread around the common forecast with standard deviation:
+# * day_ahead_sd_share 0.17 of the neighbour's mean price: the error of the best GB-FR spread forecast at that horizon,
+#   MAE EUR 5.49 on a 2019 FR mean of EUR 39.5, x 1.25 (normal sd/MAE) (Guo and Newbery 2021, Energy Policy 158,
+#   112569, Table 1). ASSUMPTION (inference): holders' views differ by about as much as a good forecast misses; Q2
+#   2021 gives 0.29 (Table 5, MAE EUR 14.72), a sensitivity;
+# * intraday_sd_share 0.22: the neighbour's intraday price around its day-ahead price, RMSE EUR 7.97 of the day-ahead
+#   price as the forecast of the German ID3 index, 2016-18 (Narajewski and Ziel 2019, arXiv 1812.09081), on a mean of
+#   about EUR 36.
+# holders: 7 equal shares at the normal's quantile midpoints, a discretisation (each JAO auction has many winners).
+# Check, not fitted: Elexon FUELHH 2025 per-link flows (hours at 10-90 % of capacity; gross imports and exports).
+IC_TRADER_DISPERSION = dict(holders=7, day_ahead_sd_share=0.17, intraday_sd_share=0.22)
+# Ramp limits on the implicitly coupled links, MW change of flow from one hour to the next, by the last year each
+# applies (scenario ic_ramp):
+# * North Sea Link: 450 MW/h, 500 MW/h from delivery day 2 Sep 2026 (NSL access rules v1.0 Rule 3.6: the implicit
+#   auction respects "a ramping constraint that limits the step-change in NSL MW flow between consecutive hours"; the
+#   value from North Sea Link's "General Information" notice; checked: 2025 hourly change p99 457 MW, Elexon FUELHH).
+# * The Irish links (Moyle, EWIC, Greenlink): 5 MW/min each within an all-island limit of 10 MW/min, raised to
+#   15 MW/min after trials from 5 Mar to 28 May 2024 (Utility Regulator NI approval; EIDAC consultation): 600 MW/h for
+#   the two links to 2024, 900 MW/h for three from 2025 (Greenlink). Checked: 2025 half-hourly change per link p99.9
+#   164-172 MW (5 MW/min x 30), all three p99.9 446 MW (15 MW/min x 30).
+IC_RAMP_MW_PER_H = {"NO2": ((2026, 450.0), (9999, 500.0)), "SEM": ((2024, 600.0), (9999, 900.0))}
+# Neighbouring markets' prices move with GB's trade (scenario neighbour_response): a constant-elasticity supply curve,
+# dP/dQ = elasticity x P / Q, linearised on the market's mean price P for the year and its mean demand Q.
+# * elasticity 1.0: SEM price elasticity to demand of about 1 on 2008-12 half-hourly data (Swinand and O'Mahoney 2014,
+#   MPRA 56246); Germany about 1.6 (Cludius et al. 2014, Energy Economics 44), a high case. As in PyPSA-GB item IC1.
+# * groups: France, Belgium, the Netherlands, Denmark and Germany (NeuConnect) clear in one coupled market, so GB's
+#   summed flow into them moves one price; North Sea Link moves Norway's; the Irish links the SEM's.
+# * demand: total demand of the group's countries, NESO FES 2025 European supply table (ES2), the model's FES pathway
+#   (data/external/fes2025_es2_demand_twh.csv; 2024 values before 2024).
+# In back-cast years the curve passes through the observed price at the observed flow (data/outturn/ic_flows_hourly_*).
+NEIGHBOUR_RESPONSE = dict(
+    elasticity=1.0, tranches=5,
+    groups={"continent": ("FR", "BE", "NL", "DK1", "DE_LU"), "NO2": ("NO2",), "SEM": ("SEM",)},
+    countries={"continent": ("France", "Belgium", "Netherlands", "Germany", "Denmark"), "NO2": ("Norway",),
+               "SEM": ("SEM",)})
+# Neighbours' price levels in future years (scenario neighbour_prices "tyndp"): ENTSO-E/ENTSOG TYNDP market-model mean
+# prices by zone (data/external/tyndp_zone_mean_prices.csv, CC BY 4.0): TYNDP 2024 National Trends 2030 (climate year
+# 2009) and TYNDP 2026 draft National Trends+ 2050 (weather scenarios 091, 092, 106, equal weights). Price bases: TYNDP
+# 2024 EUR 2021 (commodity workbook "Currency 2021 EUR"; the methodology report says EUR 2022, so +/- 8 %), x 1.1697 to
+# EUR 2024 (euro-area HICP 126.07 / 107.78, Eurostat prc_hicp_aind); TYNDP 2026 EUR 2024 (methodology report, 5.2).
+# Real 2024 GBP at the 2024 exchange rate. 2025 keeps the level calibrated on 2025 (IC_PRICE_LEVEL x the CCGT running
+# cost), blended linearly into TYNDP by 2030, then TYNDP interpolated to 2050 and held. Zones: SEM = 2/3 IE00 + 1/3 UKNI
+# (EWIC and Greenlink land in Ireland, Moyle in Northern Ireland); Norway NOS0 (2030) / NOS2 (2050).
+TYNDP_LEVELS = dict(anchors=((2030, "TYNDP2024", "NT", 1.1697), (2050, "TYNDP2026", "NT+", 1.0)),
+                    zones={"FR": {"FR00": 1.0}, "BE": {"BE00": 1.0}, "NL": {"NL00": 1.0}, "DK1": {"DKW1": 1.0},
+                           "DE_LU": {"DE00": 1.0},
+                           "NO2": {"NOS0": 1.0, "NOS2": 1.0}, "SEM": {"IE00": 2 / 3, "UKNI": 1 / 3}},
+                    blend_from=2025)
 CFD_FROM_AR4_OFFER = 0.0            # GBP/MWh
 
 # Scarcity mark-up on the day-ahead price as the de-rated margin falls: the stepped curve PyPSA-GB

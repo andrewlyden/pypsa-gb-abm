@@ -81,12 +81,12 @@ def _groups(model, units):
 
 def _trade_and_h2(model, year, hours):
     """Interconnector import offers / export bids and electrolysers as (name, p_nom, price, sign)."""
-    imports, exports, _, _ = model.interconnector_blocks(year)
+    imports, exports = model.interconnector_tranches(year)     # along each market's supply curve
     out = []
-    for b in imports:
-        out.append((f"import{b.key}", float(np.max(b.avail)), np.broadcast_to(b.price, (model.H,))[hours], 1))
-    for b in exports:
-        out.append((f"export{b.key}", float(np.max(b.avail)), np.broadcast_to(b.price, (model.H,))[hours], -1))
+    for i, b in enumerate(imports):
+        out.append((f"import{b.key}_{i}", float(np.max(b.avail)), np.broadcast_to(b.price, (model.H,))[hours], 1))
+    for i, b in enumerate(exports):
+        out.append((f"export{b.key}_{i}", float(np.max(b.avail)), np.broadcast_to(b.price, (model.H,))[hours], -1))
     h2 = model.h2.capacity_mw(year)
     if h2 > 0:
         out.append(("electrolyser", h2, np.full(len(hours), model.h2.wtp()), -1))
