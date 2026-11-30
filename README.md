@@ -1,4 +1,15 @@
-# pypsa-gb-abm — agent-based GB electricity market model linked to PyPSA-GB
+# The Visible Hand
+
+*Planning and markets in GB's energy system: an agent-based model of GB electricity markets, set against a
+least-cost plan.*
+
+> Adam Smith's invisible hand coordinates through prices. Coase asked why we ever coordinate any other way;
+> Chandler's *The Visible Hand* showed that where assets are large, interlocked and long-lived, deliberate
+> coordination often wins. Power systems are the textbook case. This model asks how much visible hand GB's
+> energy system needs: many market actors are set against a least-cost plan, and every decision can be moved
+> between the two.
+
+*Formerly `pypsa-gb-abm`. The Python package is still `ukabm`; it will be renamed `visible_hand`.*
 
 A Python (Mesa + PyPSA) agent-based model of the **GB electricity market**: hourly operation (offers,
 dispatch, prices) and annual investment (CfD rounds, Capacity Market auctions, merchant projects) by

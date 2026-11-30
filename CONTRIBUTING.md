@@ -10,8 +10,8 @@ every change must record.
 Python 3.11 or later is required (the scenario files are read with `tomllib`).
 
 ```bash
-git clone https://github.com/andrewlyden/pypsa-gb-abm.git
-cd pypsa-gb-abm
+git clone https://github.com/andrewlyden/visible-hand.git
+cd visible-hand
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e .[dev]          # the model and pytest
 pip install -e .[raw]          # only to rebuild the PyPSA-GB snapshot (pyproj, openpyxl)

@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it using the metadata from this file."
-title: "pypsa-gb-abm: an agent-based model of GB electricity investment and operation"
+title: "The Visible Hand: an agent-based model of planning and markets in GB electricity"
 abstract: >-
   An agent-based model (Python package ukabm, built on Mesa and PyPSA) of investment and hourly
   operation in the Great Britain electricity market, 2025-2050, with a government, a system operator,
@@ -11,8 +11,8 @@ authors:
   - family-names: Lyden
     given-names: Andrew
     affiliation: University of Edinburgh
-repository-code: "https://github.com/andrewlyden/pypsa-gb-abm"
-url: "https://github.com/andrewlyden/pypsa-gb-abm"
+repository-code: "https://github.com/andrewlyden/visible-hand"
+url: "https://github.com/andrewlyden/visible-hand"
 license: MIT
 version: 0.1.0
 keywords:
@@ -24,12 +24,12 @@ keywords:
   - Mesa
 preferred-citation:
   type: software
-  title: "pypsa-gb-abm: an agent-based model of GB electricity investment and operation"
+  title: "The Visible Hand: an agent-based model of planning and markets in GB electricity"
   authors:
     - family-names: Lyden
       given-names: Andrew
       affiliation: University of Edinburgh
-  repository-code: "https://github.com/andrewlyden/pypsa-gb-abm"
-  url: "https://github.com/andrewlyden/pypsa-gb-abm"
+  repository-code: "https://github.com/andrewlyden/visible-hand"
+  url: "https://github.com/andrewlyden/visible-hand"
   license: MIT
   version: 0.1.0

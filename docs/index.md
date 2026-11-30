@@ -1,5 +1,5 @@
 ---
-title: pypsa-gb-abm
+title: The Visible Hand
 ---
 # Agent-based modelling of the GB (multi-)energy market
 
@@ -59,4 +59,4 @@ Single seed, all scenarios:
 pip install -e . && pytest -q
 python scripts/run_scenarios.py && python scripts/run_gap.py && python scripts/make_plots.py
 ```
-See the [README](https://github.com/andrewlyden/pypsa-gb-abm#readme) for the STATUS / roadmap.
+See the [README](https://github.com/andrewlyden/visible-hand#readme) for the STATUS / roadmap.
