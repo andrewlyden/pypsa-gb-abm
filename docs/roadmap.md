@@ -1,5 +1,7 @@
 # Roadmap: what the model is missing
 
+*30 Nov 2026: the short-run markets' status against outturn, the open gaps, the proposed tolerances and the order of work are in [short_run_status.md](short_run_status.md).*
+
 *29 Nov 2026: the project's question is now the mix of planning and markets across electricity, heat and
 hydrogen ([research_question.md](research_question.md)), and the work is ordered by it: foundations
 (metrics table, planner held to the same target, convergence), the rows of the matrix as agent rules,

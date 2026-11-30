@@ -217,6 +217,8 @@ constraint cost at cost below NESO in 2021–23
 
 ## Open questions the evidence does not yet settle
 
+The short-run gaps, the constraint evidence of 30 Nov 2026 and the plan are in [short_run_status.md](short_run_status.md).
+
 * Who sets GB's shallow negative prices (£0 to −£30): no source found.
 * Why North Sea Link rarely exports: no source found. The auction timing (09:50, before the main GB auction) is the likely reason.
 * Hourly markups by wind farm in constraint periods: Intini & Waterson give averages (+40 % over the RO value), not hourly patterns.
