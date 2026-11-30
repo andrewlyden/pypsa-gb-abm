@@ -111,6 +111,7 @@ class Timid(decisions.ExpectationBids):
 decisions.register("timid", Timid)
 
 
+@pytest.mark.slow
 def test_traders_decide_and_coupling_is_a_scenario():
     def flows(sc):
         m = GBMarketModel(sc, end=2025, network_every=0)

@@ -56,6 +56,7 @@ def test_idealised_agent_traits():
     assert {g.expectation for g in m.gencos} != {"adaptive"}          # expectations not idealised
 
 
+@pytest.mark.slow
 def test_capacity_market_does_not_procure_beyond_the_demand_curve(run2030):
     m, _, _ = run2030
     biggest = max(t.chunk_mw * t.derating for t in TECHS.values())
@@ -63,6 +64,7 @@ def test_capacity_market_does_not_procure_beyond_the_demand_curve(run2030):
         assert a["procured_mw"] <= a["target_mw"] + 1500 + biggest
 
 
+@pytest.mark.slow
 def test_system_cost_components_and_evaluator_consistency(run2030):
     m, r, loads = run2030
     parts = r.filter(like="syscost_").drop(columns="syscost_bn")
@@ -81,12 +83,14 @@ def test_system_cost_components_and_evaluator_consistency(run2030):
     assert ev >= r.loc[2025, "syscost_bn"] * 0.92
 
 
+@pytest.mark.slow
 def test_planner_without_new_build_reproduces_the_starting_fleet(run2030):
     m, _, loads = run2030
     p = plan(m, loads, build_limits={})
     assert p.units == [] and p.built_mw.to_numpy().sum() == 0
 
 
+@pytest.mark.slow
 def test_planner_pathway_is_no_dearer_than_the_agents(run2030):
     m, _, loads = run2030
     p = plan(m, loads)

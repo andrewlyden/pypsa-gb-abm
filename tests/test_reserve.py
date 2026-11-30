@@ -112,6 +112,7 @@ def run2030():
     return m, m.hourly[2030]["load"].values
 
 
+@pytest.mark.slow
 def test_evaluator_with_and_without_the_requirement(run2030):
     m, load = run2030
     on = evaluate(m, 2030, m.plants, load)

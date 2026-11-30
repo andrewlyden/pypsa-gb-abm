@@ -17,4 +17,4 @@ include = ["ukabm*"]
 "ukabm.data" = ["*.toml"]
 
 [tool.pytest.ini_options]
-markers = ["slow: long runs, skipped unless UKABM_SLOW=1"]
+markers = ["slow: full-year model runs and solves (the fast tier deselects them: pytest -m \"not slow\" -n 5); test_convergence is also skipped unless UKABM_SLOW=1"]

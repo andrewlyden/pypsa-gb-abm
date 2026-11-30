@@ -136,6 +136,7 @@ _decisions.register("never_bridge", NeverBridge)
 _decisions.register("markup_reserve", MarkupReserve)
 
 
+@pytest.mark.slow
 def test_firms_commitment_policy_changes_starts_and_prices():
     rules = GBMarketModel(end=2025, network_every=0)
     res_r = rules.run_market(2025, rules.active(2025))
@@ -145,6 +146,7 @@ def test_firms_commitment_policy_changes_starts_and_prices():
     assert (res_o["price"] < 0).sum() <= (res_r["price"] < 0).sum()              # no below-cost bids
 
 
+@pytest.mark.slow
 def test_reserve_offers_are_the_firms_and_holding_cost_stays_the_resource_cost():
     rules = GBMarketModel(end=2025, network_every=0)
     pl = rules.active(2025)

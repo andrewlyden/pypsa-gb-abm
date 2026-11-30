@@ -1,4 +1,5 @@
 """Firm panel (Mesa DataCollector) and the tidy auction frame."""
+import pytest
 import logging
 import warnings
 
@@ -17,6 +18,7 @@ def _run(end=2027):
     return m, m.run()
 
 
+@pytest.mark.slow
 def test_firm_panel_adds_up_to_the_fleet():
     m, df = _run()
     panel = m.firm_panel()
@@ -34,6 +36,7 @@ def test_firm_panel_adds_up_to_the_fleet():
     assert np.isclose(added, df.invested_mw.sum())
 
 
+@pytest.mark.slow
 def test_firm_profit_is_the_sum_of_its_plants():
     m, df = _run(end=2026)
     panel = m.firm_panel()
@@ -43,6 +46,7 @@ def test_firm_profit_is_the_sum_of_its_plants():
         assert np.isclose(got, want)
 
 
+@pytest.mark.slow
 def test_auction_frame():
     m, df = _run()
     a = m.auctions()

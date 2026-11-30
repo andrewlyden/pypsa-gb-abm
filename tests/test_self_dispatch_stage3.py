@@ -38,6 +38,7 @@ def test_suppliers_choose_their_share_of_the_long_bias():
     assert GBMarketModel({"supplier_long_bias": False}, end=2025, network_every=0).supplier_long_mw(2025) == 0.0
 
 
+@pytest.mark.slow
 def test_long_bias_makes_real_time_longer(long_on_off):
     (m_on, r_on), (m_off, r_off) = long_on_off
     assert m_on._long_mw == pytest.approx(SUPPLY_LONG_BIAS_MW) and m_off._long_mw == 0.0
@@ -64,6 +65,7 @@ def integration_on_off():
     return out
 
 
+@pytest.mark.slow
 def test_integration_takes_hedges_off_the_forward_market(integration_on_off):
     on, off = integration_on_off[True], integration_on_off[False]
     assert sum(v for _, v, _ in on.internal_book[2026]) == pytest.approx(0.0, abs=1e-6)     # within the group
@@ -82,6 +84,7 @@ def test_integration_takes_hedges_off_the_forward_market(integration_on_off):
     assert sum(pnl.values()) == pytest.approx(0.0, abs=1e-3)
 
 
+@pytest.mark.slow
 def test_integration_does_not_change_dispatch(integration_on_off):
     on, off = integration_on_off[True], integration_on_off[False]
     for y in (2025, 2026):

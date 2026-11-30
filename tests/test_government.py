@@ -26,6 +26,7 @@ def targets_run():
     return m, r, pd.DataFrame(m.government.log)
 
 
+@pytest.mark.slow
 def test_targets_is_the_default_and_identical_to_explicit_targets():
     m0 = model(end=2025)
     assert isinstance(m0.government, TargetTracking) and type(m0.government) is TargetTracking
@@ -34,6 +35,7 @@ def test_targets_is_the_default_and_identical_to_explicit_targets():
     pd.testing.assert_frame_equal(r0, r1)
 
 
+@pytest.mark.slow
 def test_fixed_rule_buys_a_fixed_volume():
     # the original rule (6 GW a year, 60/20/20): pinned to the earlier configuration (legacy_rules)
     sc = get_scenario("legacy_rules")
@@ -44,6 +46,7 @@ def test_fixed_rule_buys_a_fixed_volume():
     assert r.cfd_awarded_mw.sum() > 0 and r.cfd_budget_bn.isna().all()            # no GBP budget
 
 
+@pytest.mark.slow
 def test_targets_buy_what_is_missing_within_budget(targets_run):
     m, r, log = targets_run
     assert isinstance(m.government, TargetTracking) and len(log) == 3 * len(r)
@@ -63,6 +66,7 @@ def test_no_award_when_targets_are_met():
     assert r.loc[2025, "cfd_awarded_mw"] == 0
 
 
+@pytest.mark.slow
 def test_round_without_bids_under_the_cap_raises_the_cap():
     low = {"wind_offshore": 20.0, "wind_onshore": 20.0, "solar": 20.0, "nuclear": 110.0}
     sc = get_scenario("baseline")

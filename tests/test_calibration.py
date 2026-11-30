@@ -1,3 +1,4 @@
+import pytest
 import logging
 import warnings
 
@@ -75,6 +76,7 @@ def test_2025_comparison_table():
     assert r.export_twh > 5 and r.intensity_neso_g_kwh > r.intensity_g_kwh
 
 
+@pytest.mark.slow
 def test_levy_and_demand_exclude_exports():
     # CfD/RO/CM costs are recovered from GB supplier volumes only; exports are not GB demand
     m = GBMarketModel(end=2025, network_every=0)

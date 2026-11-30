@@ -25,6 +25,7 @@ def standard_run():
     return m
 
 
+@pytest.mark.slow
 def test_standard_is_the_default_and_formula_has_no_t1():
     op = model().operator
     assert op.mode == "standard" and op.t1
@@ -45,6 +46,7 @@ def test_reliability_standard_matches_the_published_t4_target():
     assert m.operator.full_target(2029)[0] < model(system_operator="formula").operator.full_target(2029)[0]
 
 
+@pytest.mark.slow
 def test_holdback_goes_to_t1_auctions(standard_run):
     m = standard_run
     log = pd.DataFrame(m.operator.log)

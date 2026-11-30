@@ -156,6 +156,7 @@ def _fake_gap(monkeypatch, co2_price, target):
     return gap, seen
 
 
+@pytest.mark.slow
 def test_gap_run_passes_the_agents_emissions(monkeypatch):
     gap, seen = _fake_gap(monkeypatch, {}, "none")
     out = gap.gap_run("baseline", seed=1, end=2025)
@@ -165,6 +166,7 @@ def test_gap_run_passes_the_agents_emissions(monkeypatch):
     assert seen["emissions"] == {2025: pytest.approx(out["annual"].emissions_mt.iloc[0] * 1e6)}
 
 
+@pytest.mark.slow
 def test_gap_run_scores_the_emissions_corner_at_the_shadow_price(monkeypatch):
     gap, seen = _fake_gap(monkeypatch, {2025: 50.0}, "emissions")
     out = gap.gap_run("baseline", seed=1, end=2025, overrides={"planner_target": "emissions"})

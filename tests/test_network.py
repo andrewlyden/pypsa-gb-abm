@@ -251,6 +251,7 @@ def test_bm_bid_prices_by_support():
     assert cfd and all(np.allclose(hi[:, j], 500.0 - plants[j].strike - rego) and hi[0, j] > 0 for j in cfd)
 
 
+@pytest.mark.slow
 def test_network_stage_2025_constraint_cost_and_post_bm_mix():
     r = GBMarketModel(end=2025, network_every=1).run().loc[2025]
     # outturn 2025: GBP 1.83bn incl. ~0.54bn BM premia not modelled, so ~1.29bn comparable; 10.4 TWh

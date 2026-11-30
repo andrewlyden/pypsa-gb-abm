@@ -138,6 +138,7 @@ def test_merchant_options_leave_out_technologies_without_build_room():
     assert all(m.build_room(t, 2025 + TECHS[t].lead_time) >= TECHS[t].chunk_mw for t in obs.options)
 
 
+@pytest.mark.slow
 def test_biomass_output_is_limited_under_the_follow_on_cfd():
     """2027-2030: the conversions are outside the Capacity Market and run about a quarter of the year."""
     from ukabm.config import CFD_MAX_LOAD_FACTOR
@@ -168,6 +169,7 @@ def test_clear_with_reused_merit_order_is_identical():
     np.testing.assert_array_equal(p2, clear(d * 0.9, blocks)[0])
 
 
+@pytest.mark.slow
 def test_storage_tranches_keep_fleet_arbitrage_positive(monkeypatch):
     def battery_arbitrage(tranches):
         monkeypatch.setitem(model_mod.STORAGE_TRANCHES, "battery", tranches)

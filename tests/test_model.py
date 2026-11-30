@@ -1,3 +1,4 @@
+import pytest
 import logging
 import warnings
 
@@ -7,6 +8,7 @@ warnings.filterwarnings("ignore")
 logging.disable(logging.INFO)
 
 
+@pytest.mark.slow
 def test_short_run_produces_sane_outputs():
     m = GBMarketModel(get_scenario("baseline"), end=2027, network_every=0)
     r = m.run()
@@ -16,6 +18,7 @@ def test_short_run_produces_sane_outputs():
     assert r.cap_ccgt.iloc[0] > 20
 
 
+@pytest.mark.slow
 def test_network_stage_runs():
     m = GBMarketModel(end=2025, network_every=1, network_hours=12)
     r = m.run()

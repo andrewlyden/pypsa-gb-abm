@@ -159,6 +159,7 @@ def short_run():
     return m, m.run()
 
 
+@pytest.mark.slow
 def test_model_records_what_the_metrics_need(short_run):
     m, r = short_run
     for c in ("retail_wholesale_gbp_mwh", "gen_cfd_twh", "gen_ro_twh", "firm_profit_bn",

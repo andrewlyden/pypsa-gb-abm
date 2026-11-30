@@ -22,6 +22,7 @@ def model():
     return m
 
 
+@pytest.mark.slow
 def test_observation_carries_no_model(model):
     g = model.gencos[0]
     obs = model.observation(g, "merchant_investment", forecast=model.forecast(model.year + 3))
@@ -36,6 +37,7 @@ def test_observation_carries_no_model(model):
     assert obs.market.last_price is not None and not obs.market.last_price.flags.writeable
 
 
+@pytest.mark.slow
 def test_merchant_options_are_allowed_and_affordable(model):
     g = model.gencos[1]
     g.budget_left = 1.0e9
@@ -114,6 +116,7 @@ def run(logic, end=2026):
     return m, m.run()
 
 
+@pytest.mark.slow
 def test_learning_agents_get_a_yearly_reward_equal_to_their_profit():
     m, r = run({"OilMajors": "recorder"})
     g = next(g for g in m.gencos if g.name == "OilMajors")

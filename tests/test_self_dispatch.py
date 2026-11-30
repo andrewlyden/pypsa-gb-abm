@@ -41,6 +41,7 @@ def test_exchange_margin_rule_is_half_spread_plus_fee():
     assert act == {"sell_margin": pytest.approx(margin), "buyback_margin": pytest.approx(margin)}
 
 
+@pytest.mark.slow
 def test_self_dispatch_trades_positions_and_central_does_not():
     m, plants, res = _market()
     assert m._positions and res["self_traded_mwh"] > 0
@@ -48,6 +49,7 @@ def test_self_dispatch_trades_positions_and_central_does_not():
     assert not mc._positions and rc["self_traded_mwh"] == 0.0
 
 
+@pytest.mark.slow
 def test_perfect_forecasts_and_free_trading_give_central_prices(monkeypatch):
     """With no forecast error, no trading cost and no long bias, self-dispatch reproduces central clearing."""
     monkeypatch.setattr(decisions.RuleBased, "exchange_policy",
