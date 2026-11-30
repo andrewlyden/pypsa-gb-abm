@@ -2752,6 +2752,9 @@ class GBMarketModel(ModelBase):
         # NESO's cross-border counter-trades in the network stage (TWh; up = more net import)
         rec["ic_counter_up_twh"] = net.get("ic_counter_up_twh", np.nan)
         rec["ic_counter_down_twh"] = net.get("ic_counter_down_twh", np.nan)
+        for t in STORAGE_TECHS:                       # storage in the constraint redispatch (TWh)
+            for side in ("up", "down"):
+                rec[f"constraint_{t}_{side}_twh"] = net.get(f"constraint_{t}_{side}_twh", np.nan if not net else 0.0)
         rec["net_imports_metered_twh"] = (rec["imports_after_balancing_twh"] - rec["exports_after_balancing_twh"]
                                           + np.nan_to_num(rec["ic_counter_up_twh"]) - np.nan_to_num(rec["ic_counter_down_twh"]))
         rec["gen_total"] = sum(gen.values()) / 1e6
@@ -2911,7 +2914,7 @@ class GBMarketModel(ModelBase):
         order = np.argsort(hours)
         return np.asarray(hours)[order], np.asarray(weights)[order]
 
-    def bm_bids(self, plants, blocks, price, year):
+    def bm_bids(self, plants, blocks, price, year, hours=None):
         """Balancing Mechanism bid prices (GBP/MWh paid by the plant to be turned down; negative =
         the system pays it). Thermal: SRMC (fuel saved). RO renewables: -ROC value. CfD renewables:
         -(strike - market price), the difference payment lost on curtailed output (positive above the
@@ -2946,7 +2949,10 @@ class GBMarketModel(ModelBase):
                         bids[:, j] = -(p.strike - price)  # > 0 above the strike: turn-down saves the payback
                     bids[:, j] = bids[:, j] - rego
             else:
-                bids[:, j] = self.plant_srmc_h(p, year)
+                sh = self.plant_srmc_h(p, year)
+                if np.ndim(sh) and hours is not None and np.size(sh) != len(price):
+                    sh = np.asarray(sh)[hours]           # the hourly cost at the network stage's sample hours
+                bids[:, j] = sh
                 if p.tech == "biomass":   # turned down, a supported conversion saves its fuel but loses its support
                     sch = p.scheme(year)
                     if sch == "ro":
@@ -3047,7 +3053,7 @@ class GBMarketModel(ModelBase):
                 fQ = vol_all[:, fixed] if fixed else None
                 # storage in the zone competes in the same stack at its water value (non-strategic)
                 sp_, sq_ = [], []
-                for z0, _t, u_, pu_, d_, pd_ in (store_flex or []):
+                for z0, _t, u_, pu_, d_, pd_ in (e_[:6] for e_ in (store_flex or [])):
                     if (zmap or {}).get(z0, z0) != z:
                         continue
                     sp_.append(np.asarray(pu_ if side == "offer" else pd_, dtype=float))
@@ -3148,7 +3154,7 @@ class GBMarketModel(ModelBase):
         sched = res["disp"][np.ix_(hours, cols)]
         avail = np.stack([bc(b.avail) for b in blocks], 1)
         offers = np.stack([bc(b.price) for b in blocks], 1)
-        bids = self.bm_bids(plants, blocks, res["price"][hours], y)
+        bids = self.bm_bids(plants, blocks, res["price"][hours], y, hours=hours)
         # BSC rule: a unit's offer may not be below its bid, so the redispatch cannot turn the same
         # unit down and up for profit. Binds only for CfD plant above the strike, whose turn-up would
         # add payback: their offer is raised to the bid (price - strike).
