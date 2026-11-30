@@ -90,14 +90,22 @@ def candidate_prices(cost, grid, side, mode):
     return c * (1 - g) if mode == "share" else c - g
 
 
-def residual_acceptance(Ps, cum, own_now, vol, need, p, side):
-    """MW of the group accepted at each candidate price p[h, m], given the whole stack (Ps, cum; for bids
-    built on negated prices) in which the group currently sits at *own_now* with *vol*: what the imbalance
-    *need* leaves after the competitors ahead of it (cheaper offers; for bids, higher bids)."""
+def volume_ahead(Ps, cum, own_now, vol, p, side):
+    """MW of the competitors ahead of the group (cheaper offers; for bids, higher bids) at each candidate price
+    p[h, m], in the whole stack (Ps, cum; for bids built on negated prices) where the group sits at *own_now*
+    with *vol*. Independent of the need, so it is computed once for all the need's scenarios."""
     vol = np.asarray(vol, dtype=float)
     q = p if side == "offer" else -p
     own_q = own_now if side == "offer" else -own_now
-    ahead = volume_below(Ps, cum, q) - vol[:, None] * (own_q[:, None] < q)   # the group itself is not ahead
+    return volume_below(Ps, cum, q) - vol[:, None] * (own_q[:, None] < q)   # the group itself is not ahead
+
+
+def residual_acceptance(Ps, cum, own_now, vol, need, p, side, ahead=None):
+    """MW of the group accepted at each candidate price p[h, m]: what the imbalance *need* leaves after the
+    competitors ahead of it (volume_ahead; pass *ahead* to reuse it)."""
+    vol = np.asarray(vol, dtype=float)
+    if ahead is None:
+        ahead = volume_ahead(Ps, cum, own_now, vol, p, side)
     return np.clip(np.asarray(need, dtype=float)[:, None] - ahead, 0.0, vol[:, None])
 
 
@@ -176,8 +184,9 @@ def equilibrium(groups, fixed_P, fixed_Q, need, side, decide, rounds=12, damping
         Ps, cum = stack(P if side == "offer" else -P, Q)
         dec = []
         for k, g in enumerate(groups):
-            if per_hour:   # expected acceptance over the scenarios of the need
-                acc = np.mean([residual_acceptance(Ps, cum, now[k], vols[k], scen[:, s], cands[k], side)
+            if per_hour:   # expected acceptance over the scenarios of the need (the competitors ahead once)
+                ahead = volume_ahead(Ps, cum, now[k], vols[k], cands[k], side)
+                acc = np.mean([residual_acceptance(Ps, cum, now[k], vols[k], scen[:, s], cands[k], side, ahead)
                                for s in range(scen.shape[1])], axis=0)
             else:
                 acc = residual_acceptance(Ps, cum, now[k], vols[k], need, cands[k], side)
