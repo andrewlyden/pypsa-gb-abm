@@ -320,6 +320,20 @@ REGO_PRICE = {2021: 0.5, 2022: 1.0, 2023: 12.0, 2024: 8.0, 2025: 1.0}
 # IC_SPREAD (GBP 12) until 29 Nov 2026. Check: flows against the price difference 9-14 % of hours after
 # decoupling (Guo and Newbery, EPRG 2102).
 IC_NOMINATION_COST = 2.0
+# Capacity holders on an explicitly allocated link (scenario ic_dispersion). A holder buys capacity and commits its
+# GB leg before either day-ahead price is known (JAO daily auctions 09:00-10:00 CET; EPEX GB 09:20, N2EX 09:50 UK;
+# SDAC 12:00 CET; nomination after both; Nemo Link access rules v4, Frontier/LCP 2021), so each nominates on its own
+# forecast. Their views of the neighbour's price spread around the common forecast with standard deviation:
+# * day_ahead_sd_share 0.17 of the neighbour's mean price: the error of the best GB-FR spread forecast at that horizon,
+#   MAE EUR 5.49 on a 2019 FR mean of EUR 39.5, x 1.25 (normal sd/MAE) (Guo and Newbery 2021, Energy Policy 158,
+#   112569, Table 1). ASSUMPTION (inference): holders' views differ by about as much as a good forecast misses; Q2
+#   2021 gives 0.29 (Table 5, MAE EUR 14.72), a sensitivity;
+# * intraday_sd_share 0.22: the neighbour's intraday price around its day-ahead price, RMSE EUR 7.97 of the day-ahead
+#   price as the forecast of the German ID3 index, 2016-18 (Narajewski and Ziel 2019, arXiv 1812.09081), on a mean of
+#   about EUR 36.
+# holders: 7 equal shares at the normal's quantile midpoints, a discretisation (each JAO auction has many winners).
+# Check, not fitted: Elexon FUELHH 2025 per-link flows (hours at 10-90 % of capacity; gross imports and exports).
+IC_TRADER_DISPERSION = dict(holders=7, day_ahead_sd_share=0.17, intraday_sd_share=0.22)
 CFD_FROM_AR4_OFFER = 0.0            # GBP/MWh
 
 # Scarcity mark-up on the day-ahead price as the de-rated margin falls: the stepped curve PyPSA-GB

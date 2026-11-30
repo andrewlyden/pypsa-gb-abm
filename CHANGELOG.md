@@ -6,6 +6,22 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Interconnector capacity holders (30 Nov 2026)
+
+* **Several holders per explicitly allocated link** (`ic_dispersion` "holders", default; `off` keeps one holder).
+  Each holder buys capacity and commits its GB leg before either day-ahead price is known, so it nominates on its own
+  forecast. Their views spread around the common forecast by the error of a good spread forecast: 0.17 of the
+  neighbour's mean price day-ahead (Guo and Newbery 2021) and 0.22 intraday (Narajewski and Ziel 2019). Opposite
+  nominations are netted.
+* **Why:** with one holder the links flowed at full capacity or nothing in 80-85 % of hours. Elexon FUELHH 2025 shows
+  Nemo, BritNed and Viking at 10-90 % of capacity in about half the hours (`data/outturn/ic_flows_hourly_2025.csv`).
+* **2025 back-cast (seed 42), checks:**
+  * partial-flow share: Belgium 0.10 -> 0.60 (0.54), Netherlands 0.11 -> 0.61 (0.47), Denmark 0.12 -> 0.54 (0.73);
+  * gross imports 47.6 -> 43.1 TWh (43.8), exports 21.2 -> 17.3 (14.7);
+  * day-ahead negative hours 197 -> 175 (IMRP 168), intraday 60 -> 194 (MID 244).
+* **Left:** the Irish links (implicit intraday coupling; the SEM price does not respond to the flow) and North Sea
+  Link.
+
 ### Short-run markets on fundamentals and like-for-like outturn (29-30 Nov 2026)
 
 * **Defaults now from fundamentals and behaviour:** Balancing Mechanism offers `best_response` (pay-as-bid

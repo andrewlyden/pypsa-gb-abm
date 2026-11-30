@@ -100,6 +100,23 @@ def test_explicit_links_follow_trader_nominations(year2025):
             assert np.allclose(res["disp"][:, k[-1 - i]], nom[name][0])
 
 
+def test_capacity_holders_nominate_partial_flows():
+    """With several capacity holders on an explicit link (scenario ic_dispersion "holders"), the nominated flow is
+    partial in many hours, as on the real GB links (Elexon FUELHH 2025: BE, NL, DK at 10-90 % of capacity in 30-60 %
+    of hours); one holder with the common forecast nominates the full capacity or nothing in most hours."""
+    def partial_share(sc):
+        m = GBMarketModel(sc, end=2025, network_every=0)
+        res = m.run_market(2025, m.active(2025), record=False)
+        caps = m.data.interconnector_mw_by_market(2025)
+        out = []
+        for name, (f_imp, f_exp) in res["ic_nominations"].items():
+            u = np.abs(f_imp - f_exp) / caps[name]
+            out.append(((u > 0.1) & (u < 0.85)).mean())
+        return float(np.mean(out))
+    many, one = partial_share({}), partial_share({"ic_dispersion": "off"})
+    assert many > 0.25 and many > 2 * one
+
+
 class Timid(decisions.ExpectationBids):
     """An interconnector trader that only trades very large forecast spreads."""
     name = "timid"

@@ -27,7 +27,7 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, INTRADAY_ONLY_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS,
                      FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
-                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, BM_STARTS, START_FUEL, INTEGRATED_SUPPLY, IC_NOMINATION_COST, REGO_PRICE,
+                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, BM_STARTS, START_FUEL, INTEGRATED_SUPPLY, IC_NOMINATION_COST, IC_TRADER_DISPERSION, REGO_PRICE,
                      CFD_FROM_AR4_OFFER)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
@@ -1242,6 +1242,22 @@ class GBMarketModel(ModelBase):
             self._niv_trader = ImbalanceTrader(self, decider=self.scenario.get("niv_trader_logic", "rules"))
         return self._niv_trader
 
+    def _holder_quantiles(self):
+        """Standard-normal quantile midpoints, one per capacity holder on an explicit link (scenario ic_dispersion
+        "holders", the default; "off": a single holder at 0)."""
+        if self.scenario.get("ic_dispersion", "holders") != "holders":
+            return np.zeros(1)
+        from scipy.stats import norm
+        n = int(IC_TRADER_DISPERSION["holders"])
+        return norm.ppf((np.arange(n) + 0.5) / n)
+
+    @staticmethod
+    def _holder_sd(stage, fp):
+        """GBP/MWh spread of the capacity holders' views of the neighbour's price at *stage* ("day_ahead" or
+        "intraday"): config.IC_TRADER_DISPERSION's share of the neighbour's mean price *fp* over the year (at least
+        GBP 10, so the spread does not vanish at low prices)."""
+        return float(IC_TRADER_DISPERSION[f"{stage}_sd_share"]) * max(float(np.mean(fp)), 10.0)
+
     def _ic_nominations(self, year, ic_blocks, x_blocks, gb_forecast, flows_on=None):
         """README item 61: each explicitly allocated link's trader (InterconnectorTrader) nominates, for every
         hour, the flow a coupled market would give on its own forecasts: the GB day-ahead market cleared
@@ -1280,14 +1296,29 @@ class GBMarketModel(ModelBase):
                 self, name, decider=self.scenario.get("trader_logic", "rules")))
             pol = trader.ic_nomination(year, IC_NOMINATION_COST)   # capacity cost is sunk at nomination
             thr, share = float(pol["threshold"]), float(pol["share"])
-            fc_ic[k] = Block(imp.key, f_fc + thr, cap)
-            fc_x[k] = Block(exp.key, f_fc - thr, xcap, demand_bid=True)
             links[k] = (name, fp, f_fc, cap, xcap, thr, share)
+        # the link's capacity holders (scenario ic_dispersion, config IC_TRADER_DISPERSION): each holds an equal
+        # share and offers at its own forecast of the neighbour's price, the common forecast + sd x z_i at the
+        # quantile midpoints of a standard normal, so the coupled flows on their forecasts are partial where
+        # their forecasts disagree; "off": one holder with the common forecast
+        z = self._holder_quantiles()
+        cols = {}
+        fc_ic = [b for j, b in enumerate(fc_ic) if j not in links]
+        fc_x = [b for j, b in enumerate(fc_x) if j not in links]
+        for k, (name, fp, f_fc, cap, xcap, thr, share) in links.items():
+            sdv = self._holder_sd("day_ahead", fp) if len(z) > 1 else 0.0
+            cols[k] = []
+            for zi in z:
+                cols[k].append(len(fc_ic))
+                fc_ic.append(Block(ic_blocks[k].key, f_fc + thr + sdv * zi, cap / len(z)))
+                fc_x.append(Block(x_blocks[k].key, f_fc - thr + sdv * zi, xcap / len(z), demand_bid=True))
         flows = flows_on(fc_ic, fc_x) if (flows_on is not None and links) else None
         for k, (name, fp, f_fc, cap, xcap, thr, share) in links.items():
             if flows is not None:
-                f_imp = share * np.clip(flows[0][:, k], 0.0, cap)
-                f_exp = share * np.clip(flows[1][:, k], 0.0, xcap)
+                net = share * (np.clip(flows[0][:, cols[k]].sum(1), 0.0, cap)
+                               - np.clip(flows[1][:, cols[k]].sum(1), 0.0, xcap))
+                # holders nominating opposite directions are netted by the link operator: one physical flow
+                f_imp, f_exp = np.clip(net, 0.0, None), np.clip(-net, 0.0, None)
             else:
                 spread = gb_forecast - f_fc
                 f_imp = np.where(spread > thr, share * cap, 0.0)
@@ -1485,10 +1516,16 @@ class GBMarketModel(ModelBase):
                     v_imp = np.broadcast_to(np.asarray(imp.value, dtype=float), (H,))
                     v_exp = np.broadcast_to(np.asarray(exp.value, dtype=float), (H,))
                     fp = v_imp - IC_SPREAD                          # the neighbour's price
-                    offers.append(Block(len(offers), fp + IC_NOMINATION_COST, np.clip(cap - f_imp + f_exp, 0.0, None)))
-                    o_ref.append(("xtrade", (v_imp, name)))
-                    bids.append(Block(len(bids), fp - IC_NOMINATION_COST, np.clip(cap - f_exp + f_imp, 0.0, None)))
-                    b_ref.append(("xtrade", (v_exp, name)))
+                    # each holder re-trades its share at its own view of the neighbour's intraday price
+                    # (the day-ahead price + intraday_sd x z_i; scenario ic_dispersion)
+                    z = self._holder_quantiles()
+                    sdv = self._holder_sd("intraday", fp) if len(z) > 1 else 0.0
+                    up, dn = np.clip(cap - f_imp + f_exp, 0.0, None), np.clip(cap - f_exp + f_imp, 0.0, None)
+                    for zi in z:
+                        offers.append(Block(len(offers), fp + IC_NOMINATION_COST + sdv * zi, up / len(z)))
+                        o_ref.append(("xtrade", (v_imp, name)))
+                        bids.append(Block(len(bids), fp - IC_NOMINATION_COST + sdv * zi, dn / len(z)))
+                        b_ref.append(("xtrade", (v_exp, name)))
                     continue
             if name not in IMPLICIT_IC_MARKETS or policy_kind == "bm_policy":
                 # explicitly allocated links, and in real time every link (cross-border flows are fixed at gate
