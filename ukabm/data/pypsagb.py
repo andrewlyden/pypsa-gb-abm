@@ -26,6 +26,9 @@ SNAPSHOT = Path(__file__).resolve().parents[2] / "data" / "pypsagb_snapshot"
 EXTERNAL = Path(__file__).resolve().parents[2] / "data" / "external"
 # Hourly demand, wind and solar profiles built from NESO and Elexon open data by
 # scripts/build_profiles.py (onshore and offshore wind separately). Used when the file for the profile
+# Elexon FUELHH interconnector fuel types by neighbouring market (the keys of interconnector_mw_by_market)
+IC_LINK_MARKET = {"INTFR": "FR", "INTIFA2": "FR", "INTELEC": "FR", "INTNED": "NL", "INTNEM": "BE", "INTVKL": "DK1",
+                  "INTNSL": "NO2", "INTIRL": "SEM", "INTEW": "SEM", "INTGRNL": "SEM"}
 # year exists; otherwise the profile in the PyPSA-GB snapshot (ESPENI, one wind shape) is used.
 PROFILES = Path(__file__).resolve().parents[2] / "data" / "profiles"
 # Starting fleet (vintages, zones, support) and contracted pipeline built from the DUKES station list
@@ -254,17 +257,44 @@ class PyPSAGBData:
     def _neighbour_shapes(self) -> pd.DataFrame:
         """Hourly neighbour price shapes, dimensionless. Continental zones are divided by the
         capacity-weighted continental mean of the profile year (so relative levels between borders
-        are kept); the SEM proxy is (1.25 - 0.75 * GB wind CF) normalised to mean 1, since Irish
-        and GB wind are strongly correlated and SEM is gas-marginal most hours."""
+        are kept). The SEM: its observed day-ahead price over its own mean where the year's file has it
+        (scripts/fetch_sem_prices.py, Ember), else the proxy (1.25 - 0.75 * GB wind CF) normalised to mean 1,
+        since Irish and GB wind are strongly correlated and SEM is gas-marginal most hours."""
         prices = pd.read_csv(EXTERNAL / f"neighbour_prices_{self.profile_year}.csv").iloc[:len(self.profiles)]
         self.neighbour_prices_eur = prices          # observed day-ahead prices of the profile year, EUR/MWh
         caps = self.interconnector_mw_by_market(self.profile_year)
-        w = pd.Series({k: v for k, v in caps.items() if k in prices.columns})
+        w = pd.Series({k: v for k, v in caps.items() if k in prices.columns and k != "SEM"})
         mean = float((prices[w.index].mean() * w).sum() / w.sum())
-        shape = prices / mean
-        sem = 1.25 - 0.75 * self.profiles.wind_cf.values
-        shape["SEM"] = sem / sem.mean()
+        shape = prices.drop(columns=["SEM"], errors="ignore") / mean
+        if "SEM" in prices and prices.SEM.notna().all():
+            shape["SEM"] = prices.SEM / prices.SEM.mean()
+        else:
+            sem = 1.25 - 0.75 * self.profiles.wind_cf.values
+            shape["SEM"] = sem / sem.mean()
         return shape
+
+    def observed_ic_flows(self, year: int) -> pd.DataFrame | None:
+        """Observed hourly net flow into GB (MW, + import) by neighbouring market in *year*
+        (data/outturn/ic_flows_hourly_<year>.csv, Elexon FUELHH by link, summed by market), or None without the
+        file. Gaps are filled with the link's mean."""
+        cache = self.__dict__.setdefault("_obs_flows", {})
+        if year in cache:
+            return cache[year]
+        f = Path(__file__).resolve().parents[2] / "data" / "outturn" / f"ic_flows_hourly_{year}.csv"
+        if not f.exists():
+            cache[year] = None
+            return None
+        links = pd.read_csv(f, index_col=0)
+        links.index = pd.to_datetime(links.index, utc=True)
+        hours = pd.date_range(f"{year}-01-01", periods=len(self.profiles), freq="h", tz="UTC")
+        links = links.reindex(hours)
+        links = links.fillna(links.mean()).fillna(0.0)
+        out = pd.DataFrame(index=range(len(links)))
+        for link, mkt in IC_LINK_MARKET.items():
+            if link in links:
+                out[mkt] = out.get(mkt, 0.0) + links[link].values.astype(float)
+        cache[year] = out
+        return out
 
     # -------------------------------------------------------------- helpers
     def _ic_in_service(self, year: int) -> pd.DataFrame:

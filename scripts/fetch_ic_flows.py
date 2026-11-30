@@ -38,7 +38,7 @@ def fetch(year: int) -> pd.DataFrame:
     f = f[pd.to_datetime(f.settlementDate).dt.year == year]
     ic = f[f.fuelType.str.startswith("INT")].pivot(index="startTime", columns="fuelType", values="generation")
     ic.index = pd.to_datetime(ic.index, utc=True)
-    return ic.sort_index().resample("h").mean().round(0).astype(int)
+    return ic.sort_index().resample("h").mean().round(0).astype("Int64")
 
 
 if __name__ == "__main__":

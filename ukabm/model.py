@@ -27,7 +27,7 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, INTRADAY_ONLY_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS,
                      FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
-                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, BM_STARTS, START_FUEL, INTEGRATED_SUPPLY, IC_NOMINATION_COST, IC_TRADER_DISPERSION, IC_RAMP_MW_PER_H, REGO_PRICE,
+                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, BM_STARTS, START_FUEL, INTEGRATED_SUPPLY, IC_NOMINATION_COST, IC_TRADER_DISPERSION, IC_RAMP_MW_PER_H, NEIGHBOUR_RESPONSE, TYNDP_LEVELS, REGO_PRICE,
                      CFD_FROM_AR4_OFFER)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
@@ -560,6 +560,80 @@ class GBMarketModel(ModelBase):
             return IC_NOMINATION_COST
         return IC_SPREAD
 
+    def neighbour_level(self, mkt, year, ref):
+        """Mean price (real GBP/MWh) of neighbouring market *mkt* in a future *year* (scenario neighbour_prices
+        "tyndp"; config.TYNDP_LEVELS): to 2025 the level calibrated on 2025 (IC_PRICE_LEVEL x the CCGT running cost
+        *ref* x the market's relative level in the profile year), blended linearly into TYNDP's 2030 level, then
+        TYNDP's levels interpolated to 2050 and held."""
+        shape = self.data.neighbour_price_shape
+        base = ref * IC_PRICE_LEVEL[mkt if mkt in IC_PRICE_LEVEL else "continent"] * float(np.mean(shape[mkt].values))
+        t = self._tyndp_levels().get(mkt)
+        y0 = TYNDP_LEVELS["blend_from"]
+        if not t or year <= y0:
+            return base
+        ys = sorted(t)
+        if year < ys[0]:
+            w = (year - y0) / (ys[0] - y0)
+            return (1 - w) * base + w * t[ys[0]]
+        return float(np.interp(year, ys, [t[y] for y in ys]))
+
+    def _tyndp_levels(self):
+        """{market: {anchor year: real 2024 GBP/MWh}} from data/external/tyndp_zone_mean_prices.csv."""
+        if getattr(self, "_tyndp_cache", None) is None:
+            from pathlib import Path
+            f = Path(__file__).resolve().parents[1] / "data" / "external" / "tyndp_zone_mean_prices.csv"
+            t = pd.read_csv(f)
+            gbp = history_value("gbp_per_eur", 2024, "raw")
+            out = {}
+            for year, edition, scen, to_2024 in TYNDP_LEVELS["anchors"]:
+                rows = t[(t.edition == edition) & (t.scenario == scen) & (t.year == year)]
+                node = rows.groupby("node").mean_eur_mwh.mean()          # weather years or scenarios, equal weights
+                for mkt, w in TYNDP_LEVELS["zones"].items():
+                    have = {n: x for n, x in w.items() if n in node.index}
+                    if have:
+                        lv = sum(node[n] * x for n, x in have.items()) / sum(have.values())
+                        out.setdefault(mkt, {})[year] = float(lv) * to_2024 * gbp
+            self._tyndp_cache = out
+        return self._tyndp_cache
+
+    def neighbour_curve(self, year):
+        """GB's trade moves each neighbouring market's price (scenario neighbour_response; config.NEIGHBOUR_RESPONSE):
+        {market: (slope GBP/MWh per MW of GB's net import from the market's group, the group's observed net import by
+        hour (back-cast years, else 0), the group's markets)}. Needs interconnector_blocks(year) first. Empty when off."""
+        fps = (getattr(self, "_ic_fp", None) or {}).get(year)
+        if not self.scenario.get("neighbour_response", True) or not fps:
+            return {}
+        cfg = NEIGHBOUR_RESPONSE
+        dem = self._neighbour_demand_twh(year)
+        obs = self.data.observed_ic_flows(self.data.profile_year) if self._ic_observed.get(year) else None
+        out = {}
+        for g, mkts in cfg["groups"].items():
+            have = [m for m in mkts if m in fps]
+            q = sum(dem.get(c, 0.0) for c in cfg["countries"][g]) * 1e6 / 8760.0
+            if not have or q <= 0:
+                continue
+            level = float(np.mean([np.mean(fps[m]) for m in have]))
+            slope = float(cfg["elasticity"]) * max(level, 1.0) / q
+            f_obs = np.zeros(self.H)
+            if obs is not None:
+                f_obs = sum((obs[m].values[:self.H] for m in have if m in obs), np.zeros(self.H))
+            for m in have:
+                out[m] = (slope, f_obs, tuple(have))
+        return out
+
+    def _neighbour_demand_twh(self, year):
+        """Annual demand (TWh) by country from FES 2025 ES2 for the model's FES pathway (2024 before 2024)."""
+        if getattr(self, "_es2_cache", None) is None:
+            from pathlib import Path
+            self._es2_cache = pd.read_csv(Path(__file__).resolve().parents[1] / "data" / "external" /
+                                          "fes2025_es2_demand_twh.csv")
+        t = self._es2_cache
+        pw = str(self.scenario.get("fes_pathway", "Holistic Transition"))
+        pw = {"Ten Year Forecast": "10YF", "none": "Holistic Transition"}.get(pw, pw)
+        rows = t[t["FES Pathway Alignment"].str.split(", ").apply(lambda xs: pw in xs)]
+        col = str(min(max(int(year), 2024), 2050))
+        return {c: float(r[col]) for c, r in rows.groupby("Country").first().iterrows() if pd.notna(r[col])}
+
     def interconnector_blocks(self, year):
         """Interconnector trade, one import offer and one export bid per neighbouring market.
 
@@ -585,12 +659,18 @@ class GBMarketModel(ModelBase):
         fx = history_value("gbp_per_eur", year, "raw") if (
             self.policy.history_basis == "nominal" and year == self.data.profile_year) else None
         observed = self.data.neighbour_prices_eur if fx else None
+        self.__dict__.setdefault("_ic_observed", {})[year] = observed is not None   # back-cast: anchored on observed flows
         imports, exports = [], []
         for k, (mkt, mw) in enumerate(sorted(caps.items())):
             if observed is not None and mkt in observed:
                 fp = observed[mkt].values * fx
-            else:
+            elif self.scenario.get("neighbour_prices", "tyndp") == "tyndp":
+                own = shape[mkt].values / float(np.mean(shape[mkt].values))   # the market's own hourly shape
+                fp = self.neighbour_level(mkt, year, ref) * own
+            else:                       # the earlier rule (neighbour_prices "srmc")
                 fp = ref * decarb * IC_PRICE_LEVEL[mkt if mkt in IC_PRICE_LEVEL else "continent"] * shape[mkt].values
+            self.__dict__.setdefault("_ic_fp", {}).setdefault(year, {})[mkt] = np.broadcast_to(
+                np.asarray(fp, dtype=float), (self.H,))
             # links with no day-ahead allocation (config.INTRADAY_ONLY_IC_MARKETS) carry nothing day-ahead; their
             # capacity is cleared at the intraday stage (GBMarketModel._balance)
             da = 0.0 if mkt in INTRADAY_ONLY_IC_MARKETS else 1.0
@@ -599,6 +679,36 @@ class GBMarketModel(ModelBase):
             imports.append(Block(-1 - k, fp + sp, da * IC_AVAILABILITY * mw))
             exports.append(Block(-11 - k, fp - sp, da * IC_AVAILABILITY * mw, demand_bid=True))
         return imports, exports, sum(caps.values()), ref
+
+    def interconnector_tranches(self, year):
+        """The interconnector offers for the planner and the evaluator: each market's import offer and export bid in
+        NEIGHBOUR_RESPONSE["tranches"] equal tranches along the market group's supply curve (neighbour_curve; one block
+        each without it), the links coupled only intraday (the Irish links) at their intraday capacity. Returns
+        (imports, exports) lists of Blocks keyed as interconnector_blocks."""
+        imports, exports, _, _ = self.interconnector_blocks(year)
+        curve = self.neighbour_curve(year)
+        names = sorted(self.data.interconnector_mw_by_market(year))
+        icap = self.__dict__.get("_ic_intraday_cap", {})
+        cap_of = {name: (icap.get(name, 0.0) if name in INTRADAY_ONLY_IC_MARKETS else float(np.max(imports[k].avail)))
+                  for k, name in enumerate(names)}
+        gcap = {}
+        for name, (slope, f_obs, g) in curve.items():
+            gcap[g] = gcap.get(g, 0.0) + cap_of.get(name, 0.0)
+        n = int(NEIGHBOUR_RESPONSE["tranches"])
+        imp_t, exp_t = [], []
+        for k, name in enumerate(names):
+            ib, xb, cap = imports[k], exports[k], cap_of[name]
+            if name not in curve:
+                imp_t.append(Block(ib.key, ib.price, cap))
+                exp_t.append(Block(xb.key, xb.price, cap, demand_bid=True))
+                continue
+            slope, f_obs, g = curve[name]
+            cg = gcap[g]
+            for i in range(n):
+                q = (i + 0.5) / n * cg
+                imp_t.append(Block(ib.key, np.asarray(ib.price) + slope * (q - f_obs), cap / n))
+                exp_t.append(Block(xb.key, np.asarray(xb.price) - slope * (q + f_obs), cap / n, demand_bid=True))
+        return imp_t, exp_t
 
     def blocks(self, plants, year, carbon=None):
         out = []
@@ -1139,8 +1249,21 @@ class GBMarketModel(ModelBase):
                     ji, jx = len(plant_blocks) + k, len(plant_blocks) + len(ic_blocks) + k
                     fp = np.broadcast_to(np.asarray(allb[ji].price, dtype=float), (self.H,)) - IC_SPREAD
                     cap_i = self.__dict__.get("_ic_intraday_cap", {}).get(name, 0.0)
-                    f_imp = np.where(fp + IC_SPREAD < price, cap_i, 0.0)
-                    f_exp = np.where(fp - IC_SPREAD > price, cap_i, 0.0)
+                    nc = self.neighbour_curve(year).get(name)
+                    if nc is not None:
+                        # the coupled intraday auction (scenario neighbour_response): the SEM's price rises with GB's
+                        # import (slope, anchored on the observed price at the observed flow in back-cast years), so the
+                        # flow stops where the two prices meet, beyond losses (IC_NOMINATION_COST)
+                        slope, f_obs, _ = nc
+                        c = IC_NOMINATION_COST
+                        anchor = fp - slope * f_obs
+                        f = np.where(price - c > anchor, (price - c - anchor) / slope,
+                                     np.where(price + c < anchor, (price + c - anchor) / slope, 0.0))
+                        f = np.clip(f, -cap_i, cap_i)
+                        f_imp, f_exp = np.clip(f, 0.0, None), np.clip(-f, 0.0, None)
+                    else:
+                        f_imp = np.where(fp + IC_SPREAD < price, cap_i, 0.0)
+                        f_exp = np.where(fp - IC_SPREAD > price, cap_i, 0.0)
                     r = ic_ramp_limit(name, year)
                     if r is not None and self.scenario.get("ic_ramp", "irish") in ("irish", "all"):   # ramp limit
                         net = ramp_limited(f_imp - f_exp, r)
@@ -1382,13 +1505,27 @@ class GBMarketModel(ModelBase):
         cols = {}
         fc_ic = [b for j, b in enumerate(fc_ic) if j not in links]
         fc_x = [b for j, b in enumerate(fc_x) if j not in links]
+        # GB's summed flow into a market group moves its price (scenario neighbour_response): the i-th holder by its
+        # view imports at the group's i-th share of capacity, so its offer carries that price rise (and the
+        # export side the fall), measured from the observed flow in back-cast years
+        curve = self.neighbour_curve(year)
+        gcap = {}
+        for k, (name, fp, f_fc, cap, xcap, thr, share) in links.items():
+            if name in curve:
+                g = curve[name][2]
+                gcap[g] = gcap.get(g, 0.0) + cap
+        n = len(z)
         for k, (name, fp, f_fc, cap, xcap, thr, share) in links.items():
             sdv = self._holder_sd("day_ahead", fp) if len(z) > 1 else 0.0
+            slope, f_obs, g = curve.get(name, (0.0, 0.0, None))
+            cg = gcap.get(g, cap)
             cols[k] = []
-            for zi in z:
+            for i, zi in enumerate(z):
+                up = slope * ((i + 0.5) / n * cg - f_obs)
+                down = slope * ((n - i - 0.5) / n * cg + f_obs)
                 cols[k].append(len(fc_ic))
-                fc_ic.append(Block(ic_blocks[k].key, f_fc + thr + sdv * zi, cap / len(z)))
-                fc_x.append(Block(x_blocks[k].key, f_fc - thr + sdv * zi, xcap / len(z), demand_bid=True))
+                fc_ic.append(Block(ic_blocks[k].key, f_fc + thr + sdv * zi + up, cap / n))
+                fc_x.append(Block(x_blocks[k].key, f_fc - thr + sdv * zi - down, xcap / n, demand_bid=True))
         flows = flows_on(fc_ic, fc_x) if (flows_on is not None and links) else None
         for k, (name, fp, f_fc, cap, xcap, thr, share) in links.items():
             if flows is not None:
@@ -1556,6 +1693,20 @@ class GBMarketModel(ModelBase):
                               np.clip(mw + net, 0.0, None)))
             b_ref.append(("storage", tech))
         caps = self.data.interconnector_mw_by_market(year)
+        # the market groups' nominated net import and spare capacity, for the price response of intraday re-trades
+        id_curve, g_net, g_up, g_dn = {}, {}, {}, {}
+        if policy_kind == "intraday_policy":
+            id_curve = self.neighbour_curve(year)
+            gro = self.scenario.get("ic_growth", 1.0) ** max(year - 2025, 0)
+            for k, name in enumerate(names):
+                if name in id_curve and allb[n_plant + k].value is not None:
+                    g = id_curve[name][2]
+                    fi = np.broadcast_to(np.asarray(allb[n_plant + k].avail, dtype=float), (H,))
+                    fe = np.broadcast_to(np.asarray(allb[n_plant + n_import + k].avail, dtype=float), (H,))
+                    cp = IC_AVAILABILITY * caps.get(name, 0.0) * gro
+                    g_net[g] = g_net.get(g, 0.0) + fi - fe
+                    g_up[g] = g_up.get(g, 0.0) + np.clip(cp - fi + fe, 0.0, None)
+                    g_dn[g] = g_dn.get(g, 0.0) + np.clip(cp - fe + fi, 0.0, None)
         for k, name in enumerate(names):             # implicitly coupled links re-trade in real time
             ji, jx = n_plant + k, n_plant + n_import + k
             if name in INTRADAY_ONLY_IC_MARKETS and policy_kind == "intraday_policy":
@@ -1598,10 +1749,16 @@ class GBMarketModel(ModelBase):
                     z = self._holder_quantiles()
                     sdv = self._holder_sd("intraday", fp) if len(z) > 1 else 0.0
                     up, dn = np.clip(cap - f_imp + f_exp, 0.0, None), np.clip(cap - f_exp + f_imp, 0.0, None)
-                    for zi in z:
-                        offers.append(Block(len(offers), fp + IC_NOMINATION_COST + sdv * zi, up / len(z)))
+                    slope, f_obs, g = id_curve.get(name, (0.0, 0.0, None))
+                    gn = g_net.get(g, 0.0)
+                    n = len(z)
+                    for i, zi in enumerate(z):
+                        # the neighbour's price at the group's flow after this holder's share (from the observed flow)
+                        rise = slope * (gn + (i + 0.5) / n * g_up.get(g, 0.0) - f_obs)
+                        fall = slope * (gn - (n - i - 0.5) / n * g_dn.get(g, 0.0) - f_obs)
+                        offers.append(Block(len(offers), fp + IC_NOMINATION_COST + sdv * zi + rise, up / n))
                         o_ref.append(("xtrade", (v_imp, name)))
-                        bids.append(Block(len(bids), fp - IC_NOMINATION_COST + sdv * zi, dn / len(z)))
+                        bids.append(Block(len(bids), fp - IC_NOMINATION_COST + sdv * zi + fall, dn / n))
                         b_ref.append(("xtrade", (v_exp, name)))
                     continue
             if name not in IMPLICIT_IC_MARKETS or policy_kind == "bm_policy":

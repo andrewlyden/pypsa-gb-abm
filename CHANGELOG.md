@@ -6,6 +6,21 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Neighbouring markets (30 Nov 2026)
+
+* **Observed SEM prices** in back-cast years (Ember, hours moved back 24 to match ENTSO-E; `scripts/fetch_sem_prices.py`),
+  replacing the GB-wind proxy; Elexon flows by link for 2021-2025 (`data/outturn/ic_flows_hourly_<year>.csv`).
+* **The neighbours' prices respond to GB's trade** (`neighbour_response`): constant elasticity 1.0 on FES 2025 ES2
+  demand, by market group (the continent with Germany, Norway, the SEM), anchored on observed prices and flows in
+  back-cast years. Used by the holders' nominations and intraday re-trades, the Irish links' coupled intraday flow (now
+  on losses only) and the planner's and evaluator's trade offers (`interconnector_tranches`, which now include the
+  Irish links).
+* **Future price levels from TYNDP** (`neighbour_prices` "tyndp"): 2025's calibrated level blended into TYNDP 2024
+  National Trends 2030, then TYNDP 2026 National Trends+ 2050; each market on its own observed hourly shape. 2050:
+  continent GBP 44-62, Norway 16, SEM 14 (the earlier rule: continent about 62, SEM 100).
+* **2025 back-cast:** Irish exports 8.6 -> 7.1 TWh (7.2), hours at full export 0.60 -> 0.39 (0.17); gross exports
+  17.3 -> 15.5 TWh (14.7).
+
 ### Interconnector capacity holders (30 Nov 2026)
 
 * **Several holders per explicitly allocated link** (`ic_dispersion` "holders", default; `off` keeps one holder).
