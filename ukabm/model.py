@@ -3309,17 +3309,21 @@ class GBMarketModel(ModelBase):
         def solve(offers, bids):   # solved week by week (168 hours) so each LP stays small
             parts = []
             icr = ranked(ic_flex, offers, bids) if ic_flex else None
+            jobs = []
             for k in range(0, len(hours), 168):
                 sl = slice(k, k + 168)
                 b_k = [(n_, side, lim[sl]) for n_, side, lim in bnds] if bnds else None
-                parts.append(netmod.redispatch(self.data, plants, blocks, dem[sl], sched[sl], avail[sl], offers[sl],
-                                               bids[sl], links, lpu.iloc[sl].reset_index(drop=True),
-                                               injection=inj.iloc[sl].reset_index(drop=True), boundaries=b_k,
-                                               zone_map=zmap,
-                                               ic_flex=[tuple(a[sl] if isinstance(a, np.ndarray) else a for a in e)
-                                                        for e in icr] if icr else None,
-                                               store_flex=[tuple(a[sl] if isinstance(a, np.ndarray) else a for a in e)
-                                                           for e in store_flex] if store_flex else None))
+                jobs.append(((dem[sl], sched[sl], avail[sl], offers[sl], bids[sl], links,
+                              lpu.iloc[sl].reset_index(drop=True)),
+                             dict(injection=inj.iloc[sl].reset_index(drop=True), boundaries=b_k, zone_map=zmap,
+                                  ic_flex=[tuple(a[sl] if isinstance(a, np.ndarray) else a for a in e)
+                                           for e in icr] if icr else None,
+                                  store_flex=[tuple(a[sl] if isinstance(a, np.ndarray) else a for a in e)
+                                              for e in store_flex] if store_flex else None)))
+            # the weeks are independent LPs: scenario network_workers > 1 solves them in parallel processes (the
+            # same results; keep 1 inside the gap and ensemble runners, which already run one process per scenario)
+            parts = netmod.redispatch_many(self.data, plants, blocks, jobs,
+                                           workers=int(self.scenario.get("network_workers", 1)))
             o = {key: np.concatenate([p_[key] for p_ in parts]) for key in ("cost_h", "up", "down", "shed", "ic_up", "ic_down")}
             for key in ("st_up", "st_down"):
                 techs_ = sorted({t for p_ in parts for t in p_[key]})

@@ -21,6 +21,23 @@ import pandas as pd
 log = logging.getLogger(__name__)
 
 
+def redispatch_many(data, plants, blocks, jobs, workers=1):
+    """redispatch() for several independent hour windows (*jobs*: tuples of its remaining positional arguments and a
+    dict of keyword arguments), in *workers* processes when more than one. Each window is its own LP, so the results
+    are those of solving them one by one; the workers get only what the LP reads (bus table, demand shares, each
+    plant's id and zone, each block's plant id)."""
+    if workers <= 1 or len(jobs) <= 1:
+        return [redispatch(data, plants, blocks, *a, **kw) for a, kw in jobs]
+    from concurrent.futures import ProcessPoolExecutor
+    from types import SimpleNamespace
+    d = SimpleNamespace(buses=data.buses, zone_demand_share=data.zone_demand_share)
+    pl = [SimpleNamespace(pid=p.pid, zone=p.zone) for p in plants]
+    bl = [SimpleNamespace(key=b.key) for b in blocks]
+    with ProcessPoolExecutor(max_workers=min(workers, len(jobs))) as ex:
+        futs = [ex.submit(redispatch, d, pl, bl, *a, **kw) for a, kw in jobs]
+        return [f.result() for f in futs]
+
+
 def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, links, link_pu=None, injection=None,
                boundaries=None, zone_map=None, ic_flex=None, store_flex=None):
     """Least-cost BM-style redispatch for the sample hours.
