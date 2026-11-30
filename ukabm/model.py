@@ -3258,7 +3258,8 @@ class GBMarketModel(ModelBase):
         # batteries and pumped storage in the redispatch (scenario constraint_storage, default True): within the power
         # left after their day-ahead position and the response they hold, discharge more (charge less) at their water
         # value / sqrt(efficiency) and charge more (discharge less) at x sqrt(efficiency), as in the energy Balancing
-        # Mechanism (storage_water_value). Their energy limit enters through the water value, not a state of charge
+        # Mechanism (storage_water_value). Within each day their deviation nets to zero and stays within half their
+        # energy (network.redispatch)
         store_flex = None
         if self.scenario.get("constraint_storage", True):
             store_flex = []
@@ -3278,7 +3279,8 @@ class GBMarketModel(ModelBase):
                 for p in sp:
                     share[p.zone] = share.get(p.zone, 0.0) + p.mw / tot
                 for z, s in share.items():
-                    store_flex.append((z, tech, s * up, (lam / e)[hours], s * dn, (lam * e)[hours]))
+                    store_flex.append((z, tech, s * up, (lam / e)[hours], s * dn, (lam * e)[hours],
+                                       s * mw * float(STORAGE_TECHS[tech]), float(e)))
         mode = self.scenario.get("constraint_offers", "equilibrium")
         if mode == "observed":     # gas offers at the uplift measured on accepted BM offers (config.BM_OFFERS)
             for j, b in enumerate(blocks):

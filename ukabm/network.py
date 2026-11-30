@@ -35,8 +35,11 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
     include outages; the links crossing it should then carry their physical capacity). zone_map: optional
     {zone: merged zone}; zones mapped to one merged zone become one bus (the boundary model, where the
     zones between two boundaries are interchangeable), linked by links that never bind.
-    store_flex: optional list of (zone, tech, up MW (S,), up price (S,), down MW (S,), down price (S,)): storage that
-    can discharge more or charge less (up) and charge more or discharge less (down), at its water value.
+    store_flex: optional list of (zone, tech, up MW (S,), up price (S,), down MW (S,), down price (S,)[, energy MWh,
+    sqrt(round-trip efficiency)]): storage that can discharge more or charge less (up) and charge more or discharge less
+    (down), at its water value. With the energy and efficiency, its deviation from schedule nets to zero within each
+    day (losses included) and its cumulative deviation stays within +/- half its energy (the scheduled state of charge
+    is not tracked: ASSUMPTION, mid-range on average).
     ic_flex: optional list of (zone, up MW (S,), up price (S,), down MW (S,), down price (S,)[, up settlement price,
     down settlement price]): NESO's cross-border
     counter-trades at an interconnector's landing zone, importing more (or exporting less) at the up price and
@@ -128,7 +131,11 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
             ic_names.append((f"icd{k}", "d", np.asarray(dset, float)))
 
     st_names = []
-    for k, (zone, tech, ucap, ucost, dcap, dcost) in enumerate(store_flex or []):
+    st_energy = {}
+    for k, entry in enumerate(store_flex or []):
+        zone, tech, ucap, ucost, dcap, dcost = entry[:6]
+        if len(entry) >= 8:
+            st_energy[k] = (float(entry[6]), float(entry[7]))
         z = zm.get(zone, zone) if zone_map else zone
         if z not in set(buses["name"]) and z not in n.buses.index:
             continue
@@ -162,8 +169,33 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
             rhs = xr.DataArray(np.asarray(limit, dtype=float), coords={"snapshot": n_.snapshots}, dims="snapshot")
             m.add_constraints(flow <= rhs, name=f"Boundary-{name}")
 
+    def storage_limits(n_):
+        if not st_energy:
+            return
+        m = n_.model
+        gp = m["Generator-p"]
+        snaps = list(n_.snapshots)
+        for k, (energy, se) in st_energy.items():
+            expr = None                                   # energy into storage, MWh per hour, versus its schedule
+            if f"stu{k}" in n_.generators.index:
+                expr = gp.sel(name=f"stu{k}") * (-1.0 / se)
+            if f"std{k}" in n_.generators.index:
+                t = gp.sel(name=f"std{k}") * (-se)
+                expr = t if expr is None else expr + t
+            if expr is None:
+                continue
+            for d0 in range(0, len(snaps), 24):
+                m.add_constraints(expr.sel(snapshot=snaps[d0:d0 + 24]).sum() == 0, name=f"StoreDay-{k}-{d0}")
+            cum = expr.cumsum("snapshot")                 # days net to zero, so the running sum restarts each day
+            m.add_constraints(cum <= 0.5 * energy, name=f"StoreHi-{k}")
+            m.add_constraints(cum >= -0.5 * energy, name=f"StoreLo-{k}")
+
+    def extra(n_, snapshots_):
+        boundary_limits(n_, snapshots_)
+        storage_limits(n_)
+
     status, cond = n.optimize(solver_name="highs", solver_options={"output_flag": False}, progress=False,
-                              include_objective_constant=False, extra_functionality=boundary_limits)
+                              include_objective_constant=False, extra_functionality=extra)
     if status != "ok":
         raise RuntimeError(f"redispatch failed: {status} {cond}")
     gen = n.generators_t.p

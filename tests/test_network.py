@@ -262,3 +262,26 @@ def test_network_stage_2025_constraint_cost_and_post_bm_mix():
     # redispatch turns wind down and gas up, so post-BM CI is higher
     assert r.bm_net_wind_onshore + r.bm_net_wind_offshore < 0 < r.bm_net_ccgt + r.bm_net_ocgt
     assert r.intensity_neso_post_bm_g_kwh > r.intensity_neso_g_kwh
+
+
+def test_storage_in_the_redispatch_nets_to_zero_within_the_day():
+    """Storage in zone S (cheap, 400 MWh) can help a constraint only by shifting energy within the day: its deviation
+    from schedule nets to zero each day and stays within half its energy (network.redispatch store_flex)."""
+    S = 24
+    data = SimpleNamespace(buses=pd.DataFrame({"name": ["N", "S"], "x": [0.0, 0.0], "y": [1.0, 0.0]}),
+                           zone_demand_share=pd.Series({"N": 0.0, "S": 1.0}))
+    plants = [SimpleNamespace(pid=1, zone="N"), SimpleNamespace(pid=2, zone="S")]
+    blocks = [SimpleNamespace(key=1), SimpleNamespace(key=2)]
+    wind = np.where(np.arange(S) < 12, 300.0, 100.0)          # windy half the day: the boundary binds
+    sched = np.column_stack([wind, 300.0 - wind])
+    avail = np.column_stack([wind, np.full(S, 500.0)])
+    offers = np.tile([0.0, 80.0], (S, 1))
+    bids = np.tile([-40.0, 40.0], (S, 1))
+    links = pd.DataFrame([dict(name="NS", bus0="N", bus1="S", p_nom=100.0)])
+    st = [("S", "battery", np.full(S, 200.0), np.full(S, 10.0), np.full(S, 200.0), np.full(S, 9.0), 400.0, 1.0)]
+    out = redispatch(data, plants, blocks, np.full(S, 300.0), sched, avail, offers, bids, links, store_flex=st)
+    up, dn = out["st_up"].get("battery", np.zeros(S)), out["st_down"].get("battery", np.zeros(S))
+    assert np.isclose(up.sum(), dn.sum(), atol=1e-3)                       # nets to zero over the day
+    assert np.max(np.abs(np.cumsum(dn - up))) <= 200.0 + 1e-3              # within half its energy
+    free = redispatch(data, plants, blocks, np.full(S, 300.0), sched, avail, offers, bids, links, store_flex=[st[0][:6]])
+    assert free["st_up"]["battery"].sum() > up.sum() + 100                 # without the energy limit it over-helps
