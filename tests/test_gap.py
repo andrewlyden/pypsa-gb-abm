@@ -72,10 +72,13 @@ def test_system_cost_components_and_evaluator_consistency(run2030):
     # least-cost dispatch of the same 2025 fleet is no dearer than the market outcome, and close to it
     ev = total(evaluate(m, 2025, m.plants, loads[2025])["costs"]) / 1e9
     assert ev <= r.loc[2025, "syscost_bn"] * 1.001
-    # within 7 %: the realised year carries forecast error, balancing and the explicitly allocated links
-    # (items 58, 61), which the evaluator's coupled, two-stage dispatch partly avoids, and self-dispatch
-    # (firms commit on their own price forecasts: 2-3 % of the year's cost, docs/self_dispatch.md)
-    assert ev >= r.loc[2025, "syscost_bn"] * 0.93
+    # within 8 %: the realised year carries forecast error, balancing and the explicitly allocated links
+    # (items 58, 61), which the evaluator's coupled, two-stage dispatch partly avoids, self-dispatch
+    # (firms commit on their own price forecasts: 2-3 % of the year's cost, docs/self_dispatch.md), and
+    # support-driven biomass: on the Renewables Obligation the conversions run (14.3 TWh in 2025, seed 1) at
+    # their sourced fuel cost (about GBP 106/MWh), where least-cost dispatch imports instead (0.2 TWh):
+    # about GBP 1bn a year of real resource cost (30 Nov 2026; the bound was 7 % before the biomass fuel fix)
+    assert ev >= r.loc[2025, "syscost_bn"] * 0.92
 
 
 def test_planner_without_new_build_reproduces_the_starting_fleet(run2030):

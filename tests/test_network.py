@@ -82,8 +82,9 @@ def test_interconnector_injection_at_landing_zones():
     res = m.run_market(2025, m.active(2025))
     hours = np.arange(0, m.H, 97)
     inj = m.interconnector_injection(2025, res, hours)
-    imports = res["disp"][:, [j for j, b in enumerate(res["blocks"]) if -10 < b.key < 0]].sum(1)
-    assert np.allclose(inj.sum(1).values, (imports - res["export"])[hours])
+    # the flows after balancing (ic_net_flows: day-ahead flows plus the intraday and NESO re-trades), as metered
+    net = sum(np.asarray(v, dtype=float) for v in m.ic_net_flows(2025, res).values())
+    assert np.allclose(inj.sum(1).values, net[hours])
     landing = set(m.data._ic_in_service(2025).zone)
     assert set(inj.columns[(inj.abs() > 1e-6).any()]) <= landing
     # north of B6 only Moyle (SEM, Z5) lands; most capacity lands in southern England

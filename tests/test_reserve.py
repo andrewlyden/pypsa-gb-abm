@@ -121,8 +121,9 @@ def test_evaluator_with_and_without_the_requirement(run2030):
     finally:
         del m.scenario["reserve"]
     # with unit commitment (item 57) and commitment on the day-ahead forecast (item 58) an uncommitted
-    # CCGT holds no reserve, so a small shortfall can be cheaper than committing more plant
-    assert on["reserve_shortfall_mwh"] < 1e4 and off["reserve_shortfall_mwh"] == 0.0
+    # CCGT holds no reserve, so a small shortfall can be cheaper than committing more plant: under 0.01 % of the
+    # year's energy (18.7 GWh in 2030 once start-up fuel counts in commitment, 30 Nov 2026; was under 10 GWh)
+    assert on["reserve_shortfall_mwh"] < 1e-4 * float(load.sum()) and off["reserve_shortfall_mwh"] == 0.0
     assert total(off["costs"]) <= total(on["costs"]) <= total(off["costs"]) * 1.02
 
 

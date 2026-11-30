@@ -25,6 +25,16 @@ branches (not yet merged).
 | Forwards and PPAs | forward premium ex post 21–30 % / ≈ 8 % (BMRP) | new-build fixed-price PPAs: none | – | Weak; not yet reviewed in this pass |
 | Total balancing (BSUoS basis) | – | – | 1.43 / 2.29 GBP bn | Constraints, the other system services, reserve |
 
+**Subsidised biomass in the operation gap**
+- The agents run 14.3 TWh of biomass in 2025 (seed 1) under the Renewables Obligation, at its sourced fuel cost of about
+  GBP 106/MWh (Drax's accounts, 39 % efficiency).
+- The least-cost evaluator runs 0.2 TWh of the same fleet and imports instead.
+- That is about GBP 1bn a year of real resource cost, which is part of the operation gap. It was smaller before the
+  biomass fuel fix of 30 Nov.
+- It should shrink from 2027, when Drax's CfD caps output at a load factor of 0.27.
+- `tests/test_gap.py` now allows 8 % (was 7 %) between the realised and the least-cost operating cost of the 2025
+  fleet, for this reason.
+
 **Other volumes**
 - Biomass: 14.4 / 19.9 TWh. The model has no spot-market opportunity cost for Drax.
 - Pumped storage: 0.7 / 1.3 TWh. 1.36 GW is held for ancillary services, and storage has no role in the redispatch.

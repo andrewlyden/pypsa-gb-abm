@@ -50,7 +50,8 @@ def test_niv_policy_rule_and_switch():
 
 
 def test_bm_premium_applies_to_flexible_plant_only():
-    m = GBMarketModel(end=2025, network_every=0)
+    # the measured levels apply under the "observed" regime (the default is "best_response", docs/self_dispatch.md)
+    m = GBMarketModel({"policy": {"bm_offer_regime": "observed"}}, end=2025, network_every=0)
     g = m.gencos[0]
     ccgt = validate("bm_policy", decisions.RuleBased().bm_policy(m.observation(g, "bm_policy", tech="ccgt", year=2025)),
                     m.observation(g, "bm_policy", tech="ccgt", year=2025))
