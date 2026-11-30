@@ -54,6 +54,7 @@ SCENARIO_KEYS = {
     "bm_single_offer": "True (default): a gas unit's Balancing Mechanism offer is one price for energy balancing and constraint actions (BSC Section Q; Elexon stacks 2025: identical prices for flagged and unflagged acceptances of a unit in a period), so its markup is chosen against both, using its latest network stage's constraint acceptance; False: energy balancing alone",
     "bm_starts": "True (default): hot gas units not running are offered in the Balancing Mechanism from 0 MW, a start recovered over the minimum zero time at stable export limit (config.BM_STARTS); False: only committed headroom",
     "start_fuel": "True (default): start costs include start-up fuel at the year's fuel and carbon prices (config.START_FUEL), in the agents' market and the evaluator; False: wear only (the earlier rule)",
+    "constraint_ic_trades": "True (default): the network stage's redispatch can counter-trade on the interconnectors (NESO's SO-to-SO and GTMA trades) at the neighbour's price +/- BM_INTERCONNECTOR_PREMIUM, within each link's capacity; False: interconnector flows fixed (the earlier rule)",
     "cfd_bm_bid": "what a CfD unit bids to be turned down: 'contract_value' (default: strike - price, the difference payment it loses) or 'strike' (PyPSA-GB's convention)",
     "reserve": "overrides of config.RESERVE; `scale` multiplies the requirement (0 = off)",
     "supplier_logic": "decision maker of the supplier agents (default rules; item 59)",

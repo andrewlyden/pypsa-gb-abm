@@ -2746,6 +2746,11 @@ class GBMarketModel(ModelBase):
         icf = self.ic_net_flows(y, res)
         rec["imports_after_balancing_twh"] = sum(float(np.clip(v, 0, None).sum()) for v in icf.values()) / 1e6
         rec["exports_after_balancing_twh"] = sum(float(np.clip(-v, 0, None).sum()) for v in icf.values()) / 1e6
+        # NESO's cross-border counter-trades in the network stage (TWh; up = more net import)
+        rec["ic_counter_up_twh"] = net.get("ic_counter_up_twh", np.nan)
+        rec["ic_counter_down_twh"] = net.get("ic_counter_down_twh", np.nan)
+        rec["net_imports_metered_twh"] = (rec["imports_after_balancing_twh"] - rec["exports_after_balancing_twh"]
+                                          + np.nan_to_num(rec["ic_counter_up_twh"]) - np.nan_to_num(rec["ic_counter_down_twh"]))
         rec["gen_total"] = sum(gen.values()) / 1e6
         # Balancing Mechanism redispatch from the network stage (NaN in years without it):
         # net change by technology (TWh, + = turned up) and the post-redispatch NESO-basis CI
@@ -3093,6 +3098,27 @@ class GBMarketModel(ModelBase):
             links, lpu, bnds = self.network_boundaries(y, links, hours)
             zmap = self._zone_map
         dem = (res["demand"] - res["export"])[hours]
+        # NESO's cross-border counter-trades (SO-to-SO, GTMA): at each link's landing zones, import more (export less)
+        # or export more (import less) within the link's capacity, at the neighbour's price +/- the cross-border
+        # balancing premium (BM_INTERCONNECTOR_PREMIUM); scenario constraint_ic_trades
+        ic_flex = None
+        if self.scenario.get("constraint_ic_trades", True):
+            ic_flex = []
+            caps_y = self.data.interconnector_mw_by_market(y)
+            g_ic = self.scenario.get("ic_growth", 1.0) ** max(y - 2025, 0)
+            share = self.data.interconnector_landing_share(y)
+            kb = {b.key: b for b in res["blocks"] if -10 < b.key < 0}
+            for k, (mkt, net) in enumerate(self.ic_net_flows(y, res).items()):
+                b = kb.get(-1 - k)
+                if b is None:
+                    continue
+                v = b.value if b.value is not None else b.price
+                fp = np.broadcast_to(np.asarray(v, dtype=float), (self.H,))[hours] - IC_SPREAD
+                cap = IC_AVAILABILITY * caps_y.get(mkt, 0.0) * g_ic
+                nh = np.asarray(net, dtype=float)[hours]
+                for z, s in share[mkt].items():
+                    ic_flex.append((z, s * np.clip(cap - nh, 0.0, None), fp + BM_INTERCONNECTOR_PREMIUM,
+                                    s * np.clip(cap + nh, 0.0, None), fp - BM_INTERCONNECTOR_PREMIUM))
         mode = self.scenario.get("constraint_offers", "equilibrium")
         if mode == "observed":     # gas offers at the uplift measured on accepted BM offers (config.BM_OFFERS)
             for j, b in enumerate(blocks):
@@ -3109,8 +3135,10 @@ class GBMarketModel(ModelBase):
                 parts.append(netmod.redispatch(self.data, plants, blocks, dem[sl], sched[sl], avail[sl], offers[sl],
                                                bids[sl], links, lpu.iloc[sl].reset_index(drop=True),
                                                injection=inj.iloc[sl].reset_index(drop=True), boundaries=b_k,
-                                               zone_map=zmap))
-            o = {key: np.concatenate([p_[key] for p_ in parts]) for key in ("cost_h", "up", "down", "shed")}
+                                               zone_map=zmap,
+                                               ic_flex=[(z_, u[sl], uc[sl], d[sl], dc[sl]) for z_, u, uc, d, dc in ic_flex]
+                                               if ic_flex else None))
+            o = {key: np.concatenate([p_[key] for p_ in parts]) for key in ("cost_h", "up", "down", "shed", "ic_up", "ic_down")}
             o["zonal_price"] = pd.concat([p_["zonal_price"] for p_ in parts], ignore_index=True)
             o["flows"] = pd.concat([p_["flows"] for p_ in parts], ignore_index=True)
             return o
@@ -3138,7 +3166,8 @@ class GBMarketModel(ModelBase):
         self.network_results = {"zonal_price": zp, "flows": out["flows"], "year": y,
                                 "hours": hours, "weights": wts}
         return dict(constraint_cost_bn=float(wts @ out["cost_h"]) / 1e9, curtailment_twh=curtail / 1e6,
-                    shed_twh=float(wts @ out["shed"]) / 1e6, bm_net=bm_net)
+                    shed_twh=float(wts @ out["shed"]) / 1e6, bm_net=bm_net,
+                    ic_counter_up_twh=float(wts @ out["ic_up"]) / 1e6, ic_counter_down_twh=float(wts @ out["ic_down"]) / 1e6)
 
     def run(self):
         while self.year <= self.end:

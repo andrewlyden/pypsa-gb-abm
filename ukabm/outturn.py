@@ -67,6 +67,7 @@ METRICS = [
     ("other (CHP, waste, oil) (TWh)", lambda r: r.get("gen_other", 0.0), "gen_other"),
     ("imports after balancing (TWh; metered basis)", "imports_after_balancing_twh", "ic_imports_twh"),
     ("exports after balancing (TWh; metered basis)", "exports_after_balancing_twh", "ic_exports_twh"),
+    ("net imports after balancing and counter-trades (TWh; metered basis)", "net_imports_metered_twh", "ic_net_imports_twh"),
     ("imports (TWh)", "gen_imports", "ic_imports_twh"),
     ("exports (TWh)", "export_twh", "ic_exports_twh"),
     ("net imports (TWh)", lambda r: r["gen_imports"] - r["export_twh"], "ic_net_imports_twh"),
