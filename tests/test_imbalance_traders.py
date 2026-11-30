@@ -14,11 +14,9 @@ logging.disable(logging.INFO)
 
 
 @pytest.fixture(scope="module")
-def year2025():
-    m = GBMarketModel(end=2025, network_every=0)
-    m.year = 2025
-    plants = m.active(2025)
-    return m, m.run_market(2025, plants)
+def year2025(default_market_2025):
+    m, plants, res = default_market_2025
+    return m, res
 
 
 def test_traders_position_against_last_hours_spread_within_their_cap(year2025):

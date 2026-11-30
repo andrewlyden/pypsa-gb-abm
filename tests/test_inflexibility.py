@@ -59,10 +59,8 @@ def test_tranches_add_up_to_availability():
 
 
 @pytest.fixture(scope="module")
-def market2025():
-    m = GBMarketModel(end=2025, network_every=0)
-    plants = m.active(2025)
-    return m, plants, m.run_market(2025, plants)
+def market2025(default_market_2025):
+    return default_market_2025
 
 
 def test_inertia_forces_synchronous_plant_on(market2025):

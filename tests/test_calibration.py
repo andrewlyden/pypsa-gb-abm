@@ -67,9 +67,9 @@ def test_legacy_fleet_overrides():
     assert m.plant_srmc(ccgt[0], 2025) > m.plant_srmc(ccgt[-1], 2025)   # older plant costs more
 
 
-def test_2025_comparison_table():
-    m = GBMarketModel(end=2025, network_every=0)
-    r = m.run().loc[2025]
+def test_2025_comparison_table(default_run_2025):
+    m, run = default_run_2025
+    r = run.loc[2025]
     tab = compare(r, 2025)
     assert {"imports (TWh)", "exports (TWh)", "carbon intensity, NESO basis (g/kWh)"} <= set(tab.index)
     assert 2025 in load_outturn().index

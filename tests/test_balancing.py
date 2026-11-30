@@ -36,10 +36,8 @@ def test_forecast_errors_have_the_set_size_and_persistence():
 
 
 @pytest.fixture(scope="module")
-def year2025():
-    m = GBMarketModel(end=2025, network_every=0)
-    plants = m.active(2025)
-    return m, plants, m.run_market(2025, plants)
+def year2025(default_market_2025):
+    return default_market_2025
 
 
 def test_real_time_balances_and_settles_imbalances(year2025):

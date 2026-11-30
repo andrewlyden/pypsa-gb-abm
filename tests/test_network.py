@@ -77,9 +77,8 @@ def test_redispatch_toy_injection_at_landing_zone():
     assert np.isclose(out["up"][0, 1], 100.0) and np.allclose(out["shed"], 0.0)   # 200 MW demand in S
 
 
-def test_interconnector_injection_at_landing_zones():
-    m = GBMarketModel(end=2025, network_every=0)
-    res = m.run_market(2025, m.active(2025))
+def test_interconnector_injection_at_landing_zones(default_market_2025):
+    m, _, res = default_market_2025
     hours = np.arange(0, m.H, 97)
     inj = m.interconnector_injection(2025, res, hours)
     # the flows after balancing (ic_net_flows: day-ahead flows plus the intraday and NESO re-trades), as metered
