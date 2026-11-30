@@ -143,13 +143,16 @@ def test_biomass_output_is_limited_under_the_follow_on_cfd():
     from ukabm.config import CFD_MAX_LOAD_FACTOR
     m = GBMarketModel(end=2025, network_every=0)
     bio = [p for p in m.plants if p.tech == "biomass"]
-    assert bio and all(p.scheme(2026) == "ro" and p.scheme(2028) == "cfd" and p.scheme(2031) is None for p in bio)
+    ro = [p for p in bio if p.support == "ro"]
+    # Drax's ROC-capped unit (scripts/build_fleet.cap_roc_units) is merchant until the 2027 dispatchable CfD
+    assert ro and all(p.scheme(2026) == "ro" for p in ro)
+    assert all(p.scheme(2028) == "cfd" and p.scheme(2031) is None for p in bio)
     out = {}
-    for y in (2026, 2028):
+    for y, group in ((2026, ro), (2028, bio)):
         plants = m.active(y)
         res = m.run_market(y, plants, record=False)
-        cols = [j for j, b in enumerate(res["blocks"]) if b.key in {p.pid for p in bio}]
-        out[y] = res["disp"][:, cols].sum() / (sum(p.mw for p in bio) * m.H)
+        cols = [j for j, b in enumerate(res["blocks"]) if b.key in {p.pid for p in group}]
+        out[y] = res["disp"][:, cols].sum() / (sum(p.mw for p in group) * m.H)
     assert out[2026] > 0.5                                           # on certificates: runs most of the year
     assert out[2028] < CFD_MAX_LOAD_FACTOR["biomass"] + 0.1          # under the limit, about
 
