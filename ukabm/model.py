@@ -27,7 +27,7 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, INTRADAY_ONLY_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS,
                      FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
-                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, BM_STARTS, START_FUEL, INTEGRATED_SUPPLY, IC_NOMINATION_COST, REGO_PRICE,
+                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, BM_STARTS, CONSTRAINT_TRADE_PREMIUM, START_FUEL, INTEGRATED_SUPPLY, IC_NOMINATION_COST, REGO_PRICE,
                      CFD_FROM_AR4_OFFER)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
@@ -2916,7 +2916,8 @@ class GBMarketModel(ModelBase):
         the system pays it). Thermal: SRMC (fuel saved). RO renewables: -ROC value. CfD renewables:
         -(strike - market price), the difference payment lost on curtailed output (positive above the
         strike, where turning down saves the generator's payback). Merchant VRE/hydro: 0.
-        Nuclear: NUCLEAR_BM_BID (inflexible, effectively never turned down)."""
+        Nuclear: NUCLEAR_BM_BID (inflexible, effectively never turned down). Biomass: the fuel saved less the support
+        lost (RO: the ROC value x its band; CfD: strike - price), as for wind."""
         pmap = {p.pid: p for p in plants}
         bids = np.zeros((len(price), len(blocks)))
         for j, b in enumerate(blocks):
@@ -2946,6 +2947,12 @@ class GBMarketModel(ModelBase):
                     bids[:, j] = bids[:, j] - rego
             else:
                 bids[:, j] = self.plant_srmc_h(p, year)
+                if p.tech == "biomass":   # turned down, a supported conversion saves its fuel but loses its support
+                    sch = p.scheme(year)
+                    if sch == "ro":
+                        bids[:, j] = bids[:, j] - self.policy.ro_value * RO_BANDS.get("biomass", 1.0)
+                    elif sch == "cfd" and getattr(p, "strike", None):
+                        bids[:, j] = bids[:, j] - (p.strike - np.asarray(price, dtype=float))
         return bids
 
     def _constraint_equilibrium(self, y, plants, blocks, sched, avail, offers, bids, out, zmap):
@@ -3094,6 +3101,40 @@ class GBMarketModel(ModelBase):
         # unit down and up for profit. Binds only for CfD plant above the strike, whose turn-up would
         # add payback: their offer is raised to the bid (price - strike).
         offers = np.maximum(offers, bids)
+        # what can respond within the day (scenario constraint_commitment, default True): committable thermal plant turns
+        # up only within its committed capacity; hot units not running (ran within BM_STARTS hot_hours) can start,
+        # offered as in the energy Balancing Mechanism (at SEL cost x sel_cost_factor plus a start over the minimum zero
+        # time); cold units cannot. False: every unit up to its availability without a start (the earlier rule)
+        if self.scenario.get("constraint_commitment", True) and self.inflexibility:
+            on_all = getattr(self, "_online_pid", {})
+            pm = {p.pid: p for p in plants}
+            ms_all = INFLEXIBILITY["min_stable"]
+            extra = []
+            for j, b in enumerate(blocks):
+                p = pm[b.key]
+                on = on_all.get(p.pid)
+                if p.tech not in ("ccgt", "gas_ccs", "h2_turbine", "coal") or on is None:
+                    continue
+                onv = np.broadcast_to(np.asarray(on, dtype=float), (self.H,))
+                hot = np.zeros(self.H, bool)
+                ran = onv > 1e-6
+                for lag in range(1, int(BM_STARTS["hot_hours"]) + 1):
+                    hot[lag:] |= ran[:-lag]
+                committed = np.maximum(np.minimum(onv[hours], avail[:, j]), sched[:, j])
+                hot_mw = np.clip(avail[:, j] - committed, 0.0, None) * hot[hours] * ~ran[hours]
+                avail[:, j] = committed
+                if hot_mw.any():
+                    ms = max(ms_all.get(p.tech, 0.45), 1e-3)
+                    prem = self.start_cost(p.tech, y) / (ms * float(BM_STARTS["mzt_hours"]))
+                    extra.append((b, hot_mw, offers[:, j] * float(BM_STARTS["sel_cost_factor"]) + prem))
+            if extra:
+                blocks = blocks + [b for b, _, _ in extra]
+                z = np.zeros((len(hours), len(extra)))
+                sched = np.column_stack([sched, z])
+                avail = np.column_stack([avail] + [h[:, None] for _, h, _ in extra])
+                xo = np.column_stack([o for _, _, o in extra])
+                offers = np.column_stack([offers, xo])
+                bids = np.column_stack([bids, xo])        # nothing to turn down: started units are not scheduled
         links = self.data.links_for_year(y)
         lpu = self.data.link_availability(y, links, hours)
         bnds, zmap = None, None
@@ -3102,8 +3143,11 @@ class GBMarketModel(ModelBase):
             zmap = self._zone_map
         dem = (res["demand"] - res["export"])[hours]
         # NESO's cross-border counter-trades (SO-to-SO, GTMA): at each link's landing zones, import more (export less)
-        # or export more (import less) within the link's capacity, at the neighbour's price +/- the cross-border
-        # balancing premium (BM_INTERCONNECTOR_PREMIUM); scenario constraint_ic_trades
+        # or export more (import less) within the link's capacity; scenario constraint_ic_trades. Priced (scenario
+        # constraint_ic_price) at the counterparty's opportunity: the higher (lower) of the GB day-ahead and the
+        # neighbour's price, + (-) what NESO paid on its 2025 interconnector trades (CONSTRAINT_TRADE_PREMIUM; default
+        # "opportunity"), or at the neighbour's price +/- BM_INTERCONNECTOR_PREMIUM ("neighbour", the earlier rule; its
+        # premium was measured against MID)
         ic_flex = None
         if self.scenario.get("constraint_ic_trades", True):
             ic_flex = []
@@ -3119,9 +3163,14 @@ class GBMarketModel(ModelBase):
                 fp = np.broadcast_to(np.asarray(v, dtype=float), (self.H,))[hours] - IC_SPREAD
                 cap = IC_AVAILABILITY * caps_y.get(mkt, 0.0) * g_ic
                 nh = np.asarray(net, dtype=float)[hours]
+                if self.scenario.get("constraint_ic_price", "opportunity") == "opportunity":
+                    gb = np.asarray(res["price"], dtype=float)[hours]
+                    p_up = np.maximum(gb, fp) + CONSTRAINT_TRADE_PREMIUM["up"]
+                    p_dn = np.minimum(gb, fp) - CONSTRAINT_TRADE_PREMIUM["down"]
+                else:
+                    p_up, p_dn = fp + BM_INTERCONNECTOR_PREMIUM, fp - BM_INTERCONNECTOR_PREMIUM
                 for z, s in share[mkt].items():
-                    ic_flex.append((z, s * np.clip(cap - nh, 0.0, None), fp + BM_INTERCONNECTOR_PREMIUM,
-                                    s * np.clip(cap + nh, 0.0, None), fp - BM_INTERCONNECTOR_PREMIUM))
+                    ic_flex.append((z, s * np.clip(cap - nh, 0.0, None), p_up, s * np.clip(cap + nh, 0.0, None), p_dn))
         mode = self.scenario.get("constraint_offers", "equilibrium")
         if mode == "observed":     # gas offers at the uplift measured on accepted BM offers (config.BM_OFFERS)
             for j, b in enumerate(blocks):
