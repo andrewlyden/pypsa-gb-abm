@@ -21,6 +21,22 @@ All notable changes to this project are recorded here. The format follows
 * **Back-cast years:** the daily gas price (ONS System Average Price; `gas_shape`).
 * **Closure:** a forward-looking agent decision (`DecisionMaker.closure`); the earlier rule closed 21.9 GW of
   CCGT in one year in the competitive benchmark.
+* **Balancing Mechanism from fundamentals:**
+  * One offer per unit for energy balancing and constraint actions (`bm_single_offer`; BSC Section Q). Elexon's
+    stacks show identical prices for a unit's flagged and unflagged acceptances in a period.
+  * Hot gas units can be synchronised through the BM (`bm_starts`): SEL cost, a start over the 6-hour minimum
+    zero time.
+  * Start-up fuel in start costs (`START_FUEL`, WWSIS-2), priced at the year's fuel and carbon.
+  * Storage's BM energy is settled at its water value.
+* **Network stage:**
+  * Intraday and BM interconnector trades are in its injections. The redispatch was not energy-balanced
+    before (2025: turn-up 15.9 against turn-down 10.3 TWh).
+  * NESO counter-trades on the interconnectors (`constraint_ic_trades`). 2025: turn-up 6.6 TWh (NESO 6.3);
+    net imports after balancing 29.8 TWh (29.1).
+* **Biomass:**
+  * Sourced fuel cost by year from Drax's accounts (was an unsourced GBP 25/MWh of fuel), efficiency 39 %.
+  * Drax's ROC-capped unit as merchant. 2025 day-ahead mean 77.6 against IMRP 80.7 (was 74.7).
+* **Elexon system-price stacks** (`scripts/elexon_stack_*.py`): who sets the price and at what level.
 * **Scorecards:**
   * `scripts/short_run_scorecard.py`: price, volume and cost by market against outturn, using NESO balancing
     costs and volumes by category;

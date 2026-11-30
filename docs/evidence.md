@@ -222,3 +222,10 @@ constraint cost at cost below NESO in 2021–23
 * Hourly markups by wind farm in constraint periods: Intini & Waterson give averages (+40 % over the RO value), not hourly patterns.
 * The 1.7 TWh of 2025 Scottish turn-down in hours with no day-ahead excess: within-day (NESO BMU wind forecasts by region are a usable source).
 * 2025 prices in summer (April–September, £5–20 low all day) and at the evening peak (£10–20 low in both seasons) after the daily gas price (section 11). Candidate fundamentals, not yet sourced: seasonal plant availability (CCGT and nuclear maintenance falls in summer; the model holds availability flat; REMIT outage data would source it) and start-up fuel, which the cycling costs used for start costs (Kumar et al. 2012; PyPSA-GB £45 per MW) may exclude. Not to be fitted.
+* Short-run gaps open after 30 Nov 2026 (2025, model / outturn): the short-side imbalance spread (+10 / +17 hourly;
+  the long side matches) from fundamentals alone; biomass runs too little at average pellet cost (14.4 / 19.9 TWh;
+  spot-based opportunity cost needs a sourced USD/GBP series); day-ahead exports (22.8 / 14.8 TWh) while net imports
+  after balancing match; pumped storage (0.7 / 1.3 TWh: half its capacity held for reserve and response, and no role
+  in the network stage's redispatch, where NESO uses storage); negative imbalance and intraday prices (model p05 +33
+  and +17, outturn -3 and +9); reserve and response costs (0.11 / 0.17 GBP bn); the interconnector premium applied to
+  the neighbour's price though measured against MID.
