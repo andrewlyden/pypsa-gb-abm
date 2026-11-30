@@ -526,6 +526,19 @@ class GBMarketModel(ModelBase):
     def plant_srmc_h(self, p, year, carbon=None):
         return self.srmc_h(p.tech, year, carbon, p.efficiency)
 
+    def ic_spread(self, mkt):
+        """GBP/MWh between the neighbour's price and a link's day-ahead import offer (export bid). IC_SPREAD (GBP 12)
+        by default (scenario ic_implicit_spread "calibrated"): fitted to 2025 gross flows when it also stood for
+        explicit allocation and GB's internal constraints, both now modelled; it stays on North Sea Link until the
+        link's ramping constraint in its implicit auction is modelled. "losses": the implicitly coupled link
+        (config.IMPLICIT_IC_MARKETS) flows on any price difference beyond losses (IC_NOMINATION_COST). 2025: NSL
+        imports 6.6 -> 8.2 TWh (9.4), hours near zero 27 -> 6 % (6 %), but exports 0.8 -> 1.5 TWh (0.5): in 2025 GB
+        was below NO2 by GBP 2 in 12 % of hours and NSL still averaged -62 MW in them. Other links keep IC_SPREAD in
+        their blocks: the explicit links nominate on IC_NOMINATION_COST (_ic_nominations)."""
+        if mkt in IMPLICIT_IC_MARKETS and self.scenario.get("ic_implicit_spread", "calibrated") == "losses":
+            return IC_NOMINATION_COST
+        return IC_SPREAD
+
     def interconnector_blocks(self, year):
         """Interconnector trade, one import offer and one export bid per neighbouring market.
 
@@ -561,8 +574,9 @@ class GBMarketModel(ModelBase):
             # capacity is cleared at the intraday stage (GBMarketModel._balance)
             da = 0.0 if mkt in INTRADAY_ONLY_IC_MARKETS else 1.0
             self.__dict__.setdefault("_ic_intraday_cap", {})[mkt] = IC_AVAILABILITY * mw
-            imports.append(Block(-1 - k, fp + IC_SPREAD, da * IC_AVAILABILITY * mw))
-            exports.append(Block(-11 - k, fp - IC_SPREAD, da * IC_AVAILABILITY * mw, demand_bid=True))
+            sp = self.ic_spread(mkt)
+            imports.append(Block(-1 - k, fp + sp, da * IC_AVAILABILITY * mw))
+            exports.append(Block(-11 - k, fp - sp, da * IC_AVAILABILITY * mw, demand_bid=True))
         return imports, exports, sum(caps.values()), ref
 
     def blocks(self, plants, year, carbon=None):
@@ -3153,7 +3167,7 @@ class GBMarketModel(ModelBase):
                 if b is None:
                     continue
                 v = b.value if b.value is not None else b.price
-                fp = np.broadcast_to(np.asarray(v, dtype=float), (self.H,))[hours] - IC_SPREAD
+                fp = np.broadcast_to(np.asarray(v, dtype=float), (self.H,))[hours] - self.ic_spread(mkt)
                 cap = IC_AVAILABILITY * caps_y.get(mkt, 0.0) * g_ic
                 nh = np.asarray(net, dtype=float)[hours]
                 for z, s in share[mkt].items():

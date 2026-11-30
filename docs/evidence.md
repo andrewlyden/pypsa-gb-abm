@@ -129,6 +129,7 @@ Detail lives in the linked docs; this page is the index of evidence.
 | Interconnector ramp limit | 100 MW/min per HVDC link unless agreed otherwise (GC0154, Ofgem decision 15 Mar 2024; 50 MW/min rejected) | Ofgem GC0154 decision letter | source | not binding hourly (a full reversal of 1 GW takes 20 min); not modelled |
 | Risk discounts at which explicit traders break even | IFA EUR 2.35, BritNed 0.85, Nemo 3.19 per MWh (2019) | Guo and Newbery 2021, Table 2 | source | not used; of the order of `IC_NOMINATION_COST` (GBP 2) |
 | Several holders per explicit link (`ic_dispersion` "holders", default): each nominates day-ahead and re-trades intraday on its own view of the neighbour's price (sd 0.17 and 0.22 of the neighbour's mean price), opposite nominations netted | 2025, seed 42, one holder -> holders (outturn): hours at 10-90 % of capacity BE 0.10 -> 0.60 (0.54), NL 0.11 -> 0.61 (0.47), DK 0.12 -> 0.54 (0.73); gross imports 47.6 -> 43.1 TWh (43.8), exports 21.2 -> 17.3 (14.7); day-ahead negative hours 197 -> 175 (IMRP 168); intraday negative hours 60 -> 194 (MID 244); flows against price BE 21 -> 19 %, NL 19 -> 17 % (27.5, 30.6) | model; Elexon | data | default. Left: Ireland (intraday-only, implicit coupling: 60 % of hours at full export against 17 %; the SEM price does not respond to the flow) and North Sea Link (imports 6.6 against 9.4 TWh) |
+| North Sea Link with losses only (`ic_implicit_spread` "losses"; default stays the GBP 12 `IC_SPREAD`, fitted to 2025 gross flows) | 2025, seed 42: imports 6.6 -> 8.2 TWh (9.4), hours near zero 27 -> 6 % (6 %), exports 0.8 -> 1.5 TWh (0.5); day-ahead p05 24.2 -> 17.8 (IMRP 13.0). Outturn: GB below NO2 by more than GBP 2 in 11.7 % of hours, with NSL averaging -62 MW in them (exporting over 500 MW in a third of them); the model exports at full capacity in 99 % of them | Elexon FUELHH; LCCC IMRP; Energy-Charts NO2; model | data | option, not default: the missing piece is NSL's ramping constraint in its implicit auction (value not yet sourced) |
 
 ## 8. Negative prices and renewable bidding
 
@@ -224,6 +225,7 @@ constraint cost at cost below NESO in 2021–23
 
 ## Open questions the evidence does not yet settle
 
+* **North Sea Link's ramping constraint** (MW per hour in the N2EX-NO2 implicit auction): with it, NSL could drop the fitted GBP 12 spread for losses only (`ic_implicit_spread`). **The Irish links** need the observed SEM price (SEMOpx) and its response to the flow; the SEM price is a GB-wind proxy, and the links sit at full export in 60 % of hours against 17 %.
 * Who sets GB's shallow negative prices (£0 to −£30): no source found.
 * Why North Sea Link rarely exports: no source found. The auction timing (09:50, before the main GB auction) is the likely reason.
 * Hourly markups by wind farm in constraint periods: Intini & Waterson give averages (+40 % over the RO value), not hourly patterns.
