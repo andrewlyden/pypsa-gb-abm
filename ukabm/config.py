@@ -334,6 +334,16 @@ IC_NOMINATION_COST = 2.0
 # holders: 7 equal shares at the normal's quantile midpoints, a discretisation (each JAO auction has many winners).
 # Check, not fitted: Elexon FUELHH 2025 per-link flows (hours at 10-90 % of capacity; gross imports and exports).
 IC_TRADER_DISPERSION = dict(holders=7, day_ahead_sd_share=0.17, intraday_sd_share=0.22)
+# Ramp limits on the implicitly coupled links, MW change of flow from one hour to the next, by the last year each
+# applies (scenario ic_ramp):
+# * North Sea Link: 450 MW/h, 500 MW/h from delivery day 2 Sep 2026 (NSL access rules v1.0 Rule 3.6: the implicit
+#   auction respects "a ramping constraint that limits the step-change in NSL MW flow between consecutive hours"; the
+#   value from North Sea Link's "General Information" notice; checked: 2025 hourly change p99 457 MW, Elexon FUELHH).
+# * The Irish links (Moyle, EWIC, Greenlink): 5 MW/min each within an all-island limit of 10 MW/min, raised to
+#   15 MW/min after trials from 5 Mar to 28 May 2024 (Utility Regulator NI approval; EIDAC consultation): 600 MW/h for
+#   the two links to 2024, 900 MW/h for three from 2025 (Greenlink). Checked: 2025 half-hourly change per link p99.9
+#   164-172 MW (5 MW/min x 30), all three p99.9 446 MW (15 MW/min x 30).
+IC_RAMP_MW_PER_H = {"NO2": ((2026, 450.0), (9999, 500.0)), "SEM": ((2024, 600.0), (9999, 900.0))}
 CFD_FROM_AR4_OFFER = 0.0            # GBP/MWh
 
 # Scarcity mark-up on the day-ahead price as the de-rated margin falls: the stepped curve PyPSA-GB

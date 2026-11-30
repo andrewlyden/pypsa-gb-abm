@@ -27,7 +27,7 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, INTRADAY_ONLY_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS,
                      FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
-                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, BM_STARTS, START_FUEL, INTEGRATED_SUPPLY, IC_NOMINATION_COST, IC_TRADER_DISPERSION, REGO_PRICE,
+                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, BM_STARTS, START_FUEL, INTEGRATED_SUPPLY, IC_NOMINATION_COST, IC_TRADER_DISPERSION, IC_RAMP_MW_PER_H, REGO_PRICE,
                      CFD_FROM_AR4_OFFER)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
@@ -148,6 +148,27 @@ def _weighted_median(x, w):
     o = np.argsort(x)
     c = np.cumsum(w[o])
     return float(x[o][np.searchsorted(c, 0.5 * c[-1])])
+
+
+def ramp_limited(x, r):
+    """The flow path *x* (MW by hour) with its hour-to-hour change limited to *r* MW: the mean of a forward pass (each hour
+    within r of the hour before) and a backward pass (within r of the hour after). Both meet the limit, so their mean
+    does; it starts ramping before a change as well as after it, as an auction that sees the whole day would."""
+    x = np.asarray(x, dtype=float)
+    f, b = x.copy(), x.copy()
+    for t in range(1, len(x)):
+        f[t] = min(max(x[t], f[t - 1] - r), f[t - 1] + r)
+    for t in range(len(x) - 2, -1, -1):
+        b[t] = min(max(x[t], b[t + 1] - r), b[t + 1] + r)
+    return 0.5 * (f + b)
+
+
+def ic_ramp_limit(mkt, year):
+    """MW/h ramp limit of market *mkt*'s links in *year* (config.IC_RAMP_MW_PER_H), or None."""
+    for last, r in IC_RAMP_MW_PER_H.get(mkt, ()):
+        if year <= last:
+            return r
+    return None
 
 
 class GBMarketModel(ModelBase):
@@ -1034,6 +1055,44 @@ class GBMarketModel(ModelBase):
             d2 = base + heat + ev + h2 - net_st
             price, disp, uns = clear(d2 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
             price = np.where(part & (f > 0), wtp, price)
+        # North Sea Link's implicit auction respects the link's ramping constraint (scenario ic_ramp; config
+        # IC_RAMP_MW_PER_H): its flow from this clearing, limited from hour to hour, is fixed and the market cleared
+        # again (Euphemia meets the limit within the auction; this is one correction after it). Scenario ic_ramp "all"
+        # only: in hours where NSL was the marginal block, moving it off that level sends the stepped GB merit order to
+        # the next step (2025: day-ahead negative hours 175 -> 562), which the joint auction, with smoother curves and
+        # the whole day in view, does not do
+        if self.scenario.get("ic_ramp", "irish") == "all":
+            names_r = sorted(self.data.interconnector_mw_by_market(year))
+            nb0 = len(allb) - len(ic_blocks) - len(x_blocks)
+            ramped = False
+            for k, name in enumerate(names_r):
+                r = ic_ramp_limit(name, year)
+                if name not in IMPLICIT_IC_MARKETS or r is None:
+                    continue
+                ji, jx = nb0 + k, nb0 + len(ic_blocks) + k
+                ib, xb = allb[ji], allb[jx]
+                xa = np.broadcast_to(np.asarray(xb.avail, dtype=float), (self.H,))
+                net0 = disp[:, ji] - (xa - disp[:, jx])
+                net = ramp_limited(net0, r)
+                fix = np.abs(net - net0) > 1.0             # hours where the limit binds; elsewhere the link stays
+                if not fix.any():                          # price-responsive, as in the joint auction
+                    continue
+                sp = self.ic_spread(name)
+                pi = np.broadcast_to(np.asarray(ib.price, dtype=float), (self.H,))
+                px = np.broadcast_to(np.asarray(xb.price, dtype=float), (self.H,))
+                ia = np.broadcast_to(np.asarray(ib.avail, dtype=float), (self.H,))
+                ic_blocks[k] = Block(ib.key, np.where(fix, -500.0, pi), np.where(fix, np.clip(net, 0.0, None), ia),
+                                     value=pi)
+                x_blocks[k] = Block(xb.key, np.where(fix, self.policy.voll * 0.999, px),
+                                    np.where(fix, np.clip(-net, 0.0, None), xa), demand_bid=True, value=px)
+                ramped = True
+            if ramped:
+                allb = allb[:nb0] + ic_blocks + x_blocks
+                x_max = sum(np.broadcast_to(b.avail, (self.H,)) for b in x_blocks)
+                curve = merit_order(allb, self.H)
+                price, disp, uns = clear(d2 + x_max, allb, self.policy.voll, scarcity_on=self.scarcity_on, curve=curve)
+                if cap_h2 > 0:
+                    price = np.where(part & (f > 0), wtp, price)
         self_traded = 0.0
         if tranche_of is not None:                       # tranches back to their merged blocks
             nt = len(tranche_of)
@@ -1082,6 +1141,10 @@ class GBMarketModel(ModelBase):
                     cap_i = self.__dict__.get("_ic_intraday_cap", {}).get(name, 0.0)
                     f_imp = np.where(fp + IC_SPREAD < price, cap_i, 0.0)
                     f_exp = np.where(fp - IC_SPREAD > price, cap_i, 0.0)
+                    r = ic_ramp_limit(name, year)
+                    if r is not None and self.scenario.get("ic_ramp", "irish") in ("irish", "all"):   # ramp limit
+                        net = ramp_limited(f_imp - f_exp, r)
+                        f_imp, f_exp = np.clip(net, 0.0, None), np.clip(-net, 0.0, None)
                     disp[:, ji] += f_imp
                     disp[:, jx] -= f_exp              # export buy-back below zero = exported
                     sem_net = sem_net + f_exp - f_imp
@@ -1547,16 +1610,17 @@ class GBMarketModel(ModelBase):
                 # importing more or exporting more within the link, at the neighbour's price +/- a premium
                 imp, exp = allb[ji], allb[jx]
                 cap = IC_AVAILABILITY * caps.get(name, 0.0) * self.scenario.get("ic_growth", 1.0) ** max(year - 2025, 0)
-                if imp.value is not None:            # explicit: the nominated flows, valued at the neighbour's price
+                if name in IMPLICIT_IC_MARKETS or name in INTRADAY_ONLY_IC_MARKETS:   # the scheduled flows
+                    # (North Sea Link's blocks carry the neighbour's price in value where its ramp limit fixed them)
+                    f_imp = np.clip(disp[:, ji], 0.0, None)
+                    f_exp = np.clip(np.broadcast_to(np.asarray(exp.avail, dtype=float), (H,)) - disp[:, jx], 0.0, None)
+                    v_imp = np.broadcast_to(np.asarray(imp.price if imp.value is None else imp.value, dtype=float), (H,))
+                    v_exp = np.broadcast_to(np.asarray(exp.price if exp.value is None else exp.value, dtype=float), (H,))
+                elif imp.value is not None:          # explicit: the nominated flows, valued at the neighbour's price
                     f_imp = np.broadcast_to(np.asarray(imp.avail, dtype=float), (H,))
                     f_exp = np.broadcast_to(np.asarray(exp.avail, dtype=float), (H,))
                     v_imp = np.broadcast_to(np.asarray(imp.value, dtype=float), (H,))
                     v_exp = np.broadcast_to(np.asarray(exp.value, dtype=float), (H,))
-                elif name in IMPLICIT_IC_MARKETS or name in INTRADAY_ONLY_IC_MARKETS:   # the scheduled flows
-                    f_imp = np.clip(disp[:, ji], 0.0, None)
-                    f_exp = np.clip(np.broadcast_to(np.asarray(exp.avail, dtype=float), (H,)) - disp[:, jx], 0.0, None)
-                    v_imp = np.broadcast_to(np.asarray(imp.price, dtype=float), (H,))
-                    v_exp = np.broadcast_to(np.asarray(exp.price, dtype=float), (H,))
                 else:
                     continue
                 offers.append(Block(len(offers), v_imp + BM_INTERCONNECTOR_PREMIUM,

@@ -19,8 +19,12 @@ All notable changes to this project are recorded here. The format follows
   * partial-flow share: Belgium 0.10 -> 0.60 (0.54), Netherlands 0.11 -> 0.61 (0.47), Denmark 0.12 -> 0.54 (0.73);
   * gross imports 47.6 -> 43.1 TWh (43.8), exports 21.2 -> 17.3 (14.7);
   * day-ahead negative hours 197 -> 175 (IMRP 168), intraday 60 -> 194 (MID 244).
-* **Left:** the Irish links (implicit intraday coupling; the SEM price does not respond to the flow) and North Sea
-  Link.
+* **Ramp limits** (`ic_ramp`, config `IC_RAMP_MW_PER_H`; sourced, and visible as ceilings in the 2025 flows):
+  the Irish links 600 MW/h to 2024 and 900 from 2025 (default); North Sea Link 450 MW/h as an option ("all"), since
+  applying it after the clearing makes negative prices where NSL was the marginal block.
+* **North Sea Link on losses only** (`ic_implicit_spread` "losses") is an option; the default keeps the GBP 12 spread.
+* **Left:** the neighbours' prices do not respond to the flow (SEM, NO2), so the Irish links stay at full export in 55 %
+  of hours (17 %).
 
 ### Short-run markets on fundamentals and like-for-like outturn (29-30 Nov 2026)
 

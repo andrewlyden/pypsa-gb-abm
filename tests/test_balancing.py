@@ -189,3 +189,18 @@ def test_intraday_trading_shrinks_what_neso_balances(year2025):
     r2 = m.run_market(2025, m.active(2025))
     sd = lambda r: float(np.std(r["balancing"]["imbalance"]))
     assert sd(res) < sd(r2)                          # firms' intraday trades leave NESO less to do
+
+
+def test_ramp_limited_paths_meet_the_link_limits():
+    """Interconnector ramp limits (config.IC_RAMP_MW_PER_H; NSL access rules Rule 3.6; the Irish links' 5 MW/min each
+    within the all-island limit): the limited path changes by at most the limit and leaves a feasible path unchanged."""
+    from ukabm.model import ic_ramp_limit, ramp_limited
+    rng = np.random.default_rng(0)
+    x = rng.choice([-1260.0, 0.0, 1260.0], 500)
+    y = ramp_limited(x, 450.0)
+    assert np.abs(np.diff(y)).max() <= 450.0 + 1e-9
+    smooth = np.cumsum(rng.uniform(-100, 100, 200))
+    assert np.allclose(ramp_limited(smooth, 450.0), smooth)
+    assert ic_ramp_limit("NO2", 2025) == 450.0 and ic_ramp_limit("NO2", 2027) == 500.0
+    assert ic_ramp_limit("SEM", 2023) == 600.0 and ic_ramp_limit("SEM", 2025) == 900.0
+    assert ic_ramp_limit("FR", 2025) is None
