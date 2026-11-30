@@ -312,6 +312,338 @@ def gap_cost_figure(costs: pd.DataFrame, run: str, dark: bool = False) -> go.Fig
                         last=int(c.index.max()), height=320)
 
 
+# ------------------------------------------------------------------ short-run markets
+# Model against GB outturn for back-cast years: results/short_run_scorecard_<tag>.csv from
+# scripts/short_run_scorecard.py (one row per check; columns section, "model <year>", "outturn <year>").
+# Colour follows the entity: outturn grey (the reference), the model orange, a second model run aqua.
+SHORT_RUN_SECTIONS = ["Day-ahead", "Intraday", "Imbalance", "Balancing and reserve", "Constraints",
+                      "Generation and flows", "Other"]
+# Headline checks: (label, scorecard metric, unit, digits)
+SHORT_RUN_HEADLINES = [
+    ("Day-ahead price", "day-ahead price, mean vs IMRP (GBP/MWh)", "£/MWh", 1),
+    ("Intraday price", "intraday price, mean vs MID (GBP/MWh)", "£/MWh", 1),
+    ("Balancing cost", "balancing cost, total (GBP bn; model: BSUoS cost; NESO: all categories)", "£bn", 2),
+    ("Thermal constraint cost", "thermal constraint cost, NESO (GBP bn)", "£bn", 2),
+    ("Net imports", "net imports (TWh)", "TWh", 1),
+]
+ELEXON_SO = "(TWh; Elexon system-flagged)"
+
+
+def load_scorecards(results: Path = RESULTS) -> dict[str, pd.DataFrame]:
+    """Short-run scorecards by tag (results/short_run_scorecard_<tag>.csv), newest file first."""
+    files = sorted(results.glob("short_run_scorecard_*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return {p.stem[len("short_run_scorecard_"):]: pd.read_csv(p, index_col=0) for p in files}
+
+
+def scorecard_years(sc: pd.DataFrame) -> list[int]:
+    return sorted({int(c.split()[-1]) for c in sc.columns if c.startswith("model ")})
+
+
+def scorecard_long(sc: pd.DataFrame) -> pd.DataFrame:
+    """One row per check and year: metric, section, year, model, outturn."""
+    rows = []
+    for metric, r in sc.iterrows():
+        for y in scorecard_years(sc):
+            rows.append(dict(metric=metric, section=r["section"], year=y, model=r.get(f"model {y}", np.nan),
+                             outturn=r.get(f"outturn {y}", np.nan)))
+    return pd.DataFrame(rows)
+
+
+def scorecard_table(sc: pd.DataFrame, section: str | None = None) -> pd.DataFrame:
+    """The scorecard with the model's difference from outturn (% of outturn, where outturn is not near zero)."""
+    t = sc if section is None else sc[sc.section == section]
+    out = t.copy()
+    for y in scorecard_years(sc):
+        m, o = t[f"model {y}"].astype(float), t[f"outturn {y}"].astype(float)
+        out[f"diff % {y}"] = np.where(o.abs() > 1e-9, (m - o) / o.abs() * 100, np.nan)
+    return out
+
+
+def _wrap(text: str, width: int = 42) -> str:
+    words, lines, line = text.split(), [], ""
+    for w in words:
+        if line and len(line) + len(w) + 1 > width:
+            lines.append(line)
+            line = w
+        else:
+            line = f"{line} {w}".strip()
+    return "<br>".join(lines + [line])
+
+
+def scorecard_figure(sc: pd.DataFrame, section: str, dark: bool = False, other: pd.DataFrame | None = None,
+                     other_name: str = "", cols: int = 3) -> go.Figure:
+    """Small multiples, one per check of *section*: outturn and the model by back-cast year (and a second model
+    run, *other*, when given). Each panel has its own scale: the checks are in different units."""
+    t = sc[sc.section == section]
+    years = scorecard_years(sc)
+    n = max(len(t), 1)
+    rows = -(-n // cols)
+    fig = make_subplots(rows, cols, subplot_titles=[_wrap(m) for m in t.index], vertical_spacing=0.5 / rows + 0.04,
+                        horizontal_spacing=0.07)
+    series = [("Outturn", "outturn", sc, "grey"), ("Model", "model", sc, "orange")]
+    if other is not None:
+        series.append((f"Model: {other_name}", "model", other, "aqua"))
+    for i, metric in enumerate(t.index):
+        r, c = i // cols + 1, i % cols + 1
+        for name, kind, frame, hue in series:
+            if metric not in frame.index:
+                continue
+            ys = [frame.loc[metric].get(f"{kind} {y}", np.nan) for y in years]
+            fig.add_scatter(x=years, y=ys, name=name, legendgroup=name, showlegend=i == 0, mode="lines+markers",
+                            line=dict(color=colour(hue, dark), width=2, dash="dot" if kind == "outturn" else None),
+                            marker=dict(size=8), hovertemplate=name + ": %{y:,.2f}<extra></extra>", row=r, col=c)
+    _style(fig, dark, "", height=90 + 230 * rows, hovermode="x unified")
+    c_ = CHROME[dark]
+    fig.update_xaxes(tickmode="array", tickvals=years, range=[years[0] - 0.4, years[-1] + 0.4] if years else None)
+    fig.update_yaxes(title_text="", rangemode="normal")
+    fig.update_annotations(font=dict(size=11, color=c_["text2"]))
+    fig.update_layout(margin=dict(t=70, l=50))
+    return fig
+
+
+def constraint_volume_figure(sc: pd.DataFrame, year: int, dark: bool = False) -> go.Figure:
+    """Constraint turn-up and turn-down by technology in *year*: the model's network stage against Elexon's
+    system-flagged acceptances (scorecard rows '... (TWh; Elexon system-flagged)')."""
+    t = sc[sc.index.str.endswith(ELEXON_SO)]
+    labels = [m.replace(" " + ELEXON_SO, "").replace("constraint ", "") for m in t.index]
+    fig = go.Figure()
+    for kind, name, hue in (("outturn", "Outturn (Elexon)", "grey"), ("model", "Model", "orange")):
+        col = f"{kind} {year}"
+        if col in t.columns:
+            fig.add_bar(y=labels, x=t[col].astype(float).values, orientation="h", name=name,
+                        marker=dict(color=colour(hue, dark)), hovertemplate=name + ": %{x:.2f} TWh<extra></extra>")
+    fig.update_layout(barmode="group", bargroupgap=0.06)
+    _style(fig, dark, "", height=80 + 30 * max(len(labels), 1), hovermode="closest")
+    c = CHROME[dark]
+    fig.update_xaxes(title_text="TWh", showgrid=True, gridcolor=c["grid"], range=None, rangemode="tozero")
+    fig.update_yaxes(showgrid=False, autorange="reversed", title_text="")
+    fig.update_layout(margin=dict(l=210))
+    return fig
+
+
+def headline(sc: pd.DataFrame, metric: str, year: int) -> tuple[float, float]:
+    """(model, outturn) of one check in one year; NaN where missing."""
+    if metric not in sc.index:
+        return np.nan, np.nan
+    r = sc.loc[metric]
+    return float(r.get(f"model {year}", np.nan)), float(r.get(f"outturn {year}", np.nan))
+
+
+# The short-run markets in the order they close, and what each passes to the next. Each stage lists checks as
+# (label, scorecard metric or None, annual-record column or None, unit, digits): the model's value comes from the
+# scorecard (with its outturn) or else from the annual record of the run (model only).
+MARKET_CHAIN = [
+    dict(key="forwards", name="Forwards and PPAs", when="months to years ahead", section=None,
+         passes="contract positions",
+         about="Suppliers hedge and generators sell forward; PPAs fix a price for renewables. Back-casts start "
+               "from one year, so they carry no forward book.",
+         checks=[("Forward price for next year", None, "forward_price_next", "£/MWh", 1),
+                 ("Traded forward", None, "vol_forward_twh", "TWh", 1)]),
+    dict(key="day_ahead", name="Day-ahead auction", when="day before, 11:00 CET", section="Day-ahead",
+         passes="schedules and interconnector flows",
+         about="Firms offer each plant against a price forecast; the auction clears GB and its neighbours.",
+         checks=[("Price, mean", "day-ahead price, mean vs IMRP (GBP/MWh)", None, "£/MWh", 1),
+                 ("Price, 95th percentile", "day-ahead price p95 vs IMRP (GBP/MWh)", None, "£/MWh", 0),
+                 ("Negative-price hours", "day-ahead negative-price hours vs IMRP", None, "h", 0)]),
+    dict(key="intraday", name="Intraday", when="until an hour before delivery", section="Intraday",
+         passes="positions after forecast updates",
+         about="Wind and demand forecasts improve; traders and storage re-trade the difference.",
+         checks=[("Price, mean", "intraday price, mean vs MID (GBP/MWh)", None, "£/MWh", 1),
+                 ("Traded volume", "intraday traded volume (TWh; Elexon: MID volume, EPEX near delivery)", None,
+                  "TWh", 1)]),
+    dict(key="neso_ic", name="NESO's interconnector trades", when="2 to 5 hours ahead", section=None,
+         passes="flows fixed across the borders",
+         about="NESO buys and sells across six links in its own auctions, at the BM prices it expects.",
+         checks=[("NESO bought", None, "ic_counter_up_twh", "TWh", 2),
+                 ("NESO sold", None, "ic_counter_down_twh", "TWh", 2)]),
+    dict(key="bm", name="Balancing Mechanism: energy", when="gate closure to delivery", section="Imbalance",
+         passes="the system's net imbalance",
+         about="NESO accepts offers and bids to match supply and demand; the marginal action sets the "
+               "imbalance price.",
+         checks=[("Imbalance price, mean", "imbalance price, mean (GBP/MWh)", None, "£/MWh", 1),
+                 ("Short-side spread over intraday",
+                  "imbalance price - intraday, system short (GBP/MWh; Elexon: system price - MID)", None, "£/MWh", 1),
+                 ("Imbalance volume, sd", "imbalance volume, sd (GW)", None, "GW", 2)]),
+    dict(key="constraints", name="Balancing Mechanism: constraints", when="gate closure to delivery",
+         section="Constraints", passes="redispatch around network limits",
+         about="Where the network cannot carry the market's flows, NESO turns wind down behind the limit and "
+               "gas up in front of it, pay-as-bid.",
+         checks=[("Thermal constraint cost", "thermal constraint cost, NESO (GBP bn)", None, "£bn", 2),
+                 ("Turned down", "constraint turn-down (TWh; NESO constraint bids)", None, "TWh", 1),
+                 ("Turned up", "constraint turn-up (TWh; NESO constraint offers)", None, "TWh", 1)]),
+    dict(key="bill", name="Reserve, settlement and the bill", when="after delivery", section="Balancing and reserve",
+         passes=None,
+         about="Imbalance is settled at the imbalance price; NESO recovers balancing, constraint and reserve "
+               "costs through BSUoS.",
+         checks=[("Balancing cost, total", "balancing cost, total (GBP bn; model: BSUoS cost; NESO: all categories)",
+                  None, "£bn", 2),
+                 ("Reserve and response",
+                  "reserve and response (GBP bn; NESO positive + negative reserve + frequency control)", None,
+                  "£bn", 2),
+                 ("BSUoS", None, "bsuos_gbp_mwh", "£/MWh", 2)]),
+]
+
+
+def market_chain(sc: pd.DataFrame, annual: pd.DataFrame | None, year: int) -> list[dict]:
+    """The market chain with *year*'s values: each stage's checks as (label, model, outturn, unit, digits), the
+    model from the scorecard *sc* (with its outturn) or else from the run's annual records *annual*."""
+    out = []
+    for st in MARKET_CHAIN:
+        checks = []
+        for label, metric, col, unit, digits in st["checks"]:
+            if metric is not None:
+                m, o = headline(sc, metric, year)
+            else:
+                o = np.nan
+                m = (float(annual.loc[year, col]) if annual is not None and year in annual.index
+                     and col in annual.columns else np.nan)
+            checks.append((label, m, o, unit, digits))
+        out.append({**st, "values": checks})
+    return out
+
+
+# ------------------------------------------------------------------ a day through the markets
+OUTTURN_DIR = Path(__file__).resolve().parents[1] / "data" / "outturn"
+DAY_GROUPS = [("nuclear", "Nuclear", "violet"), ("biomass_hydro", "Biomass, hydro and waste", "green"),
+              ("gas", "Fossil (unabated)", "orange"), ("wind", "Wind", "blue"), ("solar", "Solar", "yellow"),
+              ("storage", "Storage (net)", "red"), ("ic_net_import", "Net imports", "grey")]
+
+
+def load_hourly(results: Path, tag: str, year: int) -> pd.DataFrame | None:
+    """The run's markets by hour of *year* (results/short_run_hourly_<tag>_<year>.csv.gz), or None."""
+    p = results / f"short_run_hourly_{tag}_{year}.csv.gz"
+    return pd.read_csv(p, index_col=0) if p.exists() else None
+
+
+def _hour_index(ts_utc: pd.Series, year: int) -> np.ndarray:
+    t0 = pd.Timestamp(f"{year}-01-01", tz="UTC")
+    return ((ts_utc - t0) // pd.Timedelta(hours=1)).to_numpy()
+
+
+def _settlement_utc(dates: pd.Series, periods: pd.Series) -> pd.Series:
+    """UTC start of GB settlement periods: half hours from local midnight (46 or 50 on clock-change days)."""
+    midnight = pd.to_datetime(dates).dt.tz_localize("Europe/London").dt.tz_convert("UTC")
+    return midnight + pd.to_timedelta((periods.astype(int) - 1) * 30, unit="min")
+
+
+def outturn_hours(year: int, data: Path = OUTTURN_DIR) -> pd.DataFrame:
+    """GB outturn by UTC hour of *year*: the day-ahead auction price (LCCC IMRP), the intraday price (Elexon MID,
+    volume-weighted), the system price and the net imbalance volume (Elexon; MW, + short). Missing files are
+    left out."""
+    cols = {}
+    p = data / "imrp_hourly.csv"
+    if p.exists():
+        d = pd.read_csv(p)
+        h = _hour_index(pd.to_datetime(d["start_utc"].str[:16], utc=True), year)
+        s = pd.Series(d["price"].values, index=h)
+        cols["imrp"] = s[(s.index >= 0) & (s.index < 8784)].groupby(level=0).mean()
+    p = data / f"mid_{year}.csv"
+    if p.exists():
+        d = pd.read_csv(p)
+        d = d[d["volume"] > 0]
+        h = _hour_index(_settlement_utc(d["settlementDate"], d["settlementPeriod"]), year)
+        pv = pd.DataFrame({"pv": d["price"].values * d["volume"].values, "v": d["volume"].values}, index=h)
+        g = pv.groupby(level=0).sum()
+        cols["mid"] = g["pv"] / g["v"]
+    p = data / f"system_prices_{year}.csv"
+    if p.exists():
+        d = pd.read_csv(p)
+        h = _hour_index(_settlement_utc(d["settlementDate"], d["settlementPeriod"]), year)
+        g = pd.DataFrame({"sp": d["system_price"].values, "niv": d["niv_mwh"].values}, index=h).groupby(level=0)
+        cols["system_price"] = g["sp"].mean()
+        cols["niv"] = g["niv"].sum()          # MWh in the hour = mean MW
+    return pd.DataFrame(cols)
+
+
+def notable_days(model_h: pd.DataFrame) -> dict[str, int]:
+    """Days worth a look (day of year, 0-based): most turned down for constraints, highest and lowest day-ahead
+    price, largest imbalance."""
+    days = {}
+    d = model_h.groupby(model_h.index // 24)
+    if "constraint_down" in model_h and model_h["constraint_down"].notna().any():
+        days["Most turned down for constraints"] = int(d["constraint_down"].sum().idxmax())
+    days["Highest day-ahead price"] = int(d["price"].mean().idxmax())
+    days["Lowest day-ahead price"] = int(d["price"].mean().idxmin())
+    if "niv" in model_h:
+        days["Largest imbalance"] = int(d["niv"].apply(lambda s: s.abs().mean()).idxmax())
+    return days
+
+
+def _day(frame: pd.DataFrame | None, day: int) -> pd.DataFrame:
+    if frame is None:
+        return pd.DataFrame()
+    return frame.loc[(frame.index >= day * 24) & (frame.index < day * 24 + 24)]
+
+
+def day_prices_figure(model_h: pd.DataFrame, out_h: pd.DataFrame | None, day: int, dark: bool = False) -> go.Figure:
+    """One day's prices in each market and the imbalance volume: the model against outturn, hour by hour (UTC).
+    One panel per market; each panel has its own scale."""
+    m, o = _day(model_h, day), _day(out_h, day)
+    panels = [("Day-ahead price, £/MWh (outturn: IMRP auction)", "price", "imrp"),
+              ("Intraday price, £/MWh (outturn: Elexon MID)", "price_intraday", "mid"),
+              ("Imbalance price, £/MWh (outturn: Elexon system price)", "price_imbalance", "system_price"),
+              ("Net imbalance volume, MW (+ system short; outturn: Elexon NIV)", "niv", "niv")]
+    panels = [p for p in panels if p[1] in m.columns]
+    fig = make_subplots(len(panels), 1, shared_xaxes=True, vertical_spacing=0.07,
+                        subplot_titles=[p[0] for p in panels])
+    for i, (_, mc, oc) in enumerate(panels, start=1):
+        if oc in o.columns:
+            fig.add_scatter(x=o.index - day * 24, y=o[oc].values, name="Outturn",
+                            legendgroup="o", showlegend=i == 1, mode="lines+markers",
+                            line=dict(color=colour("grey", dark), width=2, dash="dot"), marker=dict(size=5),
+                            hovertemplate="outturn %{y:,.0f}<extra></extra>", row=i, col=1)
+        fig.add_scatter(x=m.index - day * 24, y=m[mc].values, name="Model", legendgroup="m", showlegend=i == 1,
+                        mode="lines+markers", line=dict(color=colour("orange", dark), width=2), marker=dict(size=5),
+                        hovertemplate="model %{y:,.0f}<extra></extra>", row=i, col=1)
+    _style(fig, dark, "", height=130 + 170 * len(panels))
+    fig.update_yaxes(title_text="", rangemode="normal")
+    fig.update_xaxes(tickmode="array", tickvals=list(range(0, 24, 3)), ticktext=[f"{h:02d}:00" for h in range(0, 24, 3)],
+                     range=[-0.5, 23.5])
+    fig.update_xaxes(title_text="hour (UTC)", row=len(panels), col=1)
+    fig.update_annotations(font=dict(size=12, color=CHROME[dark]["text2"]))
+    fig.update_layout(margin=dict(t=60))
+    return fig
+
+
+def day_flows_figure(model_h: pd.DataFrame, day: int, dark: bool = False) -> go.Figure:
+    """One day in the model: what the day-ahead auction scheduled, by group (GW), and what NESO then did for the
+    network (GW turned up and turned down, and its interconnector trades)."""
+    m = _day(model_h, day)
+    x = m.index - day * 24
+    has_net = "constraint_up" in m.columns and m["constraint_up"].notna().any()
+    rows = 2 if has_net else 1
+    fig = make_subplots(rows, 1, shared_xaxes=True, vertical_spacing=0.1, row_heights=[0.62, 0.38][:rows],
+                        subplot_titles=["Scheduled day-ahead by group, GW",
+                                        "NESO's network actions, GW (+ turned up, − turned down)"][:rows])
+    surface = CHROME[dark]["surface"]
+    for key, label, hue in DAY_GROUPS:
+        col = key if key == "ic_net_import" else f"da_{key}"
+        if col not in m.columns:
+            continue
+        fig.add_bar(x=x, y=m[col].values / 1e3, name=label, marker=dict(color=colour(hue, dark), line=dict(color=surface, width=1)),
+                    hovertemplate=label + ": %{y:.1f} GW<extra></extra>", row=1, col=1)
+    if has_net:
+        ink = CHROME[dark]["text2"]
+        fig.add_bar(x=x, y=m["constraint_up"].values / 1e3, name="Turned up", showlegend=False,
+                    marker=dict(color=ink, line=dict(color=surface, width=1)),
+                    hovertemplate="turned up %{y:.1f} GW<extra></extra>", row=2, col=1)
+        fig.add_bar(x=x, y=-m["constraint_down"].values / 1e3, name="Turned down", showlegend=False,
+                    marker=dict(color=ink, opacity=0.55, line=dict(color=surface, width=1)),
+                    hovertemplate="turned down %{y:.1f} GW<extra></extra>", row=2, col=1)
+        if "neso_ic_trades" in m.columns:
+            fig.add_scatter(x=x, y=m["neso_ic_trades"].values / 1e3, name="NESO's interconnector trades",
+                            mode="lines", line=dict(color=colour("grey", dark), width=2, dash="dash"),
+                            hovertemplate="NESO interconnector trades %{y:.1f} GW<extra></extra>", row=2, col=1)
+    fig.update_layout(barmode="relative", bargap=0.12)
+    _style(fig, dark, "", height=520 if has_net else 360)
+    fig.update_yaxes(title_text="", rangemode="normal")
+    fig.update_xaxes(tickmode="array", tickvals=list(range(0, 24, 3)), ticktext=[f"{h:02d}:00" for h in range(0, 24, 3)],
+                     range=[-0.5, 23.5])
+    fig.update_annotations(font=dict(size=12, color=CHROME[dark]["text2"]))
+    fig.update_layout(margin=dict(t=60), legend=dict(traceorder="normal"))
+    return fig
+
+
 # ------------------------------------------------------------------ live run
 class LiveRun:
     """One model run stepped from the dashboard. Charts read the snapshots taken after each year
@@ -675,6 +1007,145 @@ def GapTab(dark: bool):
         solara.DataFrame(gap["summary"].round(2), items_per_page=30)
 
 
+def _fmt(v: float, unit: str, digits: int) -> str:
+    if not np.isfinite(v):
+        return "–"
+    return f"£{v:,.{digits}f}{unit[1:]}" if unit.startswith("£") else f"{v:,.{digits}f} {unit}"
+
+
+@solara.component
+def StageCard(stage: dict, dark: bool, selected: bool, on_pick):
+    """One market in the chain: when it closes, the model's values against outturn, and a button that shows the
+    stage's checks below."""
+    c = CHROME[dark]
+    border = colour("orange", dark) if selected else c["grid"]
+    with solara.Card(margin=0, style={"flex": "1 1 190px", "min-width": "190px", "max-width": "260px",
+                                      "border-top": f"4px solid {border}", "display": "flex",
+                                      "flex-direction": "column"}):
+        solara.Text(stage["when"].upper(), style={"font-size": "10px", "letter-spacing": "0.08em", "opacity": "0.65",
+                                                   "display": "block"})
+        solara.Text(stage["name"], style={"font-size": "16px", "font-weight": "600", "display": "block",
+                                          "line-height": "1.25", "margin": "2px 0 6px"})
+        for label, m, o, unit, digits in stage["values"]:
+            pct = f"{(m - o) / abs(o) * 100:+.0f} %" if np.isfinite(m) and np.isfinite(o) and abs(o) > 1e-9 else ""
+            solara.Text(label, style={"font-size": "11px", "opacity": "0.7", "display": "block", "margin-top": "4px"})
+            solara.Text(_fmt(m, unit, digits), style={"font-size": "20px", "font-weight": "600", "display": "block",
+                                                      "line-height": "1.2"})
+            if np.isfinite(o):
+                solara.Text(f"outturn {_fmt(o, unit, digits)}  {pct}".rstrip(),
+                            style={"font-size": "11px", "opacity": "0.7", "display": "block"})
+        solara.Text(stage["about"], style={"font-size": "11px", "opacity": "0.6", "display": "block",
+                                           "margin-top": "8px", "flex": "1"})
+        if stage["section"]:
+            solara.Button("Showing its checks" if selected else "Show its checks", text=True, small=True,
+                          on_click=on_pick, style={"margin-top": "6px", "align-self": "flex-start"})
+
+
+@solara.component
+def Arrow(label: str):
+    with solara.Div(style={"display": "flex", "flex-direction": "column", "align-items": "center",
+                           "justify-content": "center", "flex": "0 0 70px", "min-width": "70px"}):
+        solara.Text("→", style={"font-size": "28px", "opacity": "0.5", "line-height": "1"})
+        solara.Text(label, style={"font-size": "10px", "opacity": "0.6", "text-align": "center", "line-height": "1.2"})
+
+
+@solara.component
+def ShortRunTab(dark: bool):
+    cards = solara.use_memo(load_scorecards, [])
+    pick = solara.use_reactive(next(iter(cards), None))
+    other = solara.use_reactive("none")
+    year = solara.use_reactive(None)
+    all_checks = solara.use_reactive(False)
+    sections = solara.use_reactive(["Day-ahead", "Intraday", "Imbalance", "Constraints"])
+    day_pick = solara.use_reactive(None)
+    tag = pick.value if pick.value in cards else next(iter(cards), None)
+    years = scorecard_years(cards[tag]) if tag else []
+    yr = year.value if year.value in years else (years[-1] if years else None)
+    annual_path = RESULTS / f"short_run_{tag}.csv"
+    annual = solara.use_memo(lambda: pd.read_csv(annual_path, index_col=0) if tag and annual_path.exists() else None,
+                             [tag])
+    model_h = solara.use_memo(lambda: load_hourly(RESULTS, tag, yr) if tag else None, [tag, yr])
+    out_h = solara.use_memo(lambda: outturn_hours(yr) if yr else None, [yr])
+    if not cards:
+        solara.Info("No short-run scorecard yet. Run `python scripts/short_run_scorecard.py 2023 2024 2025 --tag NAME` "
+                    "to create results/short_run_scorecard_NAME.csv (about 15 minutes a year).")
+        return
+    sc = cards[tag]
+    if not all_checks.value:        # the day-ahead price against MID (intraday trading) is kept only for reference
+        sc = sc[~sc.index.str.contains("not like-for-like")]
+    oth = cards.get(other.value) if other.value != tag else None
+    with solara.Card(margin=0):
+        with solara.Row(gap="16px", style={"align-items": "center", "flex-wrap": "wrap"}):
+            with solara.Div(style={"min-width": "220px", "flex": "1"}):
+                solara.Select("Scorecard run", values=list(cards), value=tag, on_value=pick.set)
+            with solara.Div(style={"min-width": "220px", "flex": "1"}):
+                solara.Select("Compare with run", values=["none"] + [k for k in cards if k != tag], value=other.value,
+                              on_value=other.set)
+            with solara.Div(style={"min-width": "200px", "flex": "1"}):
+                solara.SliderValue("Year", value=yr, values=years, on_value=year.set)
+            solara.Switch(label="Show checks that are not like-for-like", value=all_checks.value,
+                          on_value=all_checks.set)
+        solara.Text("Back-casts: each year with its own weather, fuel prices and fleet, seed 42, network stage every "
+                    "hour (scripts/short_run_scorecard.py). Outturn: IMRP day-ahead auctions, Elexon MID and system "
+                    "prices, NESO balancing costs and volumes, Elexon BM acceptances, NESO and Elexon generation. "
+                    "Volumes are checks, never calibration targets.",
+                    style={"font-size": "12px", "opacity": "0.7", "display": "block", "margin-top": "6px"})
+
+    # the chain: each market in the order it closes, and what it hands on to the next
+    solara.Text(f"The short-run markets in {yr}, in the order they close",
+                style={"font-size": "18px", "font-weight": "600", "display": "block", "margin": "4px 0 -4px"})
+    chain = market_chain(sc, annual, yr)
+    with solara.Div(style={"display": "flex", "flex-wrap": "wrap", "gap": "8px 0", "align-items": "stretch"}):
+        for st in chain:
+            selected = st["section"] is not None and sections.value == [st["section"]]
+            StageCard(st, dark, selected, on_pick=(lambda s=st["section"]: sections.set([s])))
+            if st["passes"]:
+                Arrow(st["passes"])
+
+    # a day through the markets: the same hours in every market
+    if model_h is not None:
+        notable = notable_days(model_h)
+        n_days = len(model_h) // 24
+        day = day_pick.value if day_pick.value is not None and 0 <= day_pick.value < n_days \
+            else next(iter(notable.values()))
+        date = (pd.Timestamp(f"{yr}-01-01") + pd.Timedelta(days=day)).strftime("%a %d %B %Y")
+        with solara.Card(f"A day through the markets: {date}", margin=0):
+            with solara.Row(gap="8px", style={"flex-wrap": "wrap", "align-items": "center"}):
+                for label, d in notable.items():
+                    solara.Button(label, small=True, outlined=d != day, color="primary" if d == day else None,
+                                  on_click=lambda d=d: day_pick.set(d))
+                with solara.Div(style={"min-width": "260px", "flex": "1"}):
+                    solara.SliderInt("Day of the year", value=day, min=0, max=n_days - 1, on_value=day_pick.set,
+                                     thumb_label=False)
+            solara.Text("The same hours in every market: what the day-ahead auction scheduled, where intraday "
+                        "trading and the imbalance price then went, and what NESO did for the network. Model in "
+                        "orange; outturn grey where GB publishes it hour by hour.",
+                        style={"font-size": "12px", "opacity": "0.7", "display": "block"})
+            with solara.Columns([1, 1], gutters_dense=True):
+                Plot(day_prices_figure(model_h, out_h, day, dark), [tag, yr, day, dark])
+                Plot(day_flows_figure(model_h, day, dark), [tag, yr, day, dark, "flows"])
+    else:
+        solara.Info(f"No hourly results for {tag} {yr}: re-run scripts/short_run_scorecard.py with --tag {tag} to "
+                    "see a day through the markets.", dense=True)
+
+    if sc.index.str.endswith(ELEXON_SO).any():
+        Chart(f"Constraint volumes by technology, {yr}: model against Elexon (TWh)",
+              constraint_volume_figure(sc, yr, dark), (tag, yr, dark),
+              note="Elexon BOAV acceptances joined to BOALF flags: system-flagged actions, mostly constraints "
+                   "(some reserve). Model: the network stage's redispatch.")
+    present = [s for s in SHORT_RUN_SECTIONS if (sc.section == s).any()]
+    with solara.Card(margin=0):
+        solara.SelectMultiple("Checks shown, by market", values=[s for s in sections.value if s in present],
+                              all_values=present, on_value=sections.set)
+    for section in [s for s in present if s in sections.value]:
+        Chart(f"{section}: model and outturn by year", scorecard_figure(sc, section, dark, oth, other.value),
+              (tag, other.value, section, dark, all_checks.value))
+    with solara.Details("Table: the scorecard, with the model's difference from outturn (%)"):
+        t = scorecard_table(sc).round(2).reset_index()
+        with solara.Div(style={"overflow-x": "auto", "max-width": "100%"}):     # wide: scroll, not the page
+            solara.DataFrame(t, items_per_page=25)
+
+
 @solara.component
 def Page():
     dark_page = solara.use_reactive(False)
@@ -690,9 +1161,12 @@ def Page():
             solara.lab.Tab("Live run")
             solara.lab.Tab("Saved scenarios")
             solara.lab.Tab("Optimal vs emergent")
+            solara.lab.Tab("Short-run markets")
         if tab.value == 0:
             LiveTab(dark)
         elif tab.value == 1:
             SavedTab(dark)
-        else:
+        elif tab.value == 2:
             GapTab(dark)
+        else:
+            ShortRunTab(dark)
