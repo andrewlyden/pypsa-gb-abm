@@ -8,7 +8,7 @@ dependencies = ["numpy", "pandas", "scipy", "matplotlib", "mesa>=3", "pypsa>=0.3
 
 [project.optional-dependencies]
 raw = ["pyproj", "openpyxl"]   # only needed to rebuild the PyPSA-GB snapshot
-dev = ["pytest"]
+dev = ["pytest", "pytest-xdist"]   # pytest -n 6: tests in parallel
 
 [tool.setuptools.packages.find]
 include = ["ukabm*"]
