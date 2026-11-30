@@ -297,6 +297,9 @@ class GBMarketModel(ModelBase):
                     if tech == "biomass":           # then the low-carbon dispatchable CfD
                         kw.update(strike=BIOMASS_CFD["strike_2012"] * CPI_2012_TO_2024, cfd_end=BIOMASS_CFD["end"],
                                   cfd_paid_negative=False)
+                elif tech == "biomass" and r.support == "merchant":   # Drax's ROC-capped unit: merchant, then the CfD
+                    kw = dict(support="cfd", strike=BIOMASS_CFD["strike_2012"] * CPI_2012_TO_2024, cfd_end=BIOMASS_CFD["end"],
+                              cfd_paid_negative=False, cfd_start=2027)
                 if tech in ("hydro", "pumped_hydro"):
                     retire = 2100
                 else:

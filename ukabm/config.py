@@ -53,7 +53,9 @@ TECHS: dict[str, Tech] = {t.name: t for t in [
     # biomass availability 0.70: GB biomass output 19.9 TWh in 2025 (NESO) = 60 % load factor on the
     # 3.8 GW fleet; Drax flexes its RO units seasonally and has long outages (Drax FY2025 results)
     # November 2026: 0.78 on the 3.0 GW of transmission-connected conversions gives the same 2025 output
-    Tech("biomass", 2500, 90, 6, 0.38, "biomass", 0.0, 25, 4, 0.78, 0.8908, investable=False),
+    # biomass efficiency 0.39: Drax units 1-3 after the high-pressure turbine upgrade, "improved thermal efficiency -
+    # c.39%" (Drax Capital Markets Day 2019, slide 51); 2024-25 output per tonne implies 40.8-41.0 % at 17 GJ/t
+    Tech("biomass", 2500, 90, 6, 0.39, "biomass", 0.0, 25, 4, 0.78, 0.8908, investable=False),
     Tech("wind_onshore", 1695.9, 39.9, 0, 1.0, None, 0.0, 35, 3, 1.0, 0.08, profile="wind_onshore", chunk_mw=500),
     Tech("wind_offshore", 2670.0, 141.6, 0, 1.0, None, 0.0, 30, 5, 1.0, 0.10, profile="wind_offshore", chunk_mw=1000),
     Tech("solar", 647.3, 9.1, 0, 1.0, None, 0.0, 38, 1, 1.0, 0.03, profile="solar", chunk_mw=500),
@@ -699,6 +701,16 @@ PLANNER_BUILD_MW_PER_YEAR = {
 PLANNER_EXTREME_DAYS = 8
 
 
+# Delivered biomass (wood pellet) fuel cost at GB conversion stations, GBP/MWh of fuel, money of the day: Drax Group
+# "generation fuel costs" over biomass output (FY2022 slides p.42; FY2024 p.32; FY2025 p.33: GBP 107.3 / 117.1 / 116.8
+# / 109.9 per MWh electric in 2022-25; 2021 about 87, net of its coal and gas output) x 0.39 efficiency. Checked against
+# Drax Power Station's tonnage (ESG Performance Reports 2024 p.6, 2025 p.18): GBP 47.6 and 45.1/MWh fuel in 2024-25 at
+# 4.722 MWh/t (Argus). Average accounting costs, not marginal: in 2022-23 spot pellets were dearer (Argus CIF NW
+# Europe USD 333/t in 2022). Years after 2025 hold the 2025 value in real terms. The earlier GBP 25 matches the BEIS
+# long-run "mid" pre-combustion scenario (quoted by Ember, Jan 2024), not outturn.
+BIOMASS_FUEL_NOMINAL = {2021: 34.0, 2022: 42.0, 2023: 46.0, 2024: 46.0, 2025: 43.0}
+
+
 @dataclass
 class Fuels:
     gas_2025: float | None = None   # if both set: linear gas path 2025 -> 2050 instead of the central path
@@ -706,7 +718,8 @@ class Fuels:
     gas_adder: float = 0.0          # GBP/MWh_th added to every year of the gas path (high_gas scenario)
     gas_path: dict = field(default_factory=lambda: dict(GAS_PATH_CENTRAL))
     uranium: float = 2.5          # GBP/MWh_th
-    biomass: float = 25.0
+    biomass: float = 25.0           # used only with biomass_history False (the earlier, unsourced value)
+    biomass_history: bool = True    # delivered pellet cost by year (BIOMASS_FUEL_NOMINAL)
     hydrogen: float = 80.0        # GBP/MWh_th delivered (hook: could be endogenous)
     coal: float = 14.0            # GBP/MWh_th where there is no outturn (2024: 13.99, DESNZ QEP 3.2.1)
     waste: float = 0.0            # fuel of the must-run "other" plant
@@ -737,6 +750,14 @@ class Fuels:
         if fuel == "coal":
             h = self._history("coal", year)
             return self.coal if h is None else h
+        if fuel == "biomass" and self.biomass_history:
+            ys = sorted(BIOMASS_FUEL_NOMINAL)
+            y = min(max(int(year), ys[0]), ys[-1])
+            v = BIOMASS_FUEL_NOMINAL[y]
+            if self.history_basis == "nominal" and int(year) <= ys[-1]:
+                return v
+            d = HISTORY.get("deflator_2024", {}).get(y)
+            return v / float(d) if d else v
         return getattr(self, fuel)
 
 

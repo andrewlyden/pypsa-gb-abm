@@ -569,12 +569,39 @@ def build(fleet_year: int = 2025, lccc: Path | str | None = None):
 SCOTLAND = {"Z1_1", "Z1_2", "Z1_3", "Z1_4", "Z2", "Z3", "Z4", "Z5", "Z6"}   # zone buses north of the border
 
 
+# Drax unit 4: converted after the RO grandfathering, its ROCs are capped at 125,000 a year per RO-eligible unit
+# (DESNZ 2018 government response on biomass conversion costs, p.7; Drax announcement 20 Aug 2018: the cap applies to
+# "incremental ROCs attributable to additional unit conversions"), about 2 % of its output; it "operates partly on RO
+# credits and partly in the balancing market" (Argus Biomass Markets, 15 Jan 2025, p.9). It is entered as merchant.
+# (Drax unit 1 and Lynemouth hold investment-contract CfDs to March 2027 and stay entered as RO: both run baseload, and
+# at 2025 costs a CfD unit's offer, SRMC - (strike - season-ahead reference), is within about GBP 10 of the RO offer.)
+DRAX_ROC_CAPPED_MW = 645.0
+
+
+def cap_roc_units(fleet: pd.DataFrame) -> pd.DataFrame:
+    """Move DRAX_ROC_CAPPED_MW of Drax's RO biomass to merchant support (Drax unit 4)."""
+    m = (fleet.tech == "biomass") & (fleet.owner == "Drax") & (fleet.support == "ro")
+    if not m.any() or "merchant" in set(fleet.loc[(fleet.tech == "biomass") & (fleet.owner == "Drax"), "support"]):
+        return fleet
+    i = fleet[m].index[0]
+    mw = min(DRAX_ROC_CAPPED_MW, float(fleet.at[i, "mw"]))
+    row = fleet.loc[i].copy()
+    row["mw"], row["support"], row["support_end"] = mw, "merchant", 0
+    fleet.at[i, "mw"] = float(fleet.at[i, "mw"]) - mw
+    if "share" in fleet.columns:          # share of the technology's MW, as the other rows
+        tot = float(fleet.loc[fleet.tech == "biomass", "mw"].sum())
+        row["share"] = mw / tot
+        fleet.at[i, "share"] = float(fleet.at[i, "mw"]) / tot
+    return pd.concat([fleet, row.to_frame().T], ignore_index=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--year", type=int, default=2025)
     p.add_argument("--lccc", default=None, help="PyPSA-GB data/market/lccc folder: rebuild the LCCC extract first")
     a = p.parse_args()
     fleet, pipe, st = build(a.year, a.lccc)
+    fleet = cap_roc_units(fleet)
     OUT.mkdir(parents=True, exist_ok=True)
     fleet.round({"mw": 1, "share": 6}).to_csv(OUT / f"fleet_{a.year}.csv", index=False)
     pipe.to_csv(OUT / f"pipeline_{a.year}.csv", index=False)
