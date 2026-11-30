@@ -53,7 +53,7 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
     {zone: merged zone}; zones mapped to one merged zone become one bus (the boundary model, where the
     zones between two boundaries are interchangeable), linked by links that never bind.
     store_flex: optional list of (zone, tech, up MW (S,), up price (S,), down MW (S,), down price (S,)[, energy MWh,
-    sqrt(round-trip efficiency)]): storage that can discharge more or charge less (up) and charge more or discharge less
+    sqrt(round-trip efficiency)[, charge only]]): storage that can discharge more or charge less (up) and charge more or discharge less
     (down), at its water value. With the energy and efficiency, its deviation from schedule nets to zero within each
     day (losses included) and its cumulative deviation stays within +/- half its energy (the scheduled state of charge
     is not tracked: ASSUMPTION, mid-range on average).
@@ -152,7 +152,7 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
     for k, entry in enumerate(store_flex or []):
         zone, tech, ucap, ucost, dcap, dcost = entry[:6]
         if len(entry) >= 8:
-            st_energy[k] = (float(entry[6]), float(entry[7]))
+            st_energy[k] = (float(entry[6]), float(entry[7]), bool(entry[8]) if len(entry) >= 9 else False)
         z = zm.get(zone, zone) if zone_map else zone
         if z not in set(buses["name"]) and z not in n.buses.index:
             continue
@@ -192,7 +192,7 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
         m = n_.model
         gp = m["Generator-p"]
         snaps = list(n_.snapshots)
-        for k, (energy, se) in st_energy.items():
+        for k, (energy, se, charge_only) in st_energy.items():
             expr = None                                   # energy into storage, MWh per hour, versus its schedule
             if f"stu{k}" in n_.generators.index:
                 expr = gp.sel(name=f"stu{k}") * (-1.0 / se)
@@ -200,6 +200,11 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
                 t = gp.sel(name=f"std{k}") * (-se)
                 expr = t if expr is None else expr + t
             if expr is None:
+                continue
+            if charge_only:       # charged more only: the energy goes back through the market later, at most
+                for d0 in range(0, len(snaps), 24):       # half the energy capacity each day
+                    m.add_constraints(expr.sel(snapshot=snaps[d0:d0 + 24]).sum() <= 0.5 * energy,
+                                      name=f"StoreChg-{k}-{d0}")
                 continue
             for d0 in range(0, len(snaps), 24):
                 m.add_constraints(expr.sel(snapshot=snaps[d0:d0 + 24]).sum() == 0, name=f"StoreDay-{k}-{d0}")

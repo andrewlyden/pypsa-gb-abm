@@ -102,6 +102,16 @@ METRICS = [
      lambda r: sum(max(float(v), 0.0) for k, v in r.items() if k.startswith("bm_net_") and np.isfinite(v)),
      "neso_volume_constraint_offers_twh"),
 ]
+# Turn-up and turn-down by technology in the network stage against Elexon's system-flagged acceptances
+# (data/outturn/bm_volumes_by_type_<year>.csv; system-flagged actions are mostly constraints, also some reserve)
+_SO_TECHS = [("CCGT", ("ccgt",), "CCGT"), ("wind", ("wind_onshore", "wind_offshore"), "WIND"),
+             ("pumped storage", ("pumped_hydro",), "PS"), ("batteries", ("battery",), "battery"),
+             ("biomass", ("biomass",), "BIOMASS"), ("hydro", ("hydro",), "NPSHYD")]
+for _name, _techs, _cls in _SO_TECHS:
+    for _side, _word in (("up", "turn-up"), ("down", "turn-down")):
+        METRICS.append((f"constraint {_word}, {_name} (TWh; Elexon system-flagged)",
+                        lambda r, t=_techs, sd=_side: (sum(float(r.get(f"constraint_{x}_{sd}_twh", np.nan)) for x in t)),
+                        f"so_{_side}_{_cls}_twh"))
 
 
 def load_outturn() -> pd.DataFrame:
@@ -167,6 +177,15 @@ def load_outturn() -> pd.DataFrame:
         for c in [c for c in b.columns if c.startswith("volume_")]:
             nb[f"neso_{c[:-4] if c.endswith('_mwh') else c}_twh"] = b[c] / 1e6
         out = out.join(nb, how="left")
+    so = {}                                            # Elexon system-flagged acceptances by unit type (TWh)
+    for f in sorted(OUTTURN.parent.glob("bm_volumes_by_type_*.csv")):
+        v = pd.read_csv(f)
+        v = v[v["so_flag"] == "so"]
+        v["year"] = v["month"].str[:4].astype(int)
+        for (yr, cls, side), mwh in v.groupby(["year", "cls", "side"])["mwh"].sum().items():
+            so.setdefault(yr, {})[f"so_{'up' if side == 'offer' else 'down'}_{cls}_twh"] = abs(float(mwh)) / 1e6
+    if so:
+        out = out.join(pd.DataFrame.from_dict(so, orient="index"), how="left")
     val = OUTTURN.parents[1] / "profiles" / "validation.csv"
     if val.exists():
         v = pd.read_csv(val, index_col="year")

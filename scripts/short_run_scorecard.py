@@ -4,7 +4,8 @@ GB outturn, on price, volume and cost, for back-cast years.
     python scripts/short_run_scorecard.py 2023 2024 2025 [--tag NAME] [--from results/short_run_NAME.csv]
 
 Runs each year as a back-cast (money of the day, its own weather, seed 42, network stage every hour), saves the annual
-records to results/short_run_<tag>.csv and writes results/short_run_scorecard_<tag>.csv and .md: one row per check,
+records to results/short_run_<tag>.csv and each year's markets by hour to results/short_run_hourly_<tag>_<year>.csv.gz,
+and writes results/short_run_scorecard_<tag>.csv and .md: one row per check,
 model and outturn by year. Outturn: ukabm.outturn (IMRP day-ahead, Elexon MID and system prices, NESO balancing costs
 and volumes, NESO and Elexon generation and flows). Scenario overrides as JSON with --scenario '{...}'.
 """
@@ -36,7 +37,7 @@ SECTIONS = [
 ]
 
 
-def run_years(years, scenario):
+def run_years(years, scenario, tag=None):
     rows = {}
     for y in years:
         sc = get_scenario("baseline")
@@ -45,6 +46,8 @@ def run_years(years, scenario):
         sc.update(scenario)
         m = GBMarketModel(sc, data=PyPSAGBData(profile_year=y), start=y, end=y, seed=42, network_every=1)
         rows[y] = m.run().loc[y]
+        if tag:       # every market by hour, for the dashboard's day view (GBMarketModel.market_hours)
+            m.hourly[y].round(3).to_csv(ROOT / "results" / f"short_run_hourly_{tag}_{y}.csv.gz", index_label="hour")
         print(f"  {y} done", flush=True)
     return pd.DataFrame(rows).T
 
@@ -86,7 +89,7 @@ def main():
     if a.src:
         res = pd.read_csv(a.src, index_col=0)
     else:
-        res = run_years(a.years, json.loads(a.scenario))
+        res = run_years(a.years, json.loads(a.scenario), a.tag)
         res.to_csv(out / f"short_run_{a.tag}.csv")
     t = scorecard(res)
     t.to_csv(out / f"short_run_scorecard_{a.tag}.csv")

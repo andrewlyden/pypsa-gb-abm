@@ -2752,7 +2752,7 @@ class GBMarketModel(ModelBase):
         # NESO's cross-border counter-trades in the network stage (TWh; up = more net import)
         rec["ic_counter_up_twh"] = net.get("ic_counter_up_twh", np.nan)
         rec["ic_counter_down_twh"] = net.get("ic_counter_down_twh", np.nan)
-        for t in STORAGE_TECHS:                       # storage in the constraint redispatch (TWh)
+        for t in TECHS:                               # turn-up and turn-down in the constraint redispatch (TWh)
             for side in ("up", "down"):
                 rec[f"constraint_{t}_{side}_twh"] = net.get(f"constraint_{t}_{side}_twh", np.nan if not net else 0.0)
         rec["net_imports_metered_twh"] = (rec["imports_after_balancing_twh"] - rec["exports_after_balancing_twh"]
@@ -2776,6 +2776,7 @@ class GBMarketModel(ModelBase):
         self.hourly[y] = pd.DataFrame({"price": price, "demand": res["demand"], "heat": res["heat"],
                                        "ev": res["ev"], "h2": res["h2"], "export": res["export"],
                                        "load": res["base"] + res["heat"] + res["ev"]})   # inflexible load
+        self.hourly[y] = self.hourly[y].join(self.market_hours(y, plants, res, net))
         self._firm_rows(y, plants, n_before)
         self.datacollector.collect(self)
         self.year += 1
@@ -2855,6 +2856,41 @@ class GBMarketModel(ModelBase):
             if not done:
                 break
         return sum(p.mw for p in self.plants if p.online > y) - before
+
+    def market_hours(self, y, plants, res, net):
+        """Each short-run market by hour, for the dashboard's day view (MW, GBP/MWh): the day-ahead dispatch by
+        group, the intraday and imbalance prices, the net imbalance volume, net imports after balancing, and the
+        network stage's actions where it ran this year (NaN in other hours)."""
+        H = self.H
+        tech = {p.pid: p.tech for p in plants}
+        groups = {"nuclear": ("nuclear",), "wind": ("wind_onshore", "wind_offshore"), "solar": ("solar",),
+                  "gas": ("ccgt", "ocgt", "gas_ccs", "coal", "h2_turbine"), "biomass_hydro": ("biomass", "hydro", "other")}
+        of = {t: g for g, ts in groups.items() for t in ts}
+        disp = np.asarray(res["disp"], dtype=float)
+        cols = {}
+        for j, b in enumerate(res["blocks"]):
+            g = of.get(tech.get(b.key, ""))
+            if g is not None and not getattr(b, "demand_bid", False):
+                cols[g] = cols.get(g, 0.0) + disp[:, j]
+        out = {f"da_{g}": np.broadcast_to(np.asarray(v, dtype=float), (H,)) for g, v in cols.items()}
+        st_net = sum((np.broadcast_to(np.asarray(v, dtype=float), (H,)) for v in res.get("storage", {}).values()),
+                     np.zeros(H))
+        out["da_storage"] = st_net                       # net discharge (storage is not among the blocks)
+        bal = res.get("balancing") or {}
+        if bal:
+            out["price_imbalance"] = np.asarray(bal["price_imbalance"], dtype=float)
+            out["niv"] = np.asarray(bal["imbalance"], dtype=float)
+            idp = (bal.get("intraday") or {}).get("price_imbalance")
+            if idp is not None:
+                out["price_intraday"] = np.asarray(idp, dtype=float)
+        icf = self.ic_net_flows(y, res)
+        if icf:
+            out["ic_net_import"] = sum(np.asarray(v, dtype=float) for v in icf.values())
+        df = pd.DataFrame(out, index=range(H))
+        nr = getattr(self, "network_results", None)
+        if net and nr is not None and nr.get("year") == y and "hourly" in nr:
+            df = df.join(nr["hourly"].groupby(level=0).mean())
+        return df
 
     def ic_net_flows(self, y, res):
         """Net interconnector flow (imports - exports, MW) of each neighbouring market by hour, after balancing: the
@@ -3171,7 +3207,9 @@ class GBMarketModel(ModelBase):
             for j, b in enumerate(blocks):
                 p = pm[b.key]
                 on = on_all.get(p.pid)
-                if p.tech not in ("ccgt", "gas_ccs", "h2_turbine", "coal") or on is None:
+                # every technology the market commits (INFLEXIBILITY min_stable): biomass too, a steam plant whose
+                # notice to deviate from zero is 85-180 min (Elexon NDZ, Drax units, June 2025; CCGT 60-89)
+                if p.tech not in INFLEXIBILITY["min_stable"] or on is None:
                     continue
                 onv = np.broadcast_to(np.asarray(on, dtype=float), (self.H,))
                 hot = np.zeros(self.H, bool)
@@ -3261,13 +3299,22 @@ class GBMarketModel(ModelBase):
                     p_up, p_dn = fp + BM_INTERCONNECTOR_PREMIUM, fp - BM_INTERCONNECTOR_PREMIUM
                 for z, s in share[mkt].items():
                     ic_flex.append((z, s * np.clip(cap - nh, 0.0, None), p_up, s * np.clip(cap + nh, 0.0, None), p_dn))
-        # batteries and pumped storage in the redispatch (scenario constraint_storage, default True): within the power
-        # left after their day-ahead position and the response they hold, discharge more (charge less) at their water
-        # value / sqrt(efficiency) and charge more (discharge less) at x sqrt(efficiency), as in the energy Balancing
-        # Mechanism (storage_water_value). Within each day their deviation nets to zero and stays within half their
-        # energy (network.redispatch)
+        # batteries and pumped storage in the redispatch: within the power left after their day-ahead position and the
+        # response they hold, discharge more (charge less) at their water value / sqrt(efficiency) and charge more
+        # (discharge less) at x sqrt(efficiency), as in the energy Balancing Mechanism (storage_water_value); energy
+        # limits in network.redispatch.
+        # NESO's use of storage for constraints (scenario constraint_storage): "charge" (default) turns storage down
+        # only (charge more or discharge less), the energy returning through the market later; True ("both") also
+        # turns it up, deviations netting to zero within the day; False leaves storage out. Evidence: Elexon 2025
+        # system-flagged acceptances turned storage up 0.03 TWh and down 1.39 TWh (pumped storage 1.06, batteries
+        # 0.33; data/outturn/bm_volumes_by_type_2025.csv); NESO lists the "length of time the asset can produce
+        # energy" among the operational constraints on its dispatch, batteries' in-merit energy offers went unused
+        # 81 % of the time (bids 77 %; LCP Delta for NESO, Nov 2024) and pumped storage is held for reserve and
+        # response (NESO, Defining, measuring and addressing skip rates, 2024; LCP Delta, BM Skip Rates Phase 2)
         store_flex = None
-        if self.scenario.get("constraint_storage", True):
+        mode_st = self.scenario.get("constraint_storage", "charge")
+        mode_st = "both" if mode_st is True else mode_st
+        if mode_st in ("both", "charge"):
             store_flex = []
             held = self.response_held(plants)
             for tech in STORAGE_TECHS:
@@ -3278,15 +3325,23 @@ class GBMarketModel(ModelBase):
                     continue
                 net = np.broadcast_to(np.asarray(res["storage"].get(tech, 0.0), dtype=float), (self.H,))
                 lam = self.storage_water_value(y, tech, res["price"], mw)
+                if self.scenario.get("constraint_storage_value", "hourly") == "daily":
+                    # one water value per day (its mean): a deviation the day nets to zero then costs its losses,
+                    # so the redispatch cannot re-optimise storage's own schedule against an hourly value
+                    nd = len(lam) // 24
+                    lam = np.concatenate([np.repeat(lam[:nd * 24].reshape(nd, 24).mean(1), 24), lam[nd * 24:]])
                 e = np.sqrt(TECHS[tech].efficiency)
                 up = np.clip(mw - net, 0.0, None)[hours]
                 dn = np.clip(mw + net, 0.0, None)[hours]
+                charge_only = mode_st == "charge"
+                if charge_only:
+                    up = np.zeros_like(up)
                 share = {}
                 for p in sp:
                     share[p.zone] = share.get(p.zone, 0.0) + p.mw / tot
                 for z, s in share.items():
                     store_flex.append((z, tech, s * up, (lam / e)[hours], s * dn, (lam * e)[hours],
-                                       s * mw * float(STORAGE_TECHS[tech]), float(e)))
+                                       s * mw * float(STORAGE_TECHS[tech]), float(e), charge_only))
         mode = self.scenario.get("constraint_offers", "equilibrium")
         if mode == "observed":     # gas offers at the uplift measured on accepted BM offers (config.BM_OFFERS)
             for j, b in enumerate(blocks):
@@ -3381,20 +3436,33 @@ class GBMarketModel(ModelBase):
         tech = {p.pid: p.tech for p in plants}
         up, down = wts @ out["up"], wts @ out["down"]          # MWh/yr per block
         bm_net, curtail = {}, 0.0
+        st_twh = {}                                            # turn-up and turn-down by technology (TWh)
         for j, b in enumerate(blocks):
             t = tech[b.key]
             bm_net[t] = bm_net.get(t, 0.0) + up[j] - down[j]
             curtail += down[j] if t in VRE_TECHS else 0.0
-        st_twh = {}
+            st_twh[f"constraint_{t}_up_twh"] = st_twh.get(f"constraint_{t}_up_twh", 0.0) + up[j] / 1e6
+            st_twh[f"constraint_{t}_down_twh"] = st_twh.get(f"constraint_{t}_down_twh", 0.0) + down[j] / 1e6
         for t, v in out.get("st_up", {}).items():
             bm_net[t] = bm_net.get(t, 0.0) + float(wts @ v)
-            st_twh[f"constraint_{t}_up_twh"] = float(wts @ v) / 1e6
+            st_twh[f"constraint_{t}_up_twh"] = st_twh.get(f"constraint_{t}_up_twh", 0.0) + float(wts @ v) / 1e6
         for t, v in out.get("st_down", {}).items():
             bm_net[t] = bm_net.get(t, 0.0) - float(wts @ v)
-            st_twh[f"constraint_{t}_down_twh"] = float(wts @ v) / 1e6
+            st_twh[f"constraint_{t}_down_twh"] = st_twh.get(f"constraint_{t}_down_twh", 0.0) + float(wts @ v) / 1e6
         zp = out["zonal_price"].apply(lambda c: _weighted_median(c.values, wts))   # robust to shedding hours
+        vre = np.array([tech[b.key] in VRE_TECHS for b in blocks])
+        st_u = sum((np.asarray(v, dtype=float) for v in out.get("st_up", {}).values()), np.zeros(len(hours)))
+        st_d = sum((np.asarray(v, dtype=float) for v in out.get("st_down", {}).values()), np.zeros(len(hours)))
         self.network_results = {"zonal_price": zp, "flows": out["flows"], "year": y,
-                                "hours": hours, "weights": wts}
+                                "hours": hours, "weights": wts,
+                                # by hour of the sample (MW; GBP): what NESO did for the network
+                                "hourly": pd.DataFrame({
+                                    "constraint_cost": out["cost_h"],
+                                    "constraint_up": out["up"].sum(axis=1) + st_u,
+                                    "constraint_down": out["down"].sum(axis=1) + st_d,
+                                    "curtailment": out["down"][:, vre].sum(axis=1),
+                                    "neso_ic_trades": np.asarray(out["ic_up"], dtype=float) - np.asarray(out["ic_down"], dtype=float),
+                                    "storage_constraint": st_u - st_d}, index=np.asarray(hours))}
         return dict(constraint_cost_bn=float(wts @ out["cost_h"]) / 1e9, curtailment_twh=curtail / 1e6,
                     shed_twh=float(wts @ out["shed"]) / 1e6, bm_net=bm_net,
                     ic_counter_up_twh=float(wts @ out["ic_up"]) / 1e6, ic_counter_down_twh=float(wts @ out["ic_down"]) / 1e6,
