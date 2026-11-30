@@ -94,6 +94,14 @@ INFLEXIBILITY = dict(
                 "ocgt": 20.0},
     min_run_hours=4,
 )
+# Start-up fuel (MWh of fuel per MW of capacity per start), on top of start_cost above (wear: capital and maintenance
+# only, Kumar et al. 2012 p.29, which lists start fuel separately), priced at the year's fuel and carbon prices: fuel
+# burnt in excess of the heat-rate curve from each start to minimum generation, averaged over all 2008 starts of WECC
+# units (CEMS): gas CC 2.0, gas CT 3.5, coal 16.5 MMBtu/MW (Lew et al. 2013, WWSIS-2, NREL/TP-5500-55588, Table 2,
+# p.16; x 0.29307 MWh/MMBtu). Gas CCS and hydrogen turbines take the CC value (ASSUMPTION); biomass none (no source).
+# Range for sensitivity: CCGT 0.2-1.8 (All Island Grid Study 2008, Table 32-33; DIW Data Documentation 68, Table 25).
+START_FUEL = {"ccgt": 0.586, "gas_ccs": 0.586, "h2_turbine": 0.586, "ocgt": 1.026, "coal": 4.836}
+
 # Units synchronised through the Balancing Mechanism (scenario bm_starts): a gas unit not running can be offered to
 # NESO from 0 MW if it can synchronise within BM timescales; its offer recovers a start over its minimum zero time at
 # stable export limit, and running at SEL costs more per MWh than at full load.
@@ -101,8 +109,9 @@ INFLEXIBILITY = dict(
 #   29 Jun 2023, para 1.6).
 # * sel_cost_factor 1.09: "SRMC at SEL assumed to be 109% of SRMC at MEL (based on typical parameters for CCGT)"
 #   (LCP Delta for ESO, Balancing Reserve CBA, Jan 2023, p.34); SEL is min_stable above.
-# * hot_hours 8: ASSUMPTION, a unit can synchronise within BM timescales only if it ran in the last 8 hours (a hot
-#   start); NESO's BM Start-Up service paid units "unavailable within BM timescales of 89 minutes" (NESO).
+# * hot_hours 8: a unit can synchronise within BM timescales only if it ran in the last 8 hours: a hot start is under
+#   8 h off, with notice to synchronise 15 min (Parsons Brinckerhoff for DECC 2014, Tables 8-9); NESO's BM Start-Up
+#   service paid units "unavailable within BM timescales of 89 minutes" (NESO).
 BM_STARTS = dict(mzt_hours=6.0, sel_cost_factor=1.09, hot_hours=8)
 
 # System inertia (README item 57). NESO keeps enough synchronous plant online for the system's minimum

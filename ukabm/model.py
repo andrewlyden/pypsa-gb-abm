@@ -27,7 +27,7 @@ from .config import (DEFAULTS, PLANNER_BUILD_MW_PER_YEAR, CFD_TARGET_GW, capex_k
                      FORECAST_ERROR, IMPLICIT_IC_MARKETS, INTRADAY_ONLY_IC_MARKETS, RETAIL_NETWORK_EXCL_BSUOS,
                      FUTURE_SHOCKS,
                      SUPPLIERS, HEDGING, INTRADAY_ERROR_SHARE, BM_INTERCONNECTOR_PREMIUM, SELF_DISPATCH,
-                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, BM_STARTS, INTEGRATED_SUPPLY, IC_NOMINATION_COST, REGO_PRICE,
+                     NIV_TRADING, BM_FUNDAMENTALS, BM_OFFERS, BM_STARTS, START_FUEL, INTEGRATED_SUPPLY, IC_NOMINATION_COST, REGO_PRICE,
                      CFD_FROM_AR4_OFFER)
 from .data import PyPSAGBData
 from .costs import COMPONENTS as COST_COMPONENTS, fixed_costs, variable_cost
@@ -624,10 +624,15 @@ class GBMarketModel(ModelBase):
             members.append((idx, mw / mw.sum()))
         return merged, members
 
-    @staticmethod
-    def start_cost(tech):
-        """GBP per MW started (config.INFLEXIBILITY)."""
-        return float(INFLEXIBILITY["start_cost"].get(tech, 0.0))
+    def start_cost(self, tech, year=None):
+        """GBP per MW started: wear (config.INFLEXIBILITY start_cost) plus, with *year*, the start-up fuel
+        (config.START_FUEL) at that year's fuel and carbon prices."""
+        c = float(INFLEXIBILITY["start_cost"].get(tech, 0.0))
+        f = START_FUEL.get(tech, 0.0) if self.scenario.get("start_fuel", True) else 0.0
+        if year is not None and f > 0:
+            t = TECHS[tech]
+            c += f * (self.fuels.price(t.fuel, year) + t.co2_t_per_mwh_fuel * self.policy.carbon_price(year))
+        return c
 
     def _commit(self, plants, plant_blocks, blocks, members, disp1, p1, year, res_storage=None):
         """README item 57: split each merged thermal block into commitment tranches
@@ -639,7 +644,8 @@ class GBMarketModel(ModelBase):
         tranche, MW started by plant, MW forced online by plant and hour)."""
         pmap = {p.pid: p for p in plants}
         H = self.H
-        ms_all, sc_all = INFLEXIBILITY["min_stable"], INFLEXIBILITY["start_cost"]
+        ms_all = INFLEXIBILITY["min_stable"]
+        sc_all = {t: self.start_cost(t, year) for t in INFLEXIBILITY["start_cost"]}    # wear + start fuel
         inr = INERTIA
         pf, hs = inr["power_factor"], inr["h_s"]
         tech_of = [pmap[plant_blocks[members[g][0][0]].key].tech for g in range(len(blocks))]
@@ -1375,7 +1381,7 @@ class GBMarketModel(ModelBase):
                 # recovered over the minimum run (commitment becomes final at the intraday stage)
                 extra = np.clip(avail - np.maximum(np.minimum(on, avail), q), 0.0, None)
                 if extra.any():
-                    premium = self.start_cost(p.tech) / max(INFLEXIBILITY["min_run_hours"], 1)
+                    premium = self.start_cost(p.tech, year) / max(INFLEXIBILITY["min_run_hours"], 1)
                     offers.append(Block(len(offers), offer + float(pol["offer_markup"]) + premium, extra))
                     o_ref.append(("start", j))
             if (policy_kind == "bm_policy" and on is not None and self.scenario.get("bm_starts", True)
@@ -1391,7 +1397,7 @@ class GBMarketModel(ModelBase):
                 extra = np.clip(avail - np.maximum(np.minimum(onv, avail), q), 0.0, None) * hot
                 if extra.any():
                     ms = max(ms_all.get(p.tech, 0.45), 1e-3)
-                    premium = self.start_cost(p.tech) / (ms * float(BM_STARTS["mzt_hours"]))
+                    premium = self.start_cost(p.tech, year) / (ms * float(BM_STARTS["mzt_hours"]))
                     offers.append(Block(len(offers), offer * float(BM_STARTS["sel_cost_factor"]) + premium
                                         + float(pol["offer_markup"]), extra))
                     o_ref.append(("start", j))
@@ -1402,6 +1408,7 @@ class GBMarketModel(ModelBase):
         D = H // 24
         pday = np.repeat(np.asarray(price_da, dtype=float)[:D * 24].reshape(D, 24).mean(1), 24)
         pday = np.concatenate([pday, np.asarray(price_da, dtype=float)[D * 24:]])
+        lam_by = {}                                   # storage tech -> water value by hour, where offers use it
         for tech, net in stor_da.items():
             sp = [p for p in plants if p.tech == tech]
             mw = sum(p.mw for p in sp) - resp.get(tech, 0.0)
@@ -1412,6 +1419,7 @@ class GBMarketModel(ModelBase):
                 # discharging a MWh more gives up water value / sqrt(eff), charging one more gains x sqrt(eff)
                 lam = self.storage_water_value(year, tech, price_da, mw)
                 ref_o, ref_b = lam / e, lam * e
+                lam_by[tech] = lam
                 pol = dict(pol, offer_share=0.0, bid_share=0.0)
             elif policy_kind == "bm_policy":
                 # in the Balancing Mechanism storage prices around the hour's price (Elexon 2024: offers and bids
@@ -1426,6 +1434,7 @@ class GBMarketModel(ModelBase):
                 # 2025 hours, -11 in the dearest, where GB's MID follows the day-ahead price hour by hour)
                 lam = self.storage_water_value(year, tech, price_da, mw)
                 ref_o, ref_b = lam / e, lam * e
+                lam_by[tech] = lam
             else:     # intraday, "day_mean": the value of the day's energy, with round-trip losses
                 ref_o, ref_b = pday / e, pday * e
             s_o, s_b = float(pol.get("offer_share", 0.0)), float(pol.get("bid_share", 0.0))
@@ -1629,6 +1638,12 @@ class GBMarketModel(ModelBase):
         pmean = float(np.mean(price_da))
         for tech in stor:
             extra = stor[tech] - stor_da[tech]
+            if tech in lam_by:
+                # offers and bids at the water value: each hour's extra discharge (charge) gives up (adds) stored energy
+                # worth the hour's water value, with round-trip losses split as in the offers
+                e = np.sqrt(TECHS[tech].efficiency)
+                carry[tech] = float((lam_by[tech] * (np.clip(extra, 0.0, None) / e - np.clip(-extra, 0.0, None) * e)).sum())
+                continue
             s_end = float((np.clip(-extra, 0.0, None) * TECHS[tech].efficiency).sum() - np.clip(extra, 0.0, None).sum())
             carry[tech] = -s_end * pmean
         return dict(disp=disp, storage=stor, storage_da=stor_da, price_imbalance=price, imbalance=imbalance,
@@ -1683,7 +1698,7 @@ class GBMarketModel(ModelBase):
                         rev += d["up_pay"] - d["down_pay"]
                     if p.pid in idr["vre_imbalance"]:
                         rev += idr["vre_imbalance"][p.pid][1]
-            var = float(np.sum(self.plant_srmc_h(p, year) * q)) + self.start_cost(p.tech) * res.get("starts_mw", {}).get(p.pid, 0.0)
+            var = float(np.sum(self.plant_srmc_h(p, year) * q)) + self.start_cost(p.tech, year) * res.get("starts_mw", {}).get(p.pid, 0.0)
             extra = 0.0
             p.energy_mwh_last = float(e)
             if p.ppa_end >= year and p.ppa_buyer:      # PPA (README item 59): a fixed price for the output
@@ -1789,7 +1804,7 @@ class GBMarketModel(ModelBase):
             else:                                               # export bid: exported = offered - bought back
                 c["trade"] -= float((price * (np.broadcast_to(b.avail, q.shape) - q)).sum())
         for pid, mw in res.get("starts_mw", {}).items():      # start costs (README item 57)
-            c["fuel"] += self.start_cost(pmap[pid].tech) * mw
+            c["fuel"] += self.start_cost(pmap[pid].tech, year) * mw
         for tech, net in res["storage"].items():
             c["fuel"] += TECHS[tech].vom * float(np.clip(net, 0, None).sum())
         bal = res.get("balancing")
@@ -2710,7 +2725,7 @@ class GBMarketModel(ModelBase):
             rec["inertia_forced_hours"] = int((tot > 1.0).sum())
             rec["starts_gw"] = sum(res.get("starts_mw", {}).values()) / 1e3
             tech_of = {p.pid: p.tech for p in plants}
-            rec["start_cost_bn"] = sum(self.start_cost(tech_of[k]) * v for k, v in res.get("starts_mw", {}).items()) / 1e9
+            rec["start_cost_bn"] = sum(self.start_cost(tech_of[k], y) * v for k, v in res.get("starts_mw", {}).items()) / 1e9
             rec["stability_payments_bn"] = st["stability_cost"] / 1e9
             # NESO's constrain-on payments for inertia and reserve in the Balancing Mechanism (neso_actions)
             rec["inertia_bm_pay_bn"] = float((res.get("balancing") or {}).get("forced_pay", 0.0)) / 1e9

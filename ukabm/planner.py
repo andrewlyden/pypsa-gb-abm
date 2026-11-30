@@ -389,7 +389,7 @@ def _evaluate_stage(model, year, units, load, hours, w, flex, vre_err=None, stat
             if committable and status is None:
                 # README item 57: the same minimum stable output and start costs as the agents' market
                 uc = dict(committable=True, p_min_pu=INFLEXIBILITY["min_stable"].get(tech, 0.0),
-                          start_up_cost=INFLEXIBILITY["start_cost"].get(tech, 0.0) * mw)
+                          start_up_cost=model.start_cost(tech, year) * mw)    # wear + start fuel, as the agents
             elif committable and name in status and tech != "ocgt":   # committed day-ahead (OCGT is fast)
                 on = np.clip(status[name], 0.0, 1.0)
                 uc = dict(p_min_pu=INFLEXIBILITY["min_stable"].get(tech, 0.0) * on)
