@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 
 
 def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, links, link_pu=None, injection=None,
-               boundaries=None, zone_map=None, ic_flex=None):
+               boundaries=None, zone_map=None, ic_flex=None, store_flex=None):
     """Least-cost BM-style redispatch for the sample hours.
 
     demand_h: (S,) GB demand net of interconnector imports, MW. schedule, avail, offers, bids: (S, B)
@@ -35,7 +35,10 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
     include outages; the links crossing it should then carry their physical capacity). zone_map: optional
     {zone: merged zone}; zones mapped to one merged zone become one bus (the boundary model, where the
     zones between two boundaries are interchangeable), linked by links that never bind.
-    ic_flex: optional list of (zone, up MW (S,), up price (S,), down MW (S,), down price (S,)): NESO's cross-border
+    store_flex: optional list of (zone, tech, up MW (S,), up price (S,), down MW (S,), down price (S,)): storage that
+    can discharge more or charge less (up) and charge more or discharge less (down), at its water value.
+    ic_flex: optional list of (zone, up MW (S,), up price (S,), down MW (S,), down price (S,)[, up settlement price,
+    down settlement price]): NESO's cross-border
     counter-trades at an interconnector's landing zone, importing more (or exporting less) at the up price and
     exporting more (or importing less) at the down price, within the link's capacity.
     Returns dict with per-hour redispatch cost (GBP, bids/offers and counter-trades), up/down volumes (S, B), load
@@ -106,7 +109,11 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
                   p_max_pu=cap / cap.max(), marginal_cost=cost)
             names.append((f"{tag}{g}", tag, idx, cap))
     ic_names = []
-    for k, (zone, ucap, ucost, dcap, dcost) in enumerate(ic_flex or []):
+    for k, entry in enumerate(ic_flex or []):
+        zone, ucap, ucost, dcap, dcost = entry[:5]
+        # optional settlement prices (entry[5:7]): the LP ranks the trade at ucost / dcost (e.g. behind every BM
+        # action, as NESO's last resort) while NESO pays the trade's own price
+        uset, dset = (entry[5], entry[6]) if len(entry) >= 7 else (ucost, dcost)
         z = zm.get(zone, zone) if zone_map else zone
         if z not in set(buses["name"]) and z not in n.buses.index:
             continue
@@ -114,11 +121,26 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
         if ucap.max() > 1e-6:
             n.add("Generator", f"icu{k}", bus=z, p_nom=float(ucap.max()), p_max_pu=ucap / ucap.max(),
                   marginal_cost=np.asarray(ucost, float))
-            ic_names.append((f"icu{k}", "u", np.asarray(ucost, float)))
+            ic_names.append((f"icu{k}", "u", np.asarray(uset, float)))
         if dcap.max() > 1e-6:
             n.add("Generator", f"icd{k}", bus=z, p_nom=float(dcap.max()), p_min_pu=-dcap / dcap.max(), p_max_pu=0.0,
                   marginal_cost=np.asarray(dcost, float))
-            ic_names.append((f"icd{k}", "d", np.asarray(dcost, float)))
+            ic_names.append((f"icd{k}", "d", np.asarray(dset, float)))
+
+    st_names = []
+    for k, (zone, tech, ucap, ucost, dcap, dcost) in enumerate(store_flex or []):
+        z = zm.get(zone, zone) if zone_map else zone
+        if z not in set(buses["name"]) and z not in n.buses.index:
+            continue
+        ucap, dcap = np.clip(np.asarray(ucap, float), 0, None), np.clip(np.asarray(dcap, float), 0, None)
+        if ucap.max() > 1e-6:
+            n.add("Generator", f"stu{k}", bus=z, p_nom=float(ucap.max()), p_max_pu=ucap / ucap.max(),
+                  marginal_cost=np.asarray(ucost, float))
+            st_names.append((f"stu{k}", tech, "u", np.asarray(ucost, float)))
+        if dcap.max() > 1e-6:
+            n.add("Generator", f"std{k}", bus=z, p_nom=float(dcap.max()), p_min_pu=-dcap / dcap.max(), p_max_pu=0.0,
+                  marginal_cost=np.asarray(dcost, float))
+            st_names.append((f"std{k}", tech, "d", np.asarray(dcost, float)))
 
     def boundary_limits(n_, _snapshots):
         if not boundaries:
@@ -158,13 +180,23 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
             up[:, idx] = head[:, idx] * (g / safe)[:, None]
             cost_h += offers[:, idx[0]] * g
     ic_up, ic_down = np.zeros(S), np.zeros(S)
+    ic_g = {}
     for name, side, c in ic_names:
         g = gen[name].values
+        ic_g[name] = g
         if side == "u":
             ic_up += g
         else:
             ic_down += -g
         cost_h += c * g              # counter-trades: imports bought at the up price, exports sold at the down price
+    st_up, st_down = {}, {}
+    for name, tech, side, c in st_names:
+        g = gen[name].values
+        if side == "u":
+            st_up[tech] = st_up.get(tech, 0.0) + g
+        else:
+            st_down[tech] = st_down.get(tech, 0.0) - g
+        cost_h += c * g              # storage: discharge bought at its offer, charging sold at its bid
     # Load the network cannot serve (shed at 6000 GBP/MWh in the LP) is reported separately and
     # left out of the redispatch cost: in the BM it would be resolved by actions this stage holds
     # fixed (interconnector counter-trades, storage), not by paying VoLL.
@@ -174,4 +206,5 @@ def redispatch(data, plants, blocks, demand_h, schedule, avail, offers, bids, li
     if zone_map:                        # each original zone gets its group's price
         zp = pd.DataFrame({z: zp[g].values for z, g in zm.items() if g in zp.columns}, index=zp.index)
     return {"cost_h": cost_h, "up": up, "down": down, "shed": shed, "spill": spill,
-            "zonal_price": zp, "flows": n.links_t.p0, "ic_up": ic_up, "ic_down": ic_down}
+            "zonal_price": zp, "flows": n.links_t.p0, "ic_up": ic_up, "ic_down": ic_down,
+            "st_up": st_up, "st_down": st_down, "ic_g": ic_g}

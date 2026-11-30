@@ -268,15 +268,16 @@ INTEGRATED_SUPPLY = {
 # MID + 35 (Historic GTMA Trades, Apr 2023 - Dec 2024; PyPSA-GB config/defaults/source/CP30.yaml); was an
 # assumed 20 until self-dispatch stage 2.
 BM_INTERCONNECTOR_PREMIUM = 35.0
-# NESO's trades on the interconnectors (its interconnector auctions, all purposes), against the GB day-ahead price of
-# the same hour (LCCC IMRP), volume-weighted, calendar 2025: NESO bought 1.06 TWh at +46.6 GBP/MWh and sold 1.58 TWh
-# at -44.9; 2024: +39.6 / -34.6 on 0.70 / 1.99 TWh (NESO "Interconnector Requirement and Auction Summary Data",
-# api.neso.energy). Corroborated by NESO's thermal-constraint GTMA trades, 2025: +41.7 / -47.7 on 0.36 / 0.35 TWh
-# (Historic GTMA Trades). The counterparty gives up the better of the two markets, so NESO pays the higher of the GB
-# day-ahead and the neighbour's price plus the premium to import more (export less), and receives the lower of the two
-# minus the premium to export more (import less): the network stage's counter-trades on the interconnectors (scenario
-# constraint_ic_price "opportunity").
-CONSTRAINT_TRADE_PREMIUM = dict(up=46.6, down=44.9)
+# NESO's system-flagged trades on the interconnectors (Elexon DISBSAD, 2025; assets I[F2LBNV][DG]-*: IFA, IFA2,
+# ElecLink, BritNed, Nemo, Viking), against the GB intraday price of the same settlement period (Elexon MID),
+# volume-weighted: NESO bought 0.40 TWh at +43.4 GBP/MWh and sold 0.86 TWh at -53.4 (against the day-ahead IMRP:
+# +41.2 / -53.3). The buy premium is +20 to +50 in every band of the day-ahead price (below GBP 20: +40.5 on 11 GWh).
+# Corroborated by NESO's interconnector auctions (2025, all purposes: +46.6 / -44.9 against IMRP; 2024: +39.6 / -34.6)
+# and its thermal-constraint GTMA trades (2025: +41.7 / -47.7). The counterparty gives up the better of the two
+# markets at that lead time (intraday), so NESO pays the higher of the GB intraday and the neighbour's price plus
+# the premium to import more (export less), and receives the lower of the two minus the premium to export more
+# (import less): the network stage's counter-trades (scenario constraint_ic_price "opportunity").
+CONSTRAINT_TRADE_PREMIUM = dict(up=43.4, down=53.4)
 # implicitly coupled interconnector markets in the day-ahead market (the rest are explicitly allocated since 2021,
 # item 61). North Sea Link: a day-ahead implicit auction coupling N2EX GB and NO2 (NSL access rules, Ofgem 2021;
 # no intraday allocation until 2026).

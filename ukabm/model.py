@@ -2955,7 +2955,49 @@ class GBMarketModel(ModelBase):
                         bids[:, j] = bids[:, j] - (p.strike - np.asarray(price, dtype=float))
         return bids
 
-    def _constraint_equilibrium(self, y, plants, blocks, sched, avail, offers, bids, out, zmap):
+    def bm_onshore_share(self, plants):
+        """Share of the onshore wind fleet registered in the Balancing Mechanism, which NESO can instruct, by region
+        ("scot", "ew"): BM onshore capacity (data/profiles/wind_units_<year>.csv, Elexon BM units; the profile year,
+        else 2025) over the model's onshore capacity in that region's zones (SCOTTISH_ZONES). The rest is embedded in
+        distribution networks. 2025: Scotland 7.9 GW BM-registered, England and Wales 0.28 GW. Later years keep the
+        shares (ASSUMPTION)."""
+        if getattr(self, "_bm_share", None) is None:
+            from pathlib import Path
+            root = Path(__file__).resolve().parents[1] / "data" / "profiles"
+            f = root / f"wind_units_{self.data.profile_year}.csv"
+            if not f.exists():
+                f = root / "wind_units_2025.csv"
+            u = pd.read_csv(f)
+            bm = u[u.tech == "onshore"].groupby("region").capacity_mw.sum()
+            on = [p for p in plants if p.tech == "wind_onshore"]
+            fleet = {"scot": sum(p.mw for p in on if p.zone in SCOTTISH_ZONES),
+                     "ew": sum(p.mw for p in on if p.zone not in SCOTTISH_ZONES)}
+            self._bm_share = {r: (min(float(bm.get(r, 0.0)) / fleet[r], 1.0) if fleet[r] > 0 else 1.0)
+                              for r in ("scot", "ew")}
+        return self._bm_share
+
+    def expected_constraint_prices(self, plants, blocks, offers, bids, zmap, fixed_cols=()):
+        """The BM prices NESO expects when it decides its interconnector trades hours ahead: each unit's cost-basis
+        offer and bid with the equilibrium markup its firm and technology chose in that zone at the last network stage
+        (adaptive; none before the first)."""
+        log = getattr(self, "_constraint_markups", {}) or {}
+        thermal = ("ccgt", "ocgt", "gas_ccs", "h2_turbine", "coal", "biomass")
+        pm = {p.pid: p for p in plants}
+        eo, eb = offers.copy(), bids.copy()
+        for j, b in enumerate(blocks):
+            if j in fixed_cols:
+                continue
+            p = pm[b.key]
+            z = (zmap or {}).get(p.zone, p.zone)
+            name = getattr(p.owner, "name", str(p.owner))
+            mo = float(log.get(f"{z}/offer/{name}/{p.tech}", 0.0))
+            mb = float(log.get(f"{z}/bid/{name}/{p.tech}", 0.0))
+            eo[:, j] = eo[:, j] * (1 + mo) if p.tech in thermal else eo[:, j] + mo
+            eb[:, j] = eb[:, j] - mb
+        return np.maximum(eo, eb), eb
+
+    def _constraint_equilibrium(self, y, plants, blocks, sched, avail, offers, bids, out, zmap, store_flex=None,
+                                fixed_cols=None):
         """Network stage, constraint_offers "equilibrium" (docs/self_dispatch.md): in each zone, the volume the
         redispatch at cost accepted up (down) there is what only that zone's units can provide. Each firm's
         technology in the zone chooses a markup on its offers (bids) against that residual demand (decision
@@ -2986,7 +3028,7 @@ class GBMarketModel(ModelBase):
                 fixed = []
                 for j in cols:
                     p = pmap[blocks[j].key]
-                    strategic = p.tech != "nuclear" and (side == "bid" or p.tech in thermal)
+                    strategic = (j not in (fixed_cols or ())) and p.tech != "nuclear" and (side == "bid" or p.tech in thermal)
                     if strategic:
                         members.setdefault((p.owner, p.tech), []).append(j)
                     else:
@@ -3003,6 +3045,16 @@ class GBMarketModel(ModelBase):
                                        grid=np.linspace(0, cap_s, 31) if share else np.linspace(0, cap_a, 31)))
                 fP = price_all[:, fixed] if fixed else None
                 fQ = vol_all[:, fixed] if fixed else None
+                # storage in the zone competes in the same stack at its water value (non-strategic)
+                sp_, sq_ = [], []
+                for z0, _t, u_, pu_, d_, pd_ in (store_flex or []):
+                    if (zmap or {}).get(z0, z0) != z:
+                        continue
+                    sp_.append(np.asarray(pu_ if side == "offer" else pd_, dtype=float))
+                    sq_.append(np.asarray(u_ if side == "offer" else d_, dtype=float))
+                if sp_:
+                    fP = np.column_stack(([fP] if fP is not None else []) + sp_)
+                    fQ = np.column_stack(([fQ] if fQ is not None else []) + sq_)
                 v_by = {key: g["vol"] for key, g in zip(keys, groups)}
 
                 period_m = self.scenario.get("bm_markup_period", "day")
@@ -3135,6 +3187,35 @@ class GBMarketModel(ModelBase):
                 xo = np.column_stack([o for _, _, o in extra])
                 offers = np.column_stack([offers, xo])
                 bids = np.column_stack([bids, xo])        # nothing to turn down: started units are not scheduled
+        # only BM-registered wind can be instructed (scenario constraint_bm_wind_only, default True): each onshore wind
+        # plant's output is split by its region's BM-registered share (bm_onshore_share); the embedded part is held at
+        # its schedule (priced out of the redispatch) and kept out of the bidding equilibrium
+        non_bm = set()
+        if self.scenario.get("constraint_bm_wind_only", True):
+            share = self.bm_onshore_share(plants)
+            pm_w = {p.pid: p for p in plants}
+            split = []
+            for j, b in enumerate(blocks):
+                p = pm_w[b.key]
+                if p.tech != "wind_onshore":
+                    continue
+                s = share["scot" if p.zone in SCOTTISH_ZONES else "ew"]
+                if s < 0.999:
+                    split.append((j, s))
+            if split:
+                k0 = len(blocks)
+                blocks = blocks + [blocks[j] for j, _ in split]
+                xs = np.column_stack([sched[:, j] * (1 - s) for j, s in split])
+                xa = np.column_stack([avail[:, j] * (1 - s) for j, s in split])
+                for j, s in split:
+                    sched[:, j] = sched[:, j] * s
+                    avail[:, j] = avail[:, j] * s
+                sched = np.column_stack([sched, xs])
+                avail = np.column_stack([avail, xa])
+                far = np.full((len(hours), len(split)), 4999.0)
+                offers = np.column_stack([offers, far])
+                bids = np.column_stack([bids, -far])
+                non_bm = set(range(k0, k0 + len(split)))
         links = self.data.links_for_year(y)
         lpu = self.data.link_availability(y, links, hours)
         bnds, zmap = None, None
@@ -3157,20 +3238,47 @@ class GBMarketModel(ModelBase):
             kb = {b.key: b for b in res["blocks"] if -10 < b.key < 0}
             for k, (mkt, net) in enumerate(self.ic_net_flows(y, res).items()):
                 b = kb.get(-1 - k)
-                if b is None:
+                # NESO trades only on the explicitly auctioned links (IFA, IFA2, ElecLink, BritNed, Nemo, Viking), not
+                # on North Sea Link or the Irish links (NESO Operational Transparency Forum, 3 Jun 2026)
+                if b is None or mkt in IMPLICIT_IC_MARKETS or mkt in INTRADAY_ONLY_IC_MARKETS:
                     continue
                 v = b.value if b.value is not None else b.price
                 fp = np.broadcast_to(np.asarray(v, dtype=float), (self.H,))[hours] - IC_SPREAD
                 cap = IC_AVAILABILITY * caps_y.get(mkt, 0.0) * g_ic
                 nh = np.asarray(net, dtype=float)[hours]
                 if self.scenario.get("constraint_ic_price", "opportunity") == "opportunity":
-                    gb = np.asarray(res["price"], dtype=float)[hours]
+                    idp = ((res.get("balancing") or {}).get("intraday") or {}).get("price_imbalance")
+                    gb = np.asarray(idp if idp is not None else res["price"], dtype=float)[hours]   # GB intraday
                     p_up = np.maximum(gb, fp) + CONSTRAINT_TRADE_PREMIUM["up"]
                     p_dn = np.minimum(gb, fp) - CONSTRAINT_TRADE_PREMIUM["down"]
                 else:
                     p_up, p_dn = fp + BM_INTERCONNECTOR_PREMIUM, fp - BM_INTERCONNECTOR_PREMIUM
                 for z, s in share[mkt].items():
                     ic_flex.append((z, s * np.clip(cap - nh, 0.0, None), p_up, s * np.clip(cap + nh, 0.0, None), p_dn))
+        # batteries and pumped storage in the redispatch (scenario constraint_storage, default True): within the power
+        # left after their day-ahead position and the response they hold, discharge more (charge less) at their water
+        # value / sqrt(efficiency) and charge more (discharge less) at x sqrt(efficiency), as in the energy Balancing
+        # Mechanism (storage_water_value). Their energy limit enters through the water value, not a state of charge
+        store_flex = None
+        if self.scenario.get("constraint_storage", True):
+            store_flex = []
+            held = self.response_held(plants)
+            for tech in STORAGE_TECHS:
+                sp = [p for p in plants if p.tech == tech and p.mw > 0]
+                tot = sum(p.mw for p in sp)
+                mw = tot - float(held.get(tech, 0.0))
+                if not sp or mw <= 1.0:
+                    continue
+                net = np.broadcast_to(np.asarray(res["storage"].get(tech, 0.0), dtype=float), (self.H,))
+                lam = self.storage_water_value(y, tech, res["price"], mw)
+                e = np.sqrt(TECHS[tech].efficiency)
+                up = np.clip(mw - net, 0.0, None)[hours]
+                dn = np.clip(mw + net, 0.0, None)[hours]
+                share = {}
+                for p in sp:
+                    share[p.zone] = share.get(p.zone, 0.0) + p.mw / tot
+                for z, s in share.items():
+                    store_flex.append((z, tech, s * up, (lam / e)[hours], s * dn, (lam * e)[hours]))
         mode = self.scenario.get("constraint_offers", "equilibrium")
         if mode == "observed":     # gas offers at the uplift measured on accepted BM offers (config.BM_OFFERS)
             for j, b in enumerate(blocks):
@@ -3179,8 +3287,20 @@ class GBMarketModel(ModelBase):
                     offers[:, j] = offers[:, j] * (1 + s)
             offers = np.maximum(offers, bids)
 
+        last_resort = bool(ic_flex) and self.operator.ic_trade_policy(y).get("mode") == "last_resort"   # a sensitivity
+
+        def ranked(ic, offers, bids):
+            """NESO's last resort: every trade ranked behind every BM action of the hour (just above the dearest
+            offer, just below the lowest bid), paid at its own price."""
+            if not last_resort:
+                return ic
+            hi = np.minimum(np.max(offers, axis=1) + 1.0, 5000.0)    # below the LP's load-shedding price (6000)
+            lo = np.maximum(np.min(bids, axis=1) - 1.0, -5000.0)
+            return [(z_, u, np.maximum(uc, hi), d, np.minimum(dc, lo), uc, dc) for z_, u, uc, d, dc in ic]
+
         def solve(offers, bids):   # solved week by week (168 hours) so each LP stays small
             parts = []
+            icr = ranked(ic_flex, offers, bids) if ic_flex else None
             for k in range(0, len(hours), 168):
                 sl = slice(k, k + 168)
                 b_k = [(n_, side, lim[sl]) for n_, side, lim in bnds] if bnds else None
@@ -3188,20 +3308,59 @@ class GBMarketModel(ModelBase):
                                                bids[sl], links, lpu.iloc[sl].reset_index(drop=True),
                                                injection=inj.iloc[sl].reset_index(drop=True), boundaries=b_k,
                                                zone_map=zmap,
-                                               ic_flex=[(z_, u[sl], uc[sl], d[sl], dc[sl]) for z_, u, uc, d, dc in ic_flex]
-                                               if ic_flex else None))
+                                               ic_flex=[tuple(a[sl] if isinstance(a, np.ndarray) else a for a in e)
+                                                        for e in icr] if icr else None,
+                                               store_flex=[tuple(a[sl] if isinstance(a, np.ndarray) else a for a in e)
+                                                           for e in store_flex] if store_flex else None))
             o = {key: np.concatenate([p_[key] for p_ in parts]) for key in ("cost_h", "up", "down", "shed", "ic_up", "ic_down")}
+            for key in ("st_up", "st_down"):
+                techs_ = sorted({t for p_ in parts for t in p_[key]})
+                o[key] = {t: np.concatenate([np.broadcast_to(p_[key].get(t, 0.0), (len(p_["cost_h"]),)) for p_ in parts])
+                          for t in techs_}
+            names_ = sorted({k_ for p_ in parts for k_ in p_.get("ic_g", {})})
+            o["ic_g"] = {k_: np.concatenate([np.broadcast_to(p_.get("ic_g", {}).get(k_, 0.0), (len(p_["cost_h"]),))
+                                             for p_ in parts]) for k_ in names_}
             o["zonal_price"] = pd.concat([p_["zonal_price"] for p_ in parts], ignore_index=True)
             o["flows"] = pd.concat([p_["flows"] for p_ in parts], ignore_index=True)
             return o
         try:
+            # NESO's interconnector trades (scenario neso_ic_stage "ahead", default): agreed in its own auctions hours
+            # before BM gate closure (NESO OTF 3 Jun 2026; DISBSAD), on the BM prices NESO expects (its last network
+            # stage's equilibrium markups, expected_constraint_prices), then fixed: the BM clears the residual need
+            ic_fx = None
+            if ic_flex and not last_resort and self.scenario.get("neso_ic_stage", "ahead") == "ahead":
+                eo, eb = self.expected_constraint_prices(plants, blocks, offers, bids, zmap, non_bm)
+                pre = solve(eo, eb)
+                g = pre.get("ic_g", {})
+                inj = inj.copy()
+                cost_ic, up_fx, dn_fx = np.zeros(len(hours)), np.zeros(len(hours)), np.zeros(len(hours))
+                for k_, e_ in enumerate(ic_flex):
+                    z_ = e_[0]
+                    if z_ not in inj.columns:
+                        inj[z_] = 0.0
+                    gu, gd = g.get(f"icu{k_}"), g.get(f"icd{k_}")
+                    if gu is not None:
+                        inj[z_] = inj[z_].values + gu
+                        cost_ic += np.asarray(e_[2], dtype=float) * gu
+                        up_fx += gu
+                    if gd is not None:
+                        inj[z_] = inj[z_].values + gd
+                        cost_ic += np.asarray(e_[4], dtype=float) * gd
+                        dn_fx -= gd
+                ic_fx = (cost_ic, up_fx, dn_fx)
+                ic_flex = None
             out = solve(offers, bids)
             if mode == "equilibrium":
-                # the pay-as-bid equilibrium within each zone, on the volumes the redispatch at cost needed there
-                offers, bids = self._constraint_equilibrium(y, plants, blocks, sched, avail, offers, bids, out, zmap)
+                # the pay-as-bid equilibrium within each zone, on the volumes the redispatch at cost needed there, with
+                # storage among the competitors and the embedded wind outside it
+                offers, bids = self._constraint_equilibrium(y, plants, blocks, sched, avail, offers, bids, out, zmap,
+                                                            store_flex=store_flex, fixed_cols=non_bm)
                 out_cost = out
                 out = solve(offers, bids)
                 self._constraint_cost_at_cost = float(wts @ out_cost["cost_h"]) / 1e9
+            if ic_fx is not None:
+                out["cost_h"] = out["cost_h"] + ic_fx[0]
+                out["ic_up"], out["ic_down"] = ic_fx[1], ic_fx[2]
         except Exception as e:  # keep the annual loop robust
             log.warning("network stage failed: %s", e)
             return {}
@@ -3214,12 +3373,20 @@ class GBMarketModel(ModelBase):
             t = tech[b.key]
             bm_net[t] = bm_net.get(t, 0.0) + up[j] - down[j]
             curtail += down[j] if t in VRE_TECHS else 0.0
+        st_twh = {}
+        for t, v in out.get("st_up", {}).items():
+            bm_net[t] = bm_net.get(t, 0.0) + float(wts @ v)
+            st_twh[f"constraint_{t}_up_twh"] = float(wts @ v) / 1e6
+        for t, v in out.get("st_down", {}).items():
+            bm_net[t] = bm_net.get(t, 0.0) - float(wts @ v)
+            st_twh[f"constraint_{t}_down_twh"] = float(wts @ v) / 1e6
         zp = out["zonal_price"].apply(lambda c: _weighted_median(c.values, wts))   # robust to shedding hours
         self.network_results = {"zonal_price": zp, "flows": out["flows"], "year": y,
                                 "hours": hours, "weights": wts}
         return dict(constraint_cost_bn=float(wts @ out["cost_h"]) / 1e9, curtailment_twh=curtail / 1e6,
                     shed_twh=float(wts @ out["shed"]) / 1e6, bm_net=bm_net,
-                    ic_counter_up_twh=float(wts @ out["ic_up"]) / 1e6, ic_counter_down_twh=float(wts @ out["ic_down"]) / 1e6)
+                    ic_counter_up_twh=float(wts @ out["ic_up"]) / 1e6, ic_counter_down_twh=float(wts @ out["ic_down"]) / 1e6,
+                    **st_twh)
 
     def run(self):
         while self.year <= self.end:

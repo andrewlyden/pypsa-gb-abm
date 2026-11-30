@@ -284,6 +284,14 @@ class SystemOperator:
         from .planner import reserve_settings
         return reserve_settings(self.model)
 
+    def ic_trade_policy(self, year):
+        """How NESO uses trades on the interconnectors in the network stage's constraint redispatch (scenario
+        neso_ic_trades): "price" (default) in cost order with the Balancing Mechanism, as NESO states (Balancing
+        Principles Statement v27 Part D s.1; Operational Transparency Forum 3 Jun 2026, "Order of Actions": BM offers
+        and SO-SO trades "#1 based on cost"; NTC/ITL restrictions are the last resort), or "last_resort" behind every
+        BM action (a sensitivity). A different system operator overrides this."""
+        return {"mode": self.model.scenario.get("neso_ic_trades", "price")}
+
     def inertia_requirement(self, year):
         """(minimum system inertia, inertia from NESO's contracted providers), MVA.s, for *year*."""
         from .config import INERTIA, inertia_level
