@@ -609,9 +609,9 @@ def cap_roc_units(fleet: pd.DataFrame) -> pd.DataFrame:
     mw = min(DRAX_ROC_CAPPED_MW, float(fleet.at[i, "mw"]))
     row = fleet.loc[i].copy()
     row["mw"], row["support"], row["support_end"] = mw, "merchant", 0
+    tot = float(fleet.loc[fleet.tech == "biomass", "mw"].sum())       # before the split: the split keeps the total
     fleet.at[i, "mw"] = float(fleet.at[i, "mw"]) - mw
     if "share" in fleet.columns:          # share of the technology's MW, as the other rows
-        tot = float(fleet.loc[fleet.tech == "biomass", "mw"].sum())
         row["share"] = mw / tot
         fleet.at[i, "share"] = float(fleet.at[i, "mw"]) / tot
     return pd.concat([fleet, row.to_frame().T], ignore_index=True)
