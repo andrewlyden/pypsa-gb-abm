@@ -17,6 +17,75 @@ to the same build-rate limits as the planner. The earlier numbers, and the reser
 item 9 that was made on them, are kept further down where they still answer a question; each table
 says which model it comes from.
 
+## The two corners over the full horizon (batch of 29 Nov 2026)
+
+The first full-horizon run of the planner held to the agents' target
+([item 10a](#the-planner-held-to-the-same-target-item-10a)). Present value 2025–2054, £bn, 3.5 %.
+Seeds 1–3, except central clearing (seed 1); median seed [range].
+
+**Code:** 5496fb8 (`roadmap/integration-29nov`). This is before the 30 Nov short-run work:
+* best-response BM offers as the default;
+* closure as an agent decision;
+* intraday interconnector trading;
+* start fuel and hot-unit BM offers;
+* the biomass fuel path.
+
+Several of those change the future years, so these numbers are superseded once the batch is re-run on the
+final code. Outputs are kept outside the repository (they would overwrite `results/gap_*.csv`).
+
+| corner | planner | agents | gap | investment | operation | gap % |
+|---|---|---|---|---|---|---|
+| none (free planner): baseline | 436 [434–442] | 538 [538–542] | **103 [98–108]** | 72 | 31 | 23.6 |
+| planner held to the pathway | 537 [534–550] | 538 [538–542] | **1 [−9 to 6]** | −30 | 31 | 0.2 |
+| planner held to the agents' emissions | 453 [453–456] | 557 [555–562] | **104 [99–109]** | 67 | 37 | 23.0 |
+| central clearing (seed 1) | 443 | 538 | 96 | 67 | 29 | 21.6 |
+| competitive_benchmark (convergence) | 434 [432–434] | 471 [468–483] | 37 [35–51] | 18 | 18 | 8.4 |
+
+Present values in the emissions row include the shadow carbon price on both sides, so they are not
+comparable with the other rows; the gap within the row is.
+
+Fleets in 2050, seed 1 (GW):
+
+| | offshore wind | onshore wind | solar | gas CCS | hydrogen | OCGT | batteries |
+|---|---|---|---|---|---|---|---|
+| free planner | 30 | 67 | 123 | 15 | 0 | 17 | 9 |
+| planner held to the pathway | 104 | 48 | 97 | 22 | 26 | 1 | 1 |
+| planner held to the agents' emissions | 34 | 67 | 119 | 17 | 0 | 15 | 9 |
+| agents | 104 | 47 | 97 | 16 | 21 | 2 | 19 |
+
+**What it shows on this code:**
+* **The gap against the free planner is the pathway.** The planner held to the pathway's capacity costs
+  £92–117bn more than the free planner, and the agents deliver that pathway at about the same cost
+  (gap −£9bn to +£6bn):
+  * the agents' investment is £25–40bn cheaper, because they build less of the gas CCS and hydrogen
+    capacity that is tendered;
+  * their operation is £31bn dearer, the same operation gap as against the free planner.
+* **The pathway does not buy its emissions at least cost.** It emits 240–246 Mt over the period, against
+  374–410 Mt for the free planner. The planner held to the agents' emissions reaches about the same
+  level, 237–255 Mt in its own evaluation, with close to the free planner's fleet:
+  * it meets the cap mostly by dispatch, at a shadow carbon price of £48–64/t in 2025 rising to
+    £113–152/t in 2050 (each year's money);
+  * at that price the gap is unchanged (£99–109bn). The agents' lower emissions are not what the extra
+    cost buys; the choice of technologies is.
+* **Central dispatch removes £2bn** of the £31bn operation gap on seed 1, so most of the operation gap
+  is not self-dispatch. It is forecast error, commitment and balancing, which the yardstick
+  re-dispatches with perfect foresight.
+* **Convergence is closer but still fails:** 8.1–11.9 %, against 11.1–12.7 % at adc24f2. The merchant
+  firms build 20 GW of CCGT and no gas CCS in 2050. They emit 577–640 Mt against the planner's
+  366–370 Mt.
+
+**Caveats:**
+* **Copperplate and one weather year.** The FES pathway weighs things the planner does not see:
+  * network cost and siting;
+  * land use and planning consent for onshore wind and solar;
+  * security of supply across weather years.
+
+  So "the pathway costs £92–117bn more" is an upper bound on what it costs for no reason.
+* **The agents' government is told to track the pathway.** The pathway corner measures how well the
+  market delivers a given plan, not whether the plan is right. That second question is the free corner
+  and the emissions corner.
+* **Pre-fix code.** See above; the re-run is the next batch.
+
 ## After the re-calibration of the short-run markets (29 Nov 2026)
 
 One pass over the short-run markets, as the maintainer decided: sources first, a parameter set on 2025
@@ -325,8 +394,8 @@ What it shows, on this horizon:
   than the unconstrained one. Against it, the investment gap is −£0.7bn: the agents' fleet is slightly
   cheaper, because the agents got less gas CCS than the tender asked for (4.0 GW against 7.5). What is
   left, £18.7bn, is operation.
-* **Not yet run over the full horizon.** By 2050 the agents emit about 110 Mt less than the planner, so
-  the cap may reach the fleet.
+* **Over the full horizon** (see [the batch of 29 Nov](#the-two-corners-over-the-full-horizon-batch-of-29-nov-2026)),
+  the cap still changes the fleet little, and the pathway corner closes the gap to within ±£9bn.
 
 Solves on this horizon took 30–180 s each. The full-horizon runs are for the lead agent's batch.
 

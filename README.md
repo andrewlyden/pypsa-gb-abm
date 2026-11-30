@@ -140,6 +140,18 @@ dispatch over 8,760 h, both holding the same reserve and response requirement
 ([method and results](docs/gap.md)). Present value of system cost 2025–2054, £bn, for the seed with
 the median gap; the baseline on seeds 1–3 [range], other runs on seed 1:
 
+**The two corners over the full horizon (batch of 29 Nov 2026; code before the 30 Nov short-run
+work, to be re-run):**
+* **Free planner:** the gap is £103bn [98–108], 23.6 %.
+* **Planner held to the pathway's capacity:** the gap is £1bn [−9 to 6]. The pathway costs
+  £92–117bn more than the free plan, and the agents deliver it at about that cost.
+* **Planner held to the agents' emissions:** the gap is £104bn [99–109]. It meets the cap mostly by
+  dispatch, with close to the free planner's fleet.
+
+So on this model the gap is the pathway's choice of technologies, not the market's delivery of it.
+The model is copperplate with one weather year, so it does not see the network, siting or
+weather-security reasons for that choice ([docs/gap.md](docs/gap.md)).
+
 **After the re-calibration of the short-run markets (29 Nov 2026):** baseline **£106bn [102–111], 25.1 %**
 (investment 71, operation 35), convergence 11.1–12.7 %. The changes: interconnector traders forecast
 the committed market (the 2025 back-cast mean price is £78 against £80 outturn), the intraday share of
