@@ -63,6 +63,7 @@ python scripts/run_convergence.py                        # convergence test: com
 python scripts/run_planner_sensitivity.py                # the optimum under other build limits, VoLL, carbon value, cost of capital
 python scripts/make_plots.py                             # -> docs/figures/
 python scripts/build_docs.py --open                      # README and docs/ as HTML in a browser (pip install markdown)
+pip install -e .[viz] && solara run ukabm.dashboard      # interactive dashboard: step the model live, compare saved runs, short-run markets
 # rebuild the inputs from their sources (public data, no key)
 python scripts/build_profiles.py 2024                    # hourly demand, wind, solar from NESO and Elexon
 python scripts/build_fleet.py                            # starting fleet, owners and pipeline from DUKES and the CfD register
@@ -105,6 +106,7 @@ ukabm/ensemble.py      multi-seed runs (run_ensemble, parallel) and per-year ban
 ukabm/costs.py         system-cost accounting shared by every run (resource cost; transfers cancel)
 ukabm/planner.py       the optimum: PyPSA multi-period capacity expansion; least-cost evaluator dispatch
 ukabm/gap.py           optimal vs emergent: gap runs, investment/operation split, ladder of agent frictions
+ukabm/dashboard.py     Solara dashboard: live run with policy levers, saved scenarios, optimal vs emergent, short-run markets
 data/                  profiles, fleet, parameters, history, fes, outturn, external, pypsagb_snapshot (docs/data.md)
 ```
 
