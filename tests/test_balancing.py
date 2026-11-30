@@ -159,13 +159,18 @@ def test_bsuos_recovers_neso_costs_in_the_retail_price():
 def test_evaluator_commits_on_the_forecast_then_dispatches_the_actual():
     from ukabm.planner import evaluate
     hours = np.arange(24 * 7)
-    two = GBMarketModel(end=2025, network_every=0)
-    one = GBMarketModel({"balancing": False}, end=2025, network_every=0)
-    load = two.demand(2025)[0][: two.H]
-    e2 = evaluate(two, 2025, two.active(2025), load, hours=hours)
-    e1 = evaluate(one, 2025, one.active(2025), load, hours=hours)
+    # one model, so everything but the commitment basis is the same (the neighbours' import curves depend on
+    # whether interconnector holders re-trade intraday, which a model without balancing does not)
+    m = GBMarketModel(end=2025, network_every=0)
+    load = m.demand(2025)[0][: m.H]
+    e2 = evaluate(m, 2025, m.active(2025), load, hours=hours)
+    m.balancing_on = False                      # commit on the actual
+    e1 = evaluate(m, 2025, m.active(2025), load, hours=hours)
+    m.balancing_on = True
     total = lambda e: sum(e["costs"].values())
-    assert total(e2) >= total(e1) - 1.0         # committing on a forecast cannot be cheaper than on the actual
+    # committing on a forecast cannot be materially cheaper than on the actual. Not exactly: the real-time stage
+    # starts OCGTs without a start cost (planner._evaluate_stage, "OCGT is fast"), worth about 0.02 % in 2025
+    assert total(e2) >= total(e1) * (1 - 1e-3)
 
 
 # ------------------------------------------------------------------- intraday (README item 58)
