@@ -3486,7 +3486,13 @@ class GBMarketModel(ModelBase):
                 onv = np.broadcast_to(np.asarray(on, dtype=float), (self.H,))
                 hot = np.zeros(self.H, bool)
                 ran = onv > 1e-6
-                for lag in range(1, int(BM_STARTS["hot_hours"]) + 1):
+                # scenario constraint_gas_start_hours (default BM_STARTS hot_hours, 8): gas units that ran within this
+                # many hours can be started for constraints (a sensitivity: NESO plans constraints hours ahead, and a
+                # warm start, 8-36/48 h off, takes 2-3 h; Parsons Brinckerhoff for DECC 2014, Tables 8-10)
+                k_start = int(BM_STARTS["hot_hours"])
+                if p.tech in ("ccgt", "ocgt"):
+                    k_start = int(self.scenario.get("constraint_gas_start_hours", k_start))
+                for lag in range(1, k_start + 1):
                     hot[lag:] |= ran[:-lag]
                 committed = np.maximum(np.minimum(onv[hours], avail[:, j]), sched[:, j])
                 hot_mw = np.clip(avail[:, j] - committed, 0.0, None) * hot[hours] * ~ran[hours]

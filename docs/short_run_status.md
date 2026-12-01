@@ -64,6 +64,24 @@ constraints, with some reserve.
 - Open: wind turn-down is short by a fifth; OCGT is turned up where real NESO uses almost none; NESO's interconnector
   buys are ten times too many (the table above).
 
+**NESO's interconnector buys: what the 12-week sample says (1 Dec 2026)**
+
+Real NESO replaces the energy it bids off behind constraints mostly with CCGT offers (evidence register: CCGT net
+turn-up about 10 TWh in 2025; interconnector buys 0.40). The model buys on the interconnectors instead. Sample
+variants (2025, `network_sample` "weeks", weighted to the year):
+
+| Variant | IC buys (TWh) | CCGT up | OCGT up | Biomass up | Thermal bill (GBP bn) |
+|---|---|---|---|---|---|
+| Default (gas starts only if it ran in the last 8 h) | 2.51 | 3.87 | 0.71 | 0.28 | 0.93 |
+| `constraint_gas_start_hours` 36 (warm starts) | 2.26 | 4.53 | 0.42 | 0.27 | 0.87 |
+| `constraint_gas_start_hours` 48 | 2.25 | 4.63 | 0.35 | 0.26 | 0.86 |
+| `constraint_commitment` false | 1.14 | 5.62 | 0.10 | 0.96 | 0.74 |
+
+- Warm starts move OCGT turn-up to CCGT but leave most of the interconnector buys. Even with no commitment the model
+  buys three times NESO's volume, so the trades' price or limits are also at issue.
+- Next: the price the "ahead" stage sees for the BM (its expected markups) against the trade price (the intraday or
+  neighbour price + 43); NESO's practical limits on trades; and the missing sells (south-east import constraints).
+
 **Other years**
 - 2024 is close on cost: thermal constraints 1.41 / 1.48; wind turn-down 8.2 / 8.1 TWh; CCGT turn-up 5.0 / 4.0.
 - 2023 is weak: constraint cost 0.48 / 0.98; turn-up 1.1 / 6.0 TWh; the imbalance short spread +10 / +25.
