@@ -316,7 +316,8 @@ def gap_cost_figure(costs: pd.DataFrame, run: str, dark: bool = False) -> go.Fig
 # Model against GB outturn for back-cast years: results/short_run_scorecard_<tag>.csv from
 # scripts/short_run_scorecard.py (one row per check; columns section, "model <year>", "outturn <year>").
 # Colour follows the entity: outturn grey (the reference), the model orange, a second model run aqua.
-SHORT_RUN_SECTIONS = ["Day-ahead", "Intraday", "Imbalance", "Balancing and reserve", "Constraints",
+SHORT_RUN_SECTIONS = ["Day-ahead", "Intraday", "NESO's interconnector trades", "Imbalance", "Balancing and reserve",
+                      "Constraints",
                       "Generation and flows", "Other"]
 # Headline checks: (label, scorecard metric, unit, digits)
 SHORT_RUN_HEADLINES = [
@@ -436,9 +437,8 @@ MARKET_CHAIN = [
     dict(key="forwards", name="Forwards and PPAs", when="months to years ahead", section=None,
          passes="contract positions",
          about="Suppliers hedge and generators sell forward; PPAs fix a price for renewables. Back-casts start "
-               "from one year, so they carry no forward book.",
-         checks=[("Forward price for next year", None, "forward_price_next", "£/MWh", 1),
-                 ("Traded forward", None, "vol_forward_twh", "TWh", 1)]),
+               "from one year, so they carry no forward book (no traded volume is shown).",
+         checks=[("Forward price for next year", None, "forward_price_next", "£/MWh", 1)]),
     dict(key="day_ahead", name="Day-ahead auction", when="day before, 11:00 CET", section="Day-ahead",
          passes="schedules and interconnector flows",
          about="Firms offer each plant against a price forecast; the auction clears GB and its neighbours.",
@@ -451,11 +451,14 @@ MARKET_CHAIN = [
          checks=[("Price, mean", "intraday price, mean vs MID (GBP/MWh)", None, "£/MWh", 1),
                  ("Traded volume", "intraday traded volume (TWh; Elexon: MID volume, EPEX near delivery)", None,
                   "TWh", 1)]),
-    dict(key="neso_ic", name="NESO's interconnector trades", when="2 to 5 hours ahead", section=None,
-         passes="flows fixed across the borders",
-         about="NESO buys and sells across six links in its own auctions, at the BM prices it expects.",
-         checks=[("NESO bought", None, "ic_counter_up_twh", "TWh", 2),
-                 ("NESO sold", None, "ic_counter_down_twh", "TWh", 2)]),
+    dict(key="neso_ic", name="NESO's interconnector trades", when="2 to 5 hours ahead",
+         section="NESO's interconnector trades", passes="flows fixed across the borders",
+         about="NESO buys and sells across six links in its own auctions, at the BM prices it expects. "
+               "Outturn: Elexon DISBSAD, system-flagged.",
+         checks=[("NESO bought", "NESO interconnector trades, bought (TWh; Elexon DISBSAD system-flagged)", None,
+                  "TWh", 2),
+                 ("NESO sold", "NESO interconnector trades, sold (TWh; Elexon DISBSAD system-flagged)", None,
+                  "TWh", 2)]),
     dict(key="bm", name="Balancing Mechanism: energy", when="gate closure to delivery", section="Imbalance",
          passes="the system's net imbalance",
          about="NESO accepts offers and bids to match supply and demand; the marginal action sets the "

@@ -112,6 +112,14 @@ for _name, _techs, _cls in _SO_TECHS:
         METRICS.append((f"constraint {_word}, {_name} (TWh; Elexon system-flagged)",
                         lambda r, t=_techs, sd=_side: (sum(float(r.get(f"constraint_{x}_{sd}_twh", np.nan)) for x in t)),
                         f"so_{_side}_{_cls}_twh"))
+# NESO's own trades on the interconnectors for constraints (the model's network stage counter-trades) against Elexon
+# DISBSAD, system-flagged (data/outturn/neso_ic_trades_<year>.csv, scripts/fetch_neso_ic_trades.py)
+METRICS += [
+    ("NESO interconnector trades, bought (TWh; Elexon DISBSAD system-flagged)", "ic_counter_up_twh",
+     "neso_ic_buy_system_twh"),
+    ("NESO interconnector trades, sold (TWh; Elexon DISBSAD system-flagged)", "ic_counter_down_twh",
+     "neso_ic_sell_system_twh"),
+]
 
 
 def load_outturn() -> pd.DataFrame:
@@ -186,6 +194,14 @@ def load_outturn() -> pd.DataFrame:
             so.setdefault(yr, {})[f"so_{'up' if side == 'offer' else 'down'}_{cls}_twh"] = abs(float(mwh)) / 1e6
     if so:
         out = out.join(pd.DataFrame.from_dict(so, orient="index"), how="left")
+    ic = {}                                            # NESO's trades on the interconnectors (TWh)
+    for f in sorted(OUTTURN.parent.glob("neso_ic_trades_*.csv")):
+        v = pd.read_csv(f)
+        v["year"] = v["month"].str[:4].astype(int)
+        for (yr, side, flag), twh in v.groupby(["year", "side", "flag"])["twh"].sum().items():
+            ic.setdefault(yr, {})[f"neso_ic_{side}_{flag}_twh"] = float(twh)
+    if ic:
+        out = out.join(pd.DataFrame.from_dict(ic, orient="index"), how="left")
     val = OUTTURN.parents[1] / "profiles" / "validation.csv"
     if val.exists():
         v = pd.read_csv(val, index_col="year")

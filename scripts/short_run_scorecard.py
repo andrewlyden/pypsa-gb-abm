@@ -31,6 +31,7 @@ SECTIONS = [
     ("Day-ahead", ("day-ahead price", "price, mean vs Ofgem")),
     ("Intraday", ("intraday",)),
     ("Imbalance", ("imbalance",)),
+    ("NESO's interconnector trades", ("NESO interconnector trades",)),
     ("Balancing and reserve", ("balancing cost", "reserve and response", "energy balancing", "constraints incl.")),
     ("Constraints", ("constraint cost", "thermal constraint", "constraint turn", "renewable curtailment")),
     ("Generation and flows", ("(TWh)",)),

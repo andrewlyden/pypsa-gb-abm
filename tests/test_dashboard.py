@@ -170,13 +170,13 @@ def hourly(days=3):
 
 def test_market_chain_takes_scorecard_and_annual_values():
     sc = scorecard()
-    annual = pd.DataFrame({"ic_counter_up_twh": [2.7], "bsuos_gbp_mwh": [5.3]}, index=[2025])
+    annual = pd.DataFrame({"forward_price_next": [90.0], "bsuos_gbp_mwh": [5.3]}, index=[2025])
     chain = d.market_chain(sc, annual, 2025)
     assert [st["key"] for st in chain] == [st["key"] for st in d.MARKET_CHAIN]
     da = next(st for st in chain if st["key"] == "day_ahead")
     assert da["values"][0][1:3] == (77.0, 80.0)                                  # model, outturn
-    ic = next(st for st in chain if st["key"] == "neso_ic")
-    assert ic["values"][0][1] == 2.7 and np.isnan(ic["values"][0][2])           # model only
+    fw = next(st for st in chain if st["key"] == "forwards")
+    assert fw["values"][0][1] == 90.0 and np.isnan(fw["values"][0][2])          # model only, from the annual records
     assert chain[-1]["passes"] is None and all(st["passes"] for st in chain[:-1])
 
 
