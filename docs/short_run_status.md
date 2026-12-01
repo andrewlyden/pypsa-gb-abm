@@ -79,6 +79,10 @@ variants (2025, `network_sample` "weeks", weighted to the year):
 
 - Warm starts move OCGT turn-up to CCGT but leave most of the interconnector buys. Even with no commitment the model
   buys three times NESO's volume, so the trades' price or limits are also at issue.
+- How often and how much (2025, system-flagged DISBSAD against scorecard m30): NESO bought in 672 of 17,520 half
+  hours (4 %), median 900 MW, 99th percentile 4.4 GW; it sold in 3,052 (17 %), median 650 MW. The model buys in 2,063
+  of 8,760 hours (24 %), median 1.9 GW, up to 8.5 GW. The gap is mostly how often, so a cap on each trade would not
+  close it (a 1.5 GW cap still leaves 2.4 TWh).
 - Next: the price the "ahead" stage sees for the BM (its expected markups) against the trade price (the intraday or
   neighbour price + 43); NESO's practical limits on trades; and the missing sells (south-east import constraints).
 
