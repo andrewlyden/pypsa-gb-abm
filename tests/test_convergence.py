@@ -23,6 +23,7 @@ def test_benchmark_is_textbook_and_not_a_policy_scenario():
     assert GBMarketModel(get_scenario("baseline"), seed=1, end=2025, network_every=0).scarcity_on is True
 
 
+@pytest.mark.slow
 def test_without_the_adder_prices_rise_only_with_unserved_energy():
     m = GBMarketModel(get_scenario("competitive_benchmark"), seed=1, end=2025, network_every=0)
     r = m.run()

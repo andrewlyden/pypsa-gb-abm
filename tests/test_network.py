@@ -3,6 +3,7 @@ import warnings
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import pandas as pd
 
 from ukabm import GBMarketModel
@@ -76,13 +77,13 @@ def test_redispatch_toy_injection_at_landing_zone():
     assert np.isclose(out["up"][0, 1], 100.0) and np.allclose(out["shed"], 0.0)   # 200 MW demand in S
 
 
-def test_interconnector_injection_at_landing_zones():
-    m = GBMarketModel(end=2025, network_every=0)
-    res = m.run_market(2025, m.active(2025))
+def test_interconnector_injection_at_landing_zones(default_market_2025):
+    m, _, res = default_market_2025
     hours = np.arange(0, m.H, 97)
     inj = m.interconnector_injection(2025, res, hours)
-    imports = res["disp"][:, [j for j, b in enumerate(res["blocks"]) if -10 < b.key < 0]].sum(1)
-    assert np.allclose(inj.sum(1).values, (imports - res["export"])[hours])
+    # the flows after balancing (ic_net_flows: day-ahead flows plus the intraday and NESO re-trades), as metered
+    net = sum(np.asarray(v, dtype=float) for v in m.ic_net_flows(2025, res).values())
+    assert np.allclose(inj.sum(1).values, net[hours])
     landing = set(m.data._ic_in_service(2025).zone)
     assert set(inj.columns[(inj.abs() > 1e-6).any()]) <= landing
     # north of B6 only Moyle (SEM, Z5) lands; most capacity lands in southern England
@@ -165,7 +166,7 @@ def test_b5_available_share_over_whole_cut():
 
 
 def test_network_sample_skips_empty_strata():
-    m = GBMarketModel(end=2025, network_every=0, network_hours=96)
+    m = GBMarketModel({"network_sample": "stratified"}, end=2025, network_every=0, network_hours=96)
     m.prof = m.prof.copy()
     m.prof["wind_cf"] = 0.3                                          # flat: every hour in one stratum
     hours, w = m.network_sample(2025)
@@ -186,7 +187,7 @@ def test_link_availability_profile():
 
 
 def test_network_sample_stratified_weights():
-    m = GBMarketModel(end=2025, network_every=0, network_hours=96)
+    m = GBMarketModel({"network_sample": "stratified"}, end=2025, network_every=0, network_hours=96)
     hours, w = m.network_sample(2025)
     assert len(set(hours)) == len(hours) == 96
     assert np.isclose(w.sum(), m.H)                                   # weights annualise to 8760 h
@@ -194,8 +195,39 @@ def test_network_sample_stratified_weights():
     assert cf[hours].min() < np.quantile(cf, 0.125) and cf[hours].max() > np.quantile(cf, 0.875)
 
 
-def test_bm_bid_prices_by_support():
+def test_network_sample_default_is_every_hour_and_weeks_option():
     m = GBMarketModel(end=2025, network_every=0)
+    hours, w = m.network_sample(2025)
+    assert len(hours) == m.H and np.allclose(w, 1.0)
+    m2 = GBMarketModel({"network_sample": "weeks"}, end=2025, network_every=0)
+    h2, w2 = m2.network_sample(2025)
+    assert len(h2) == 12 * 168 and np.isclose(w2.sum(), m2.H)
+
+
+def test_cfd_units_bid_their_strike_under_the_strike_option():
+    """PyPSA-GB's convention (scenario cfd_bm_bid "strike"): a CfD unit bids its whole strike while the contract
+    pays, and every wind unit also loses its REGOs (config.REGO_PRICE)."""
+    from ukabm.config import REGO_PRICE
+    rego = REGO_PRICE[2025]
+    m = GBMarketModel({"cfd_bm_bid": "strike"}, end=2025, network_every=0)
+    plants = m.active(2025)
+    blocks = [SimpleNamespace(key=p.pid) for p in plants]
+    bids = m.bm_bids(plants, blocks, np.array([60.0, -5.0]), 2025)
+    cfd = [j for j, p in enumerate(plants) if p.scheme(2025) == "cfd" and p.tech.startswith("wind")]
+    assert cfd
+    for j in cfd:
+        p = plants[j]
+        assert bids[0, j] == pytest.approx(-p.strike - rego)
+        assert bids[1, j] == pytest.approx((-p.strike if p.cfd_paid_negative else 0.0) - rego)
+    # a plant whose CfD has not started yet bids as merchant
+    later = [j for j, p in enumerate(plants) if p.support == "cfd" and p.tech.startswith("wind") and p.cfd_start > 2025]
+    assert later and all(np.allclose(bids[:, j], -rego) for j in later)
+
+
+def test_bm_bid_prices_by_support():
+    from ukabm.config import REGO_PRICE
+    rego = REGO_PRICE[2025]
+    m = GBMarketModel(end=2025, network_every=0)            # default: CfD units bid their contract value
     plants = m.active(2025)
     blocks = [SimpleNamespace(key=p.pid) for p in plants]
     price = np.full(4, 60.0)
@@ -205,17 +237,20 @@ def test_bm_bid_prices_by_support():
             assert (bids[:, j] == -300.0).all()
         elif p.tech == "ccgt":
             assert np.allclose(bids[:, j], m.plant_srmc(p, 2025)) and bids[0, j] > 0
-        elif p.tech.startswith("wind") and p.support == "ro":
-            # RO: the certificates lost, banding x ROC value (config.RO_BANDS), for at most 20 years
-            assert np.allclose(bids[:, j], -m.policy.ro_value * RO_BANDS[p.tech] if 2025 <= p.ro_end else 0.0)
-        elif p.tech.startswith("wind") and p.support == "cfd" and p.cfd_end >= 2025:
-            assert np.allclose(bids[:, j], -(p.strike - 60.0))
+        elif p.tech.startswith("wind") and p.scheme(2025) == "ro":
+            # RO: the certificates lost, banding x ROC value (config.RO_BANDS), and the REGOs
+            assert np.allclose(bids[:, j], -m.policy.ro_value * RO_BANDS[p.tech] - rego)
+        elif p.tech.startswith("wind") and p.scheme(2025) == "cfd":
+            assert np.allclose(bids[:, j], -(p.strike - 60.0) - rego)
+        elif p.tech.startswith("wind"):
+            assert np.allclose(bids[:, j], -rego)    # merchant, or contract not started (Seagreen, Moray West)
     # above the strike the CfD bid is positive: turning down saves the payback
-    cfd = [j for j, p in enumerate(plants) if p.support == "cfd" and p.tech.startswith("wind") and p.cfd_end >= 2025]
+    cfd = [j for j, p in enumerate(plants) if p.scheme(2025) == "cfd" and p.tech.startswith("wind")]
     hi = m.bm_bids(plants, blocks, np.full(4, 500.0), 2025)
-    assert cfd and all(np.allclose(hi[:, j], 500.0 - plants[j].strike) and hi[0, j] > 0 for j in cfd)
+    assert cfd and all(np.allclose(hi[:, j], 500.0 - plants[j].strike - rego) and hi[0, j] > 0 for j in cfd)
 
 
+@pytest.mark.slow
 def test_network_stage_2025_constraint_cost_and_post_bm_mix():
     r = GBMarketModel(end=2025, network_every=1).run().loc[2025]
     # outturn 2025: GBP 1.83bn incl. ~0.54bn BM premia not modelled, so ~1.29bn comparable; 10.4 TWh
@@ -227,3 +262,26 @@ def test_network_stage_2025_constraint_cost_and_post_bm_mix():
     # redispatch turns wind down and gas up, so post-BM CI is higher
     assert r.bm_net_wind_onshore + r.bm_net_wind_offshore < 0 < r.bm_net_ccgt + r.bm_net_ocgt
     assert r.intensity_neso_post_bm_g_kwh > r.intensity_neso_g_kwh
+
+
+def test_storage_in_the_redispatch_nets_to_zero_within_the_day():
+    """Storage in zone S (cheap, 400 MWh) can help a constraint only by shifting energy within the day: its deviation
+    from schedule nets to zero each day and stays within half its energy (network.redispatch store_flex)."""
+    S = 24
+    data = SimpleNamespace(buses=pd.DataFrame({"name": ["N", "S"], "x": [0.0, 0.0], "y": [1.0, 0.0]}),
+                           zone_demand_share=pd.Series({"N": 0.0, "S": 1.0}))
+    plants = [SimpleNamespace(pid=1, zone="N"), SimpleNamespace(pid=2, zone="S")]
+    blocks = [SimpleNamespace(key=1), SimpleNamespace(key=2)]
+    wind = np.where(np.arange(S) < 12, 300.0, 100.0)          # windy half the day: the boundary binds
+    sched = np.column_stack([wind, 300.0 - wind])
+    avail = np.column_stack([wind, np.full(S, 500.0)])
+    offers = np.tile([0.0, 80.0], (S, 1))
+    bids = np.tile([-40.0, 40.0], (S, 1))
+    links = pd.DataFrame([dict(name="NS", bus0="N", bus1="S", p_nom=100.0)])
+    st = [("S", "battery", np.full(S, 200.0), np.full(S, 10.0), np.full(S, 200.0), np.full(S, 9.0), 400.0, 1.0)]
+    out = redispatch(data, plants, blocks, np.full(S, 300.0), sched, avail, offers, bids, links, store_flex=st)
+    up, dn = out["st_up"].get("battery", np.zeros(S)), out["st_down"].get("battery", np.zeros(S))
+    assert np.isclose(up.sum(), dn.sum(), atol=1e-3)                       # nets to zero over the day
+    assert np.max(np.abs(np.cumsum(dn - up))) <= 200.0 + 1e-3              # within half its energy
+    free = redispatch(data, plants, blocks, np.full(S, 300.0), sched, avail, offers, bids, links, store_flex=[st[0][:6]])
+    assert free["st_up"]["battery"].sum() > up.sum() + 100                 # without the energy limit it over-helps

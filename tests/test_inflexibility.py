@@ -59,10 +59,8 @@ def test_tranches_add_up_to_availability():
 
 
 @pytest.fixture(scope="module")
-def market2025():
-    m = GBMarketModel(end=2025, network_every=0)
-    plants = m.active(2025)
-    return m, plants, m.run_market(2025, plants)
+def market2025(default_market_2025):
+    return default_market_2025
 
 
 def test_inertia_forces_synchronous_plant_on(market2025):
@@ -79,7 +77,10 @@ def test_inertia_forces_synchronous_plant_on(market2025):
 def test_forced_plant_is_made_whole_and_starts_are_costed(market2025):
     m, plants, res = market2025
     st = m.settle(2025, plants, res)
-    assert st["stability_cost"] > 0
+    # NESO keeps plant on: made whole at minimum output (neso_actions "day_ahead") or constrained on and paid as an
+    # accepted offer in the Balancing Mechanism (default "balancing")
+    bal = res.get("balancing") or {}
+    assert st["stability_cost"] > 0 or bal.get("forced_pay", 0.0) > 0 or not res["forced_online"]
     c = m.system_cost(2025, plants, res)
     off = GBMarketModel({"inflexibility": False}, end=2025, network_every=0)
     res0 = off.run_market(2025, off.active(2025))
@@ -133,6 +134,7 @@ _decisions.register("never_bridge", NeverBridge)
 _decisions.register("markup_reserve", MarkupReserve)
 
 
+@pytest.mark.slow
 def test_firms_commitment_policy_changes_starts_and_prices():
     rules = GBMarketModel(end=2025, network_every=0)
     res_r = rules.run_market(2025, rules.active(2025))
@@ -142,6 +144,7 @@ def test_firms_commitment_policy_changes_starts_and_prices():
     assert (res_o["price"] < 0).sum() <= (res_r["price"] < 0).sum()              # no below-cost bids
 
 
+@pytest.mark.slow
 def test_reserve_offers_are_the_firms_and_holding_cost_stays_the_resource_cost():
     rules = GBMarketModel(end=2025, network_every=0)
     pl = rules.active(2025)

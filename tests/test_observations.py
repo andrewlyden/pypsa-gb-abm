@@ -22,6 +22,7 @@ def model():
     return m
 
 
+@pytest.mark.slow
 def test_observation_carries_no_model(model):
     g = model.gencos[0]
     obs = model.observation(g, "merchant_investment", forecast=model.forecast(model.year + 3))
@@ -36,6 +37,7 @@ def test_observation_carries_no_model(model):
     assert obs.market.last_price is not None and not obs.market.last_price.flags.writeable
 
 
+@pytest.mark.slow
 def test_merchant_options_are_allowed_and_affordable(model):
     g = model.gencos[1]
     g.budget_left = 1.0e9
@@ -56,9 +58,9 @@ def test_actions_are_validated():
     for kind, bad in (("offer_price", float("nan")), ("cm_bid", -1.0), ("cm_bid", None), ("cfd_bid", 1e6)):
         with pytest.raises(ValueError):
             validate(kind, bad, obs)
-    assert set(ACTIONS) == {"offer_price", "expected_carbon", "merchant_investment", "cfd_bid", "cm_bid",
+    assert set(ACTIONS) == {"offer_price", "expected_carbon", "merchant_investment", "cfd_bid", "cm_bid", "closure",
                             "reserve_offer", "commitment_policy", "da_position", "bm_policy", "ic_nomination", "intraday_policy",
-                            "hedge_policy", "forward_policy"}
+                            "hedge_policy", "forward_policy", "exchange_policy", "niv_policy", "bm_markup", "supply_policy"}
     # a policy (README items 56-57): named parameters within bounds; extra keys pass through
     ok = {"bridge_factor": 2.0, "min_stable_discount": 0.5, "table": [1, 2]}
     assert validate("commitment_policy", ok, obs) is ok
@@ -114,6 +116,7 @@ def run(logic, end=2026):
     return m, m.run()
 
 
+@pytest.mark.slow
 def test_learning_agents_get_a_yearly_reward_equal_to_their_profit():
     m, r = run({"OilMajors": "recorder"})
     g = next(g for g in m.gencos if g.name == "OilMajors")

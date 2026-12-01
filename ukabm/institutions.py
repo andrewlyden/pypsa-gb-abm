@@ -165,7 +165,8 @@ class LeastCost(TargetTracking):
         for y in years:
             b, heat, ev, _ = m.demand(y)
             loads[y] = np.asarray(b + heat + ev, dtype=float)
-        p = plan(m, loads, every_nth_day=self.params.get("planner_every_nth_day", 7))
+        # the unconstrained least-cost plan, whatever planner_target the gap's own planner is held to
+        p = plan(m, loads, every_nth_day=self.params.get("planner_every_nth_day", 7), target="none")
         for tech in CFD_TECHS:
             built = p.built_mw[tech].cumsum() if tech in p.built_mw else pd.Series(0.0, index=years)
             path = {}
@@ -282,6 +283,14 @@ class SystemOperator:
         """Reserve and response settings (config.RESERVE format) for *year*, or None (switched off)."""
         from .planner import reserve_settings
         return reserve_settings(self.model)
+
+    def ic_trade_policy(self, year):
+        """How NESO uses trades on the interconnectors in the network stage's constraint redispatch (scenario
+        neso_ic_trades): "price" (default) in cost order with the Balancing Mechanism, as NESO states (Balancing
+        Principles Statement v27 Part D s.1; Operational Transparency Forum 3 Jun 2026, "Order of Actions": BM offers
+        and SO-SO trades "#1 based on cost"; NTC/ITL restrictions are the last resort), or "last_resort" behind every
+        BM action (a sensitivity). A different system operator overrides this."""
+        return {"mode": self.model.scenario.get("neso_ic_trades", "price")}
 
     def inertia_requirement(self, year):
         """(minimum system inertia, inertia from NESO's contracted providers), MVA.s, for *year*."""

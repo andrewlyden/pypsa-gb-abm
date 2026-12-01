@@ -7,7 +7,7 @@ import pytest
 
 from ukabm import GBMarketModel, decisions
 from ukabm.balancing import balance, forecast_errors
-from ukabm.config import FORECAST_ERROR
+from ukabm.config import FORECAST_ERROR, IMPLICIT_IC_MARKETS, INTRADAY_ONLY_IC_MARKETS
 from ukabm.market import Block
 
 warnings.filterwarnings("ignore")
@@ -36,10 +36,8 @@ def test_forecast_errors_have_the_set_size_and_persistence():
 
 
 @pytest.fixture(scope="module")
-def year2025():
-    m = GBMarketModel(end=2025, network_every=0)
-    plants = m.active(2025)
-    return m, plants, m.run_market(2025, plants)
+def year2025(default_market_2025):
+    return default_market_2025
 
 
 def test_real_time_balances_and_settles_imbalances(year2025):
@@ -89,7 +87,7 @@ def test_a_firms_day_ahead_position_is_its_decision(year2025):
 def test_explicit_links_follow_trader_nominations(year2025):
     m, plants, res = year2025
     nom = res["ic_nominations"]
-    assert nom and not ({"NO2", "SEM"} & set(nom))           # coupled links are not nominated
+    assert nom and not ((set(IMPLICIT_IC_MARKETS) | set(INTRADAY_ONLY_IC_MARKETS)) & set(nom))   # coupled links are not nominated
     for name, (f_imp, f_exp) in nom.items():
         assert not ((f_imp > 0) & (f_exp > 0)).any()          # one direction per hour
     # the nominated volumes flow whatever the day-ahead price turns out to be
@@ -98,6 +96,23 @@ def test_explicit_links_follow_trader_nominations(year2025):
     for i, name in enumerate(names):
         if name in nom:
             assert np.allclose(res["disp"][:, k[-1 - i]], nom[name][0])
+
+
+def test_capacity_holders_nominate_partial_flows():
+    """With several capacity holders on an explicit link (scenario ic_dispersion "holders"), the nominated flow is
+    partial in many hours, as on the real GB links (Elexon FUELHH 2025: BE, NL, DK at 10-90 % of capacity in 30-60 %
+    of hours); one holder with the common forecast nominates the full capacity or nothing in most hours."""
+    def partial_share(sc):
+        m = GBMarketModel(sc, end=2025, network_every=0)
+        res = m.run_market(2025, m.active(2025), record=False)
+        caps = m.data.interconnector_mw_by_market(2025)
+        out = []
+        for name, (f_imp, f_exp) in res["ic_nominations"].items():
+            u = np.abs(f_imp - f_exp) / caps[name]
+            out.append(((u > 0.1) & (u < 0.85)).mean())
+        return float(np.mean(out))
+    many, one = partial_share({}), partial_share({"ic_dispersion": "off"})
+    assert many > 0.25 and many > 2 * one
 
 
 class Timid(decisions.ExpectationBids):
@@ -111,6 +126,7 @@ class Timid(decisions.ExpectationBids):
 decisions.register("timid", Timid)
 
 
+@pytest.mark.slow
 def test_traders_decide_and_coupling_is_a_scenario():
     def flows(sc):
         m = GBMarketModel(sc, end=2025, network_every=0)
@@ -143,13 +159,18 @@ def test_bsuos_recovers_neso_costs_in_the_retail_price():
 def test_evaluator_commits_on_the_forecast_then_dispatches_the_actual():
     from ukabm.planner import evaluate
     hours = np.arange(24 * 7)
-    two = GBMarketModel(end=2025, network_every=0)
-    one = GBMarketModel({"balancing": False}, end=2025, network_every=0)
-    load = two.demand(2025)[0][: two.H]
-    e2 = evaluate(two, 2025, two.active(2025), load, hours=hours)
-    e1 = evaluate(one, 2025, one.active(2025), load, hours=hours)
+    # one model, so everything but the commitment basis is the same (the neighbours' import curves depend on
+    # whether interconnector holders re-trade intraday, which a model without balancing does not)
+    m = GBMarketModel(end=2025, network_every=0)
+    load = m.demand(2025)[0][: m.H]
+    e2 = evaluate(m, 2025, m.active(2025), load, hours=hours)
+    m.balancing_on = False                      # commit on the actual
+    e1 = evaluate(m, 2025, m.active(2025), load, hours=hours)
+    m.balancing_on = True
     total = lambda e: sum(e["costs"].values())
-    assert total(e2) >= total(e1) - 1.0         # committing on a forecast cannot be cheaper than on the actual
+    # committing on a forecast cannot be materially cheaper than on the actual. Not exactly: the real-time stage
+    # starts OCGTs without a start cost (planner._evaluate_stage, "OCGT is fast"), worth about 0.02 % in 2025
+    assert total(e2) >= total(e1) * (1 - 1e-3)
 
 
 # ------------------------------------------------------------------- intraday (README item 58)
@@ -172,3 +193,18 @@ def test_intraday_trading_shrinks_what_neso_balances(year2025):
     r2 = m.run_market(2025, m.active(2025))
     sd = lambda r: float(np.std(r["balancing"]["imbalance"]))
     assert sd(res) < sd(r2)                          # firms' intraday trades leave NESO less to do
+
+
+def test_ramp_limited_paths_meet_the_link_limits():
+    """Interconnector ramp limits (config.IC_RAMP_MW_PER_H; NSL access rules Rule 3.6; the Irish links' 5 MW/min each
+    within the all-island limit): the limited path changes by at most the limit and leaves a feasible path unchanged."""
+    from ukabm.model import ic_ramp_limit, ramp_limited
+    rng = np.random.default_rng(0)
+    x = rng.choice([-1260.0, 0.0, 1260.0], 500)
+    y = ramp_limited(x, 450.0)
+    assert np.abs(np.diff(y)).max() <= 450.0 + 1e-9
+    smooth = np.cumsum(rng.uniform(-100, 100, 200))
+    assert np.allclose(ramp_limited(smooth, 450.0), smooth)
+    assert ic_ramp_limit("NO2", 2025) == 450.0 and ic_ramp_limit("NO2", 2027) == 500.0
+    assert ic_ramp_limit("SEM", 2023) == 600.0 and ic_ramp_limit("SEM", 2025) == 900.0
+    assert ic_ramp_limit("FR", 2025) is None

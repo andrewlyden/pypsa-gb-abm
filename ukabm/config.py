@@ -53,7 +53,9 @@ TECHS: dict[str, Tech] = {t.name: t for t in [
     # biomass availability 0.70: GB biomass output 19.9 TWh in 2025 (NESO) = 60 % load factor on the
     # 3.8 GW fleet; Drax flexes its RO units seasonally and has long outages (Drax FY2025 results)
     # November 2026: 0.78 on the 3.0 GW of transmission-connected conversions gives the same 2025 output
-    Tech("biomass", 2500, 90, 6, 0.38, "biomass", 0.0, 25, 4, 0.78, 0.8908, investable=False),
+    # biomass efficiency 0.39: Drax units 1-3 after the high-pressure turbine upgrade, "improved thermal efficiency -
+    # c.39%" (Drax Capital Markets Day 2019, slide 51); 2024-25 output per tonne implies 40.8-41.0 % at 17 GJ/t
+    Tech("biomass", 2500, 90, 6, 0.39, "biomass", 0.0, 25, 4, 0.78, 0.8908, investable=False),
     Tech("wind_onshore", 1695.9, 39.9, 0, 1.0, None, 0.0, 35, 3, 1.0, 0.08, profile="wind_onshore", chunk_mw=500),
     Tech("wind_offshore", 2670.0, 141.6, 0, 1.0, None, 0.0, 30, 5, 1.0, 0.10, profile="wind_offshore", chunk_mw=1000),
     Tech("solar", 647.3, 9.1, 0, 1.0, None, 0.0, 38, 1, 1.0, 0.03, profile="solar", chunk_mw=500),
@@ -94,6 +96,25 @@ INFLEXIBILITY = dict(
                 "ocgt": 20.0},
     min_run_hours=4,
 )
+# Start-up fuel (MWh of fuel per MW of capacity per start), on top of start_cost above (wear: capital and maintenance
+# only, Kumar et al. 2012 p.29, which lists start fuel separately), priced at the year's fuel and carbon prices: fuel
+# burnt in excess of the heat-rate curve from each start to minimum generation, averaged over all 2008 starts of WECC
+# units (CEMS): gas CC 2.0, gas CT 3.5, coal 16.5 MMBtu/MW (Lew et al. 2013, WWSIS-2, NREL/TP-5500-55588, Table 2,
+# p.16; x 0.29307 MWh/MMBtu). Gas CCS and hydrogen turbines take the CC value (ASSUMPTION); biomass none (no source).
+# Range for sensitivity: CCGT 0.2-1.8 (All Island Grid Study 2008, Table 32-33; DIW Data Documentation 68, Table 25).
+START_FUEL = {"ccgt": 0.586, "gas_ccs": 0.586, "h2_turbine": 0.586, "ocgt": 1.026, "coal": 4.836}
+
+# Units synchronised through the Balancing Mechanism (scenario bm_starts): a gas unit not running can be offered to
+# NESO from 0 MW if it can synchronise within BM timescales; its offer recovers a start over its minimum zero time at
+# stable export limit, and running at SEL costs more per MWh than at full load.
+# * mzt_hours 6: "Gas-fired generators typically have an MZT of six hours" (Ofgem, IOLC statutory consultation,
+#   29 Jun 2023, para 1.6).
+# * sel_cost_factor 1.09: "SRMC at SEL assumed to be 109% of SRMC at MEL (based on typical parameters for CCGT)"
+#   (LCP Delta for ESO, Balancing Reserve CBA, Jan 2023, p.34); SEL is min_stable above.
+# * hot_hours 8: a unit can synchronise within BM timescales only if it ran in the last 8 hours: a hot start is under
+#   8 h off, with notice to synchronise 15 min (Parsons Brinckerhoff for DECC 2014, Tables 8-9); NESO's BM Start-Up
+#   service paid units "unavailable within BM timescales of 89 minutes" (NESO).
+BM_STARTS = dict(mzt_hours=6.0, sel_cost_factor=1.09, hot_hours=8)
 
 # System inertia (README item 57). NESO keeps enough synchronous plant online for the system's minimum
 # inertia; wind, solar and batteries (grid-following) provide none. Each hour, the inertia of the
@@ -116,7 +137,21 @@ INERTIA = dict(
     power_factor=0.85,
     # technologies committed to meet a shortfall, in this order of preference within the merit order
     committable=("ccgt", "gas_ccs", "h2_turbine", "biomass", "coal", "ocgt"),
+    # inertia from demand (motors) and embedded generation, which no unit in the model carries: GVA.s =
+    # demand_base + demand_per_gw x GB demand (GW). Estimated from data, not from the model: NESO's "Market
+    # Provided Inertia" (System Inertia dataset, half-hourly) less the inertia of transmission plant by fuel
+    # (Elexon FUELHH output at the h_s above, CCGT and OCGT at 80 % load), regressed on transmission demand,
+    # 2025: 14.4 + 1.64 per GW (mean 59 GVA.s); checked on 2024: 61 against 59 predicted (sd 16). Without
+    # it the model's market inertia averaged 122 GVA.s against NESO's 161 (5th percentile 41 against 88).
+    demand_base_gva_s=14.4,
+    demand_gva_s_per_gw=1.64,
 )
+
+
+def demand_inertia(demand_mw):
+    """Inertia (MVA.s) from demand and embedded generation at *demand_mw* (MW, scalar or array; INERTIA)."""
+    import numpy as _np
+    return (INERTIA["demand_base_gva_s"] + INERTIA["demand_gva_s_per_gw"] * _np.asarray(demand_mw, dtype=float) / 1e3) * 1e3
 
 
 # Day-ahead forecast error (README item 58): standard deviations of forecast minus actual, AR(1) with
@@ -125,8 +160,60 @@ INERTIA = dict(
 # normal error the standard deviation is 1.25 x the mean absolute error. Solar and the
 # autocorrelation are ASSUMPTIONS. Wind errors apply to onshore and offshore alike (one GB error).
 # Intraday (README item 58): the error left in the forecast at intraday trading, as a share of the
-# day-ahead error's size (ASSUMPTION: forecasts a few hours ahead are about half as wrong).
-INTRADAY_ERROR_SHARE = 0.5
+# day-ahead error's size. CALIBRATED on 2025: the real-time imbalance it leaves has the standard
+# deviation of Elexon's hourly net imbalance volume (0.60 GW; data/outturn/system_prices_2025.csv);
+# 0.5, the earlier assumption, gave 1.0 GW. Checked on 2021-2024 in the back-cast.
+INTRADAY_ERROR_SHARE = 0.31
+# Self-dispatch (docs/self_dispatch.md): GB firms self-commit and self-schedule their plant on their own
+# day-ahead price forecasts, and trade the residual on the exchanges.
+# * price_forecast_sd: standard deviation of a firm's hourly day-ahead price forecast error, as a share of
+#   the year's median price. GB day-ahead price forecasts in 2023-2025 have a mean absolute error of
+#   about GBP 8-10/MWh at prices of about GBP 70-90/MWh (Frontiers in Energy Research 2025; arXiv
+#   2611.03661): MAE/price ~0.11, and sd = MAE x sqrt(pi/2) for a normal error -> 0.14.
+# * firm_correlation: correlation of the errors between firms (ASSUMPTION: 0, independent; no source
+#   separates the common and the firm-specific part; 0.5 is a sensitivity).
+# * half_spread + exchange_fee: the cost of trading away from a position. Bid-offer spread on near-term
+#   GB power about GBP 0.4/MWh (DESNZ Statutory Security of Supply Report 2025), half of it paid by the
+#   side that crosses; EPEX SPOT and Nord Pool auction fees about EUR 0.055/MWh -> GBP 0.05.
+SELF_DISPATCH = dict(price_forecast_sd=0.14, firm_correlation=0.0, half_spread=0.2, exchange_fee=0.05)
+# Imbalance traders ("NIV chasing", docs/self_dispatch.md stage 2): traders without plant take intraday
+# positions against the imbalance they expect, and are paid the imbalance price in real time.
+# * response_mw_per_gbp: MW of position per GBP/MWh of expected spread between the imbalance price and the
+#   day-ahead price: 2.2 MW per EUR 1/MWh (Eicke, Ruhnau and Hirth 2021, Energy Economics 102; German
+#   balancing) at GBP 1 = EUR 1.16 -> 2.5;
+# * cap_mw: the traders' largest position, "up to 2 GW" of NIV chasing (NESO 2026, RNP call for input);
+# * persistence: the traders expect last hour's spread to persist at the forecast errors' hourly
+#   autocorrelation (config.FORECAST_ERROR);
+# * trading_cost: the spread they need first (half the bid-offer spread plus the fee, as SELF_DISPATCH).
+# Check, not fitted: imbalance volume reduced by 16-20 % (Cary and Morstyn 2026, Elexon party data).
+# Balancing Mechanism offers and bids at the levels observed in GB (decision bm_policy, rule; docs/self_dispatch.md
+# stage 2). Not fitted: the direction spread of imbalance prices (system price - MID: +GBP 22 short, -18 long
+# in 2025) is the check.
+# * offer_share: gas-fired plant offers at SRMC x (1 + 0.29): FTI for Ofgem (2023), App. A1, p.278, accepted
+#   gas offers against SRMC weighted by accepted volume ("c.129%"; the uplift NESO and Arup use for CCGT;
+#   PyPSA-GB config/defaults/source/CP30.yaml). Bids at cost.
+# * storage: offers and bids around the hour's day-ahead price, GBP/MWh, from 2024 Elexon bid-offer data
+#   against MID (82 battery and 16 pumped storage BMUs, medians; PyPSA-GB balancing.yaml): battery offers
+#   MID + 28 and bids MID - 44; pumped storage MID + 50 and MID - 79.
+BM_OFFERS = dict(offer_share={"ccgt": 0.29, "ocgt": 0.29, "gas_ccs": 0.29, "h2_turbine": 0.29},
+                 storage={"battery": (28.0, 44.0), "pumped_hydro": (50.0, 79.0)})
+# What sourced fundamentals alone give (Policy.bm_offer_regime "fundamentals"; docs/self_dispatch.md):
+# * bid_share: a gas unit turned down burns its remaining output less efficiently, so it saves less than its
+#   average fuel cost per MWh: CCGT 58.5 % LHV at full load, 51 % at half load (JRC EUR 25406, 2012, p.19,
+#   citing IEA-ETSAP 2010) -> fuel saved per MWh turned down = (1 - 0.5 x 0.585 / 0.51) / 0.5 = 0.85 of the
+#   full-load average: bid at SRMC x (1 - 0.15). OCGT: 71 % of design heat at 66.7 % load (GE GER-3567H) ->
+#   (1 - 0.71) / 0.333 = 0.87: 0.13.
+# * offer_markup: load-following wear, gas CC USD 0.64 per MW per cycle (Kumar et al. 2012, NREL Table 1-1,
+#   median, 2011 USD) -> under GBP 0.5/MWh; 0.5.
+# * storage: an extra MWh discharged must be bought back with round-trip losses, an extra MWh charged sold
+#   with them: offers at price / efficiency, bids at price x efficiency (TECHS round-trip efficiency); no
+#   wear cost (a lower bound).
+# * reserve: no opportunity cost in the BM: headroom held for response is withheld from the BM (NESO
+#   response stacking guidance, Nov 2025; the model already removes it), and Balancing Reserve keeps its
+#   payment when used (NESO Balancing Reserve guidance).
+BM_FUNDAMENTALS = dict(bid_share={"ccgt": 0.15, "gas_ccs": 0.15, "h2_turbine": 0.15, "ocgt": 0.13},
+                       offer_markup={"ccgt": 0.5, "gas_ccs": 0.5, "h2_turbine": 0.5, "ocgt": 0.5})
+NIV_TRADING = dict(response_mw_per_gbp=2.5, cap_mw=2000.0, persistence=0.9, trading_cost=0.25)
 FORECAST_ERROR = dict(demand_sd_mw=750.0, wind_sd_cf=0.06, solar_sd_cf=0.03, autocorrelation=0.9,
                       foreign_price_sd=0.10)   # neighbours' day-ahead price, share of price (ASSUMPTION)
 # Retail electricity price (GBP/MWh): wholesale + network + BSUoS + levies + supplier. The fixed network
@@ -147,11 +234,59 @@ SUPPLIERS = ({"name": "BigSupplier", "share": 0.40, "risk_aversion": 0.2},
              {"name": "MidSupplier", "share": 0.35, "risk_aversion": 0.1},
              {"name": "Challenger", "share": 0.25, "risk_aversion": 0.05})
 HEDGING = dict(forward_premium_slope=0.10, ppa_years=15)
-# NESO's cross-border balancing trades (SO-to-SO) on explicitly allocated links: GBP/MWh above the
-# neighbour's price it pays to import more, or below it accepts to export more (ASSUMPTION).
-BM_INTERCONNECTOR_PREMIUM = 20.0
-# implicitly coupled interconnector markets (the rest are explicitly allocated since 2021, item 61)
-IMPLICIT_IC_MARKETS = ("NO2", "SEM")
+# Self-dispatch stage 3 (docs/self_dispatch.md). Suppliers' long bias: after P305 (one imbalance price, with
+# sharper prices, Nov 2015) the system ran on average 55 MW longer than before and was long in 68 % of
+# settlement periods against 62 % (Ofgem 2018, "Analysis of the first phase of the electricity balancing
+# significant code review", paras 2.27-2.28). Each supplier's day-ahead demand position is its forecast plus
+# its share of SUPPLY_LONG_BIAS_MW (decision supply_policy). ASSUMPTION: all of the shift is the suppliers'
+# (Ofgem does not split it by party) and it is the whole long bias (the pre-P305 bias is not measured).
+SUPPLY_LONG_BIAS_MW = 55.0
+# Vertical integration (stage 3): GenCo groups that own a supply book, the stylised supplier whose demand
+# includes it, and the book's share of GB demand (its electricity supply volume over 266 TWh, GB demand in
+# 2024, docs/calibration.md; held at that share in later years, an ASSUMPTION). The supplier's forward hedge
+# of this book is met first from the group's own expected unsupported output, with no trade and no premium
+# (CMA 2016, Energy market investigation final report, paras 7.18-7.19: supply arms buy directly from
+# generation arms; SSE's CSS reports internal matching of its own generation and supply). All four books sit
+# in BigSupplier (40 %), which stands for the large incumbent groups; together they are 32 % of demand.
+# Centrica (British Gas, 28.8 TWh in its CSS 2022) is not integrated in the model: its generation (3 % in CMA
+# 2016, mostly its 20 % of the AGRs) is held by EDF (NUCLEAR_OWNER).
+INTEGRATED_SUPPLY = {
+    # EDF Energy Customers Ltd, Consolidated Segmental Statement 2025: 9.9 TWh domestic + 36.2 TWh non-domestic
+    "EDF": ("BigSupplier", 46.1 / 266.0),
+    # SSE Business Energy (non-domestic only; SSE's domestic supply was sold to OVO in 2020), CSS year to
+    # March 2023: 12.1 TWh
+    "SSE": ("BigSupplier", 12.1 / 266.0),
+    # Drax Energy Solutions (I&C, and SME until 2025): electricity sales 16.0 TWh in 2024 (Drax ESG Performance
+    # Report 2024)
+    "Drax": ("BigSupplier", 16.0 / 266.0),
+    # ScottishPower Energy Retail: ASSUMPTION, about 4 million domestic and business customers (SPUK 2024
+    # accounts) x 2.7 MWh (Ofgem typical domestic consumption) = 11 TWh, plus business: 12 TWh
+    "ScottishPower": ("BigSupplier", 12.0 / 266.0),
+}
+# NESO's cross-border balancing trades (SO-to-SO): GBP/MWh above the neighbour's price it pays to import more,
+# or below it accepts to export more. NESO's GTMA trades at the interconnector landing boundaries bought at
+# MID + 35 (Historic GTMA Trades, Apr 2023 - Dec 2024; PyPSA-GB config/defaults/source/CP30.yaml); was an
+# assumed 20 until self-dispatch stage 2.
+BM_INTERCONNECTOR_PREMIUM = 35.0
+# NESO's system-flagged trades on the interconnectors (Elexon DISBSAD, 2025; assets I[F2LBNV][DG]-*: IFA, IFA2,
+# ElecLink, BritNed, Nemo, Viking), against the GB intraday price of the same settlement period (Elexon MID),
+# volume-weighted: NESO bought 0.40 TWh at +43.4 GBP/MWh and sold 0.86 TWh at -53.4 (against the day-ahead IMRP:
+# +41.2 / -53.3). The buy premium is +20 to +50 in every band of the day-ahead price (below GBP 20: +40.5 on 11 GWh).
+# Corroborated by NESO's interconnector auctions (2025, all purposes: +46.6 / -44.9 against IMRP; 2024: +39.6 / -34.6)
+# and its thermal-constraint GTMA trades (2025: +41.7 / -47.7). The counterparty gives up the better of the two
+# markets at that lead time (intraday), so NESO pays the higher of the GB intraday and the neighbour's price plus
+# the premium to import more (export less), and receives the lower of the two minus the premium to export more
+# (import less): the network stage's counter-trades (scenario constraint_ic_price "opportunity").
+CONSTRAINT_TRADE_PREMIUM = dict(up=43.4, down=53.4)
+# implicitly coupled interconnector markets in the day-ahead market (the rest are explicitly allocated since 2021,
+# item 61). North Sea Link: a day-ahead implicit auction coupling N2EX GB and NO2 (NSL access rules, Ofgem 2021;
+# no intraday allocation until 2026).
+IMPLICIT_IC_MARKETS = ("NO2",)
+# markets with no day-ahead allocation, coupled only in intraday auctions: GB-SEM (Moyle, EWIC, Greenlink) since
+# GB left EU coupling on 31 Dec 2020 have neither day-ahead allocation nor FTRs; capacity goes only through the
+# coupled SEM-GB intraday auctions (IDA1 17:30 D-1, IDA2 08:00 D; Greenlink access rules V2.1, Aug 2025; JAO).
+# Multi-region loose volume coupling never went live (EPRG 2026). Until 29 Nov 2026 SEM was coupled day-ahead.
+INTRADAY_ONLY_IC_MARKETS = ("SEM",)
 
 
 def inertia_level(path: dict, year: int) -> float:
@@ -183,6 +318,69 @@ BIOMASS_CFD = {"end": 2030, "strike_2012": 109.90}
 # sells that output in the dearest hours of the year (GBMarketModel.run_market).
 CFD_MAX_LOAD_FACTOR = {"biomass": 0.27}
 MERCHANT_RENEWABLE_OFFER = 0.5      # GBP/MWh
+# Renewable Energy Guarantees of Origin: a wind or solar generator earns one per MWh, so it runs until the price
+# falls below minus their value (offer = -REGO on top of its support terms). GBP/MWh by year, approximate path:
+# under GBP 1 while European GoOs counted (to Mar 2023); above GBP 15 by Oct 2023; below GBP 1 by Apr 2025 and
+# GBP 0.3-2 later in 2025 (Cornwall Insight, "The rise and fall of REGO prices"; Good Energy; TotalEnergies;
+# Drax). Later years: the 2025 level.
+REGO_PRICE = {2021: 0.5, 2022: 1.0, 2023: 12.0, 2024: 8.0, 2025: 1.0}
+# The variable cost an explicit interconnector capacity holder needs to cover before nominating: capacity is
+# use-it-or-lose-it with no compensation (JAO daily allocation rules, e.g. GB-BE Art. 35), so its price is sunk
+# at nomination; what remains is losses (ASSUMPTION: about 2.5 % of an GBP 80/MWh price). Was the full
+# IC_SPREAD (GBP 12) until 29 Nov 2026. Check: flows against the price difference 9-14 % of hours after
+# decoupling (Guo and Newbery, EPRG 2102).
+IC_NOMINATION_COST = 2.0
+# Capacity holders on an explicitly allocated link (scenario ic_dispersion). A holder buys capacity and commits its
+# GB leg before either day-ahead price is known (JAO daily auctions 09:00-10:00 CET; EPEX GB 09:20, N2EX 09:50 UK;
+# SDAC 12:00 CET; nomination after both; Nemo Link access rules v4, Frontier/LCP 2021), so each nominates on its own
+# forecast. Their views of the neighbour's price spread around the common forecast with standard deviation:
+# * day_ahead_sd_share 0.17 of the neighbour's mean price: the error of the best GB-FR spread forecast at that horizon,
+#   MAE EUR 5.49 on a 2019 FR mean of EUR 39.5, x 1.25 (normal sd/MAE) (Guo and Newbery 2021, Energy Policy 158,
+#   112569, Table 1). ASSUMPTION (inference): holders' views differ by about as much as a good forecast misses; Q2
+#   2021 gives 0.29 (Table 5, MAE EUR 14.72), a sensitivity;
+# * intraday_sd_share 0.22: the neighbour's intraday price around its day-ahead price, RMSE EUR 7.97 of the day-ahead
+#   price as the forecast of the German ID3 index, 2016-18 (Narajewski and Ziel 2019, arXiv 1812.09081), on a mean of
+#   about EUR 36.
+# holders: 7 equal shares at the normal's quantile midpoints, a discretisation (each JAO auction has many winners).
+# Check, not fitted: Elexon FUELHH 2025 per-link flows (hours at 10-90 % of capacity; gross imports and exports).
+IC_TRADER_DISPERSION = dict(holders=7, day_ahead_sd_share=0.17, intraday_sd_share=0.22)
+# Ramp limits on the implicitly coupled links, MW change of flow from one hour to the next, by the last year each
+# applies (scenario ic_ramp):
+# * North Sea Link: 450 MW/h, 500 MW/h from delivery day 2 Sep 2026 (NSL access rules v1.0 Rule 3.6: the implicit
+#   auction respects "a ramping constraint that limits the step-change in NSL MW flow between consecutive hours"; the
+#   value from North Sea Link's "General Information" notice; checked: 2025 hourly change p99 457 MW, Elexon FUELHH).
+# * The Irish links (Moyle, EWIC, Greenlink): 5 MW/min each within an all-island limit of 10 MW/min, raised to
+#   15 MW/min after trials from 5 Mar to 28 May 2024 (Utility Regulator NI approval; EIDAC consultation): 600 MW/h for
+#   the two links to 2024, 900 MW/h for three from 2025 (Greenlink). Checked: 2025 half-hourly change per link p99.9
+#   164-172 MW (5 MW/min x 30), all three p99.9 446 MW (15 MW/min x 30).
+IC_RAMP_MW_PER_H = {"NO2": ((2026, 450.0), (9999, 500.0)), "SEM": ((2024, 600.0), (9999, 900.0))}
+# Neighbouring markets' prices move with GB's trade (scenario neighbour_response): a constant-elasticity supply curve,
+# dP/dQ = elasticity x P / Q, linearised on the market's mean price P for the year and its mean demand Q.
+# * elasticity 1.0: SEM price elasticity to demand of about 1 on 2008-12 half-hourly data (Swinand and O'Mahoney 2014,
+#   MPRA 56246); Germany about 1.6 (Cludius et al. 2014, Energy Economics 44), a high case. As in PyPSA-GB item IC1.
+# * groups: France, Belgium, the Netherlands, Denmark and Germany (NeuConnect) clear in one coupled market, so GB's
+#   summed flow into them moves one price; North Sea Link moves Norway's; the Irish links the SEM's.
+# * demand: total demand of the group's countries, NESO FES 2025 European supply table (ES2), the model's FES pathway
+#   (data/external/fes2025_es2_demand_twh.csv; 2024 values before 2024).
+# In back-cast years the curve passes through the observed price at the observed flow (data/outturn/ic_flows_hourly_*).
+NEIGHBOUR_RESPONSE = dict(
+    elasticity=1.0, tranches=5,
+    groups={"continent": ("FR", "BE", "NL", "DK1", "DE_LU"), "NO2": ("NO2",), "SEM": ("SEM",)},
+    countries={"continent": ("France", "Belgium", "Netherlands", "Germany", "Denmark"), "NO2": ("Norway",),
+               "SEM": ("SEM",)})
+# Neighbours' price levels in future years (scenario neighbour_prices "tyndp"): ENTSO-E/ENTSOG TYNDP market-model mean
+# prices by zone (data/external/tyndp_zone_mean_prices.csv, CC BY 4.0): TYNDP 2024 National Trends 2030 (climate year
+# 2009) and TYNDP 2026 draft National Trends+ 2050 (weather scenarios 091, 092, 106, equal weights). Price bases: TYNDP
+# 2024 EUR 2021 (commodity workbook "Currency 2021 EUR"; the methodology report says EUR 2022, so +/- 8 %), x 1.1697 to
+# EUR 2024 (euro-area HICP 126.07 / 107.78, Eurostat prc_hicp_aind); TYNDP 2026 EUR 2024 (methodology report, 5.2).
+# Real 2024 GBP at the 2024 exchange rate. 2025 keeps the level calibrated on 2025 (IC_PRICE_LEVEL x the CCGT running
+# cost), blended linearly into TYNDP by 2030, then TYNDP interpolated to 2050 and held. Zones: SEM = 2/3 IE00 + 1/3 UKNI
+# (EWIC and Greenlink land in Ireland, Moyle in Northern Ireland); Norway NOS0 (2030) / NOS2 (2050).
+TYNDP_LEVELS = dict(anchors=((2030, "TYNDP2024", "NT", 1.1697), (2050, "TYNDP2026", "NT+", 1.0)),
+                    zones={"FR": {"FR00": 1.0}, "BE": {"BE00": 1.0}, "NL": {"NL00": 1.0}, "DK1": {"DKW1": 1.0},
+                           "DE_LU": {"DE00": 1.0},
+                           "NO2": {"NOS0": 1.0, "NOS2": 1.0}, "SEM": {"IE00": 2 / 3, "UKNI": 1 / 3}},
+                    blend_from=2025)
 CFD_FROM_AR4_OFFER = 0.0            # GBP/MWh
 
 # Scarcity mark-up on the day-ahead price as the de-rated margin falls: the stepped curve PyPSA-GB
@@ -287,9 +485,16 @@ BATTERY_FLEET_FLOOR_MW = 6400.0          # 2025 fleet in INITIAL_FLEET_MW
 # to the two pots:
 # * response (matches the fixed ancillary pot): a fixed MW of headroom on storage every hour, sized to
 #   the largest infrequent infeed loss of the GB SQSS (1,800 MW);
-# * reserve (matches the trading pot, which scales with wind and solar): headroom on any flexible plant
-#   or storage equal to a share of the hour's available wind and solar output (forecast error), plus a
-#   share of load.
+# * reserve: headroom on any flexible plant or storage to cover the forecast error left in real time.
+#   NESO's Dynamic Reserve Setting targets the 0.997 quantile of upward reserve error (a 1-in-365 risk
+#   appetite; NESO/Smith Institute DRS reports, neso.energy/document/354026). Here: `forecast_z` (2.75,
+#   the 0.997 quantile of a normal error) x the real-time error's size, from FORECAST_ERROR scaled by
+#   INTRADAY_ERROR_SHARE: demand_sd + wind_sd_cf x wind capacity + solar_sd_cf x solar capacity in
+#   daylight hours. The components are added, not combined as a root sum of squares (as if the errors
+#   were perfectly correlated; conservative by up to ~50 %), so the rule is linear in capacity and the
+#   planner applies exactly the agents' rule (README re-calibration of group G, Nov 2026). The earlier
+#   rule, a share of the hour's wind and solar output (`vre_share`) and of load (`load_share`), stays
+#   available; both are 0 by default.
 # Storage needs `hours` of stored energy behind each MW it holds. Reserve not held costs
 # `shortfall_cost` per MWh, so a fleet that cannot meet it is costed rather than infeasible.
 # A scenario can override any key with `reserve: {...}`; `scale` multiplies the three sizes (0 = off).
@@ -304,7 +509,8 @@ BATTERY_FLEET_FLOOR_MW = 6400.0          # 2025 fleet in INITIAL_FLEET_MW
 # for reserve on part-loaded plant). A technology not listed holds at the "default" cost.
 RESERVE = dict(
     response_mw=1800.0,
-    vre_share=0.10,
+    forecast_z=2.75,
+    vre_share=0.0,
     load_share=0.0,
     hours=1.0,
     shortfall_cost=1000.0,
@@ -321,6 +527,12 @@ def holding_cost(settings: dict, tech: str) -> float:
 VRE_TECHS = {"wind_onshore", "wind_offshore", "solar"}
 # Column of the hourly profile table that gives each technology's capacity-factor shape.
 VRE_PROFILE = {"wind_onshore": "wind_onshore_cf", "wind_offshore": "wind_offshore_cf", "solar": "solar_cf"}
+# Regional wind shapes (29 Nov 2026): plant in a Scottish zone takes the Scottish series of its technology
+# (column + "_scot"), plant elsewhere the England and Wales series ("_ew"), where the profile file has them
+# (scripts/build_profiles.py: BM units by region). Scottish zones: the export side of ETYS B6 on the PyPSA-GB
+# zones. Wind north of B6 peaks in different hours from wind in England, which sets when the Scottish
+# boundaries bind (docs/network_study.md, "Constraint volume").
+SCOTTISH_ZONES = ("Z1_1", "Z1_2", "Z1_3", "Z1_4", "Z2", "Z3", "Z4", "Z5", "Z6")
 # Annual capacity factor of new wind and solar by the year a plant comes online (linear between
 # points, flat outside). The hourly profiles are measured on the existing fleet; new plant yields more
 # (larger rotors, higher hubs, sites further offshore). Empty: new build has the fleet's profile.
@@ -494,6 +706,20 @@ class Policy:
     voll: float = 6000.0
     dpa_enabled: bool = True             # government tenders gas CCS and hydrogen power to its pathway (with fes_pathway)
     history_basis: str = "real"          # historical years: 2024 prices ("real") or money of the day ("nominal")
+    # Balancing Mechanism offers (docs/self_dispatch.md stage 2), the regulatory regime firms see:
+    # "best_response" (default since 29 Nov 2026: costs = config.BM_FUNDAMENTALS; each firm marks up to maximise
+    # expected profit under pay-as-bid against its outlook of imbalance prices), "observed" (GB levels,
+    # config.BM_OFFERS: a reference, the earlier default), "fundamentals" (the costs alone: as if offers were held
+    # to them) or "cost"
+    bm_offer_regime: str = "best_response"
+    # Ofgem's Transmission Constraint Licence Condition (standard licence condition 20A, since 2012; guidance
+    # decision June 2024): a generator's bids in constraint periods must not be excessive against its cost of
+    # being turned down (lost support, less fuel saved). Since 2024 it covers bids only. True: constraint-period
+    # bids are held to that cost (full compliance) in the network stage's equilibrium; offers stay free. False
+    # (default): enforced after the fact and selectively (redress cases: Beatrice GBP 33m, EP SHB 24m, SSE Foyers
+    # 10m, Drax pumped storage 6m, Dorenell 6m), so not binding up front; 2025 constraint cost GBP 1.71bn
+    # against 1.83 outturn (full compliance 1.31). Enforcement as an expected cost is the Ofgem agent (to come).
+    bm_tclc: bool = False
 
     def carbon_price(self, year: int) -> float:
         if year < 2025 or self.history_basis == "nominal":        # outturn (config.HISTORY) where there is one
@@ -536,6 +762,16 @@ PLANNER_BUILD_MW_PER_YEAR = {
 PLANNER_EXTREME_DAYS = 8
 
 
+# Delivered biomass (wood pellet) fuel cost at GB conversion stations, GBP/MWh of fuel, money of the day: Drax Group
+# "generation fuel costs" over biomass output (FY2022 slides p.42; FY2024 p.32; FY2025 p.33: GBP 107.3 / 117.1 / 116.8
+# / 109.9 per MWh electric in 2022-25; 2021 about 87, net of its coal and gas output) x 0.39 efficiency. Checked against
+# Drax Power Station's tonnage (ESG Performance Reports 2024 p.6, 2025 p.18): GBP 47.6 and 45.1/MWh fuel in 2024-25 at
+# 4.722 MWh/t (Argus). Average accounting costs, not marginal: in 2022-23 spot pellets were dearer (Argus CIF NW
+# Europe USD 333/t in 2022). Years after 2025 hold the 2025 value in real terms. The earlier GBP 25 matches the BEIS
+# long-run "mid" pre-combustion scenario (quoted by Ember, Jan 2024), not outturn.
+BIOMASS_FUEL_NOMINAL = {2021: 34.0, 2022: 42.0, 2023: 46.0, 2024: 46.0, 2025: 43.0}
+
+
 @dataclass
 class Fuels:
     gas_2025: float | None = None   # if both set: linear gas path 2025 -> 2050 instead of the central path
@@ -543,7 +779,8 @@ class Fuels:
     gas_adder: float = 0.0          # GBP/MWh_th added to every year of the gas path (high_gas scenario)
     gas_path: dict = field(default_factory=lambda: dict(GAS_PATH_CENTRAL))
     uranium: float = 2.5          # GBP/MWh_th
-    biomass: float = 25.0
+    biomass: float = 25.0           # used only with biomass_history False (the earlier, unsourced value)
+    biomass_history: bool = True    # delivered pellet cost by year (BIOMASS_FUEL_NOMINAL)
     hydrogen: float = 80.0        # GBP/MWh_th delivered (hook: could be endogenous)
     coal: float = 14.0            # GBP/MWh_th where there is no outturn (2024: 13.99, DESNZ QEP 3.2.1)
     waste: float = 0.0            # fuel of the must-run "other" plant
@@ -574,7 +811,21 @@ class Fuels:
         if fuel == "coal":
             h = self._history("coal", year)
             return self.coal if h is None else h
+        if fuel == "biomass" and self.biomass_history:
+            ys = sorted(BIOMASS_FUEL_NOMINAL)
+            y = min(max(int(year), ys[0]), ys[-1])
+            v = BIOMASS_FUEL_NOMINAL[y]
+            if self.history_basis == "nominal" and int(year) <= ys[-1]:
+                return v
+            d = HISTORY.get("deflator_2024", {}).get(y)
+            return v / float(d) if d else v
         return getattr(self, fuel)
 
 
 _load_cost_paths()
+
+
+# Local clone of PyPSA-GB, whose code and network data the network stage uses (README Phase A; the
+# maintainer chose to import PyPSA-GB rather than copy it). Overridden by the environment variable
+# PYPSA_GB_ROOT; None = the default location in ukabm.boundaries.
+PYPSA_GB_ROOT = None

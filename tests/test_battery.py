@@ -138,18 +138,22 @@ def test_merchant_options_leave_out_technologies_without_build_room():
     assert all(m.build_room(t, 2025 + TECHS[t].lead_time) >= TECHS[t].chunk_mw for t in obs.options)
 
 
+@pytest.mark.slow
 def test_biomass_output_is_limited_under_the_follow_on_cfd():
     """2027-2030: the conversions are outside the Capacity Market and run about a quarter of the year."""
     from ukabm.config import CFD_MAX_LOAD_FACTOR
     m = GBMarketModel(end=2025, network_every=0)
     bio = [p for p in m.plants if p.tech == "biomass"]
-    assert bio and all(p.scheme(2026) == "ro" and p.scheme(2028) == "cfd" and p.scheme(2031) is None for p in bio)
+    ro = [p for p in bio if p.support == "ro"]
+    # Drax's ROC-capped unit (scripts/build_fleet.cap_roc_units) is merchant until the 2027 dispatchable CfD
+    assert ro and all(p.scheme(2026) == "ro" for p in ro)
+    assert all(p.scheme(2028) == "cfd" and p.scheme(2031) is None for p in bio)
     out = {}
-    for y in (2026, 2028):
+    for y, group in ((2026, ro), (2028, bio)):
         plants = m.active(y)
         res = m.run_market(y, plants, record=False)
-        cols = [j for j, b in enumerate(res["blocks"]) if b.key in {p.pid for p in bio}]
-        out[y] = res["disp"][:, cols].sum() / (sum(p.mw for p in bio) * m.H)
+        cols = [j for j, b in enumerate(res["blocks"]) if b.key in {p.pid for p in group}]
+        out[y] = res["disp"][:, cols].sum() / (sum(p.mw for p in group) * m.H)
     assert out[2026] > 0.5                                           # on certificates: runs most of the year
     assert out[2028] < CFD_MAX_LOAD_FACTOR["biomass"] + 0.1          # under the limit, about
 
@@ -165,6 +169,7 @@ def test_clear_with_reused_merit_order_is_identical():
     np.testing.assert_array_equal(p2, clear(d * 0.9, blocks)[0])
 
 
+@pytest.mark.slow
 def test_storage_tranches_keep_fleet_arbitrage_positive(monkeypatch):
     def battery_arbitrage(tranches):
         monkeypatch.setitem(model_mod.STORAGE_TRANCHES, "battery", tranches)
@@ -179,7 +184,7 @@ def test_storage_tranches_keep_fleet_arbitrage_positive(monkeypatch):
     assert three > 0 and three > one
 
 
-def test_2025_battery_revenue_stack_and_investment_signal():
+def test_2025_battery_revenue_stack_and_investment_signal(default_run_2025):
     # Modo ME BESS GB 2-hour index: ~GBP 73k/MW/yr over the 12 months to April 2026 (incl. CM). The
     # trading pot was calibrated to it; with balancing modelled (item 58) the pot is replaced by
     # balancing revenue, which is lower until Balancing Mechanism premiums are calibrated (the final
@@ -188,8 +193,7 @@ def test_2025_battery_revenue_stack_and_investment_signal():
     r = m.run().loc[2025]
     total = r.battery_arbitrage_k_per_mw + r.battery_services_k_per_mw + r.battery_cm_k_per_mw
     assert 50 < total < 80
-    mb = GBMarketModel(end=2025, network_every=0)
-    rb = mb.run().loc[2025]
+    rb = default_run_2025[1].loc[2025]
     assert rb.battery_bm_k_per_mw > 0             # batteries earn in balancing
     stack = rb.battery_arbitrage_k_per_mw + rb.battery_services_k_per_mw + rb.battery_cm_k_per_mw + rb.battery_bm_k_per_mw
     assert 25 < stack < 80                         # below Modo's index without BM premiums (known)

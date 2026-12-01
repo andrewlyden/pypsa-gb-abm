@@ -19,11 +19,11 @@ from .observations import PlantView, validate
 AgentBase = mesa.Agent
 
 
-def support_scheme(support, strike, cfd_end, ro_end, year):
+def support_scheme(support, strike, cfd_end, ro_end, year, cfd_start=0):
     """See Plant.scheme."""
     if support == "ro" and year <= ro_end:
         return "ro"
-    if year <= cfd_end and (support == "cfd" or (support == "ro" and strike > 0)):
+    if cfd_start <= year <= cfd_end and (support == "cfd" or (support == "ro" and strike > 0)):
         return "cfd"
     return None
 
@@ -55,10 +55,14 @@ class Plant:
     availability: float | None = None   # overrides Tech.availability (e.g. legacy AGR fleet)
     efficiency: float | None = None     # overrides Tech.efficiency (e.g. older CCGT fleet)
     route: str = "initial"              # how it came about: initial | pipeline | cfd | cm | merchant
+    must_run: bool = False              # heat-led CHP: runs whatever the power price (fleet support "chp")
     cfd_paid_negative: bool = False     # CfD of the investment contracts or rounds 1-3: paid at negative prices
     ppa_price: float = 0.0              # README item 59: PPA price (GBP/MWh of output), buyer and last year
     ppa_buyer: str = ""
     ppa_end: int = 0
+    # first year the CfD pays (0: from the start). A plant built before its contract starts is merchant
+    # until then (scripts/build_fleet.py: Seagreen, Moray West, Dogger Bank A in 2025)
+    cfd_start: int = 0
 
     def active(self, year):
         return self.online <= year <= self.retire
@@ -66,8 +70,9 @@ class Plant:
     def scheme(self, year):
         """The support that pays the plant in *year*: "ro", "cfd" or None. A plant on the Renewables
         Obligation that also has a strike and a CfD end year moves to that CfD when its certificates
-        end (the biomass conversions; config.BIOMASS_CFD)."""
-        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year)
+        end (the biomass conversions; config.BIOMASS_CFD). A CfD plant before its contract's first
+        year (cfd_start) is merchant: None."""
+        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year, self.cfd_start)
 
     def supported(self, year):
         """True while a CfD or the Renewables Obligation still pays the plant in *year*."""
@@ -126,10 +131,34 @@ class InterconnectorTrader(AgentBase):
         pass
 
 
+class ImbalanceTrader(AgentBase):
+    """Traders without plant who take intraday positions against the imbalance they expect ("NIV chasing",
+    docs/self_dispatch.md stage 2), one agent standing for the group. Decision ``niv_policy``; its profit
+    is its position times the imbalance price less what it paid intraday, less the cost of trading."""
+
+    def __init__(self, model, decider=None):
+        super().__init__(model)
+        self.name = "imbalance_traders"
+        self.wacc, self.expectation, self.markup, self.risk_aversion = 0.08, "adaptive", 0.0, 0.0
+        self.budget, self.tech_preference, self.hurdle, self.merchant_uplift = 0.0, [], {}, 0.0
+        self.decider = decisions.make(decider or "rules")
+        self.profit_history = []
+        self.panel = {}
+
+    def niv_policy(self, year: int) -> dict:
+        obs = self.model.observation(self, "niv_policy", year=year)
+        return validate("niv_policy", self.decider.niv_policy(obs), obs)
+
+    def step(self):
+        pass
+
+
 class Supplier(AgentBase):
     """An electricity supplier with a share of GB demand (README item 59). It hedges next year's demand
-    forward and contracts PPAs with new wind and solar (decision ``hedge_policy``); its reward is the
-    profit and loss of those hedges (the retail margin is not modelled)."""
+    forward and contracts PPAs with new wind and solar (decision ``hedge_policy``), and chooses its day-ahead
+    demand position and how much of an integrated group's hedge it meets internally (``supply_policy``,
+    docs/self_dispatch.md stage 3); its reward is the profit and loss of those hedges (the retail margin is
+    not modelled)."""
 
     def __init__(self, model, name, share, risk_aversion=0.1, decider=None):
         super().__init__(model)
@@ -141,8 +170,13 @@ class Supplier(AgentBase):
         self.pnl = {}             # year -> GBP from forwards and PPAs
 
     def hedge_policy(self, year: int) -> dict:
-        obs = self.model.observation(self, "hedge_policy", year=year)
+        obs = self.model.observation(self, "hedge_policy", year=year, share=self.share)
         return validate("hedge_policy", self.decider.hedge_policy(obs), obs)
+
+    def supply_policy(self, year: int) -> dict:
+        """Self-dispatch stage 3 (docs/self_dispatch.md): its day-ahead long position and internal hedging."""
+        obs = self.model.observation(self, "supply_policy", year=year, share=self.share)
+        return validate("supply_policy", self.decider.supply_policy(obs), obs)
 
     def step(self):
         pass
@@ -208,11 +242,23 @@ class GenCo(AgentBase):
     def da_position(self, tech: str, year: int) -> dict:
         return self._decide("da_position", tech=tech, year=year)
 
+    def exchange_policy(self, tech: str, year: int) -> dict:
+        return self._decide("exchange_policy", tech=tech, year=year)
+
     def bm_policy(self, tech: str, year: int) -> dict:
         return self._decide("bm_policy", tech=tech, year=year)
 
+    def bm_markup(self, tech: str, year: int, market: dict) -> float:
+        return self._decide("bm_markup", tech=tech, year=year, bm_market=market)
+
     def intraday_policy(self, tech: str, year: int) -> dict:
         return self._decide("intraday_policy", tech=tech, year=year)
+
+    def closure(self, plant, expected_margin_per_kw: float, year: int) -> bool:
+        """Close *plant* at the end of *year*? (decision ``closure``)"""
+        d = self._decide("closure", plant=PlantView.of(plant), tech=plant.tech, margin_per_kw=expected_margin_per_kw,
+                         year=year)
+        return float(d["close"]) >= 0.5
 
     def cm_bid(self, plant_or_tech, expected_margin_per_kw: float, new: bool) -> float:
         if new:

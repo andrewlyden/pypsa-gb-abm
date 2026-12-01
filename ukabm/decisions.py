@@ -26,7 +26,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .config import (DEFAULTS, CFD_FROM_AR4_OFFER, MERCHANT_RENEWABLE_OFFER, MUST_RUN_OFFER, RO_BANDS, STORAGE_TECHS,  # noqa: F401
-                     TECHS, VRE_TECHS, capex_kw, fom_kw)
+                     TECHS, VRE_TECHS, capex_kw, fom_kw, SELF_DISPATCH, NIV_TRADING, REGO_PRICE)
+from . import config as _config
 
 if TYPE_CHECKING:  # pragma: no cover
     from .observations import Observation, Outcome
@@ -67,6 +68,12 @@ class DecisionMaker:
         ``obs.margin_per_kw``) or one new-build block of ``obs.tech`` (``obs.new``)."""
         raise NotImplementedError
 
+    def closure(self, obs: "Observation") -> dict:
+        """Whether to close ``obs.plant`` at the end of ``obs.year``: ``{"close": 0 or 1}``. ``obs.margin_per_kw`` is
+        the plant's expected gross margin (GBP/kW/yr, before fixed costs and excluding Capacity Market
+        payments) over the coming years, on the model's forecasts with the closures already announced."""
+        raise NotImplementedError
+
     def reserve_offer(self, obs: "Observation") -> float:
         """Offer (GBP/MW/h) to hold reserve or response on ``obs.plant`` in ``obs.year``; the plant's own
         holding cost is ``obs.holding_cost`` (README item 56)."""
@@ -80,6 +87,11 @@ class DecisionMaker:
     def da_position(self, obs: "Observation") -> dict:
         """Day-ahead position of the firm's ``obs.tech`` (wind or solar) for ``obs.year``: ``{"bias": b}``,
         selling forecast x (1 + b) (README item 58)."""
+        raise NotImplementedError
+
+    def exchange_policy(self, obs: "Observation") -> dict:
+        """Self-dispatch (docs/self_dispatch.md): ``{"sell_margin", "buyback_margin"}``, GBP/MWh the firm's
+        ``obs.tech`` plant needs to trade away from its own scheduled position on the day-ahead exchange."""
         raise NotImplementedError
 
     def intraday_policy(self, obs: "Observation") -> dict:
@@ -97,12 +109,28 @@ class DecisionMaker:
         "share": 0-1}`` (README item 61)."""
         raise NotImplementedError
 
+    def bm_markup(self, obs: "Observation") -> float:
+        """The markup on the firm's ``obs.tech`` cost of flexibility in the Balancing Mechanism for ``obs.year``,
+        given its residual demand ``obs.bm_market`` (docs/self_dispatch.md, regime best_response)."""
+        raise NotImplementedError
+
+    def niv_policy(self, obs: "Observation") -> dict:
+        """An imbalance trader's strategy for ``obs.year`` (docs/self_dispatch.md stage 2):
+        ``{"response_mw_per_gbp", "cap_mw", "trading_cost"}``."""
+        raise NotImplementedError
+
     def hedge_policy(self, obs: "Observation") -> dict:
         """A supplier's hedging for ``obs.year`` + 1 (README item 59)."""
         raise NotImplementedError
 
     def forward_policy(self, obs: "Observation") -> dict:
         """A GenCo's share of its expected unsupported output sold forward for ``obs.year`` + 1 (item 59)."""
+        raise NotImplementedError
+
+    def supply_policy(self, obs: "Observation") -> dict:
+        """A supplier's supply book for ``obs.year`` (docs/self_dispatch.md stage 3): ``{"long_mw", "internal_share"}``,
+        MW of day-ahead demand position above its forecast and the share of its integrated groups' forward
+        hedge met inside the group."""
         raise NotImplementedError
 
     def learn(self, outcome: "Outcome") -> None:
@@ -119,12 +147,17 @@ class RuleBased(DecisionMaker):
         roc = p.ro_value * RO_BANDS.get(plant.tech, 1.0)       # GBP/MWh of certificates
         scheme = plant.scheme(year)
         if plant.tech in VRE_TECHS or plant.tech == "hydro":   # by the terms of the support (config.RO_BANDS)
+            # plus the REGO earned per MWh generated (config.REGO_PRICE)
+            ys = sorted(REGO_PRICE)
+            rego = float(REGO_PRICE[min(max(int(year), ys[0]), ys[-1])]) if year is not None else 0.0
             if scheme == "ro":
-                return -roc
+                return -roc - rego
             if scheme == "cfd":
-                return -plant.strike if plant.cfd_paid_negative else CFD_FROM_AR4_OFFER
-            return MERCHANT_RENEWABLE_OFFER
-        if plant.tech in ("other", "nuclear"):
+                return -plant.strike - rego if plant.cfd_paid_negative else CFD_FROM_AR4_OFFER - rego
+            if plant.ppa_end >= year and plant.ppa_price > 0:   # paid the PPA price per MWh generated
+                return min(MERCHANT_RENEWABLE_OFFER, -plant.ppa_price) - rego
+            return MERCHANT_RENEWABLE_OFFER - rego
+        if plant.tech in ("other", "nuclear") or getattr(plant, "must_run", False):
             return MUST_RUN_OFFER           # waste, CHP and nuclear plant runs whatever the price
         if scheme == "ro":
             return srmc - roc               # fuelled RO plant (biomass): runs down to cost less the ROC value
@@ -136,9 +169,24 @@ class RuleBased(DecisionMaker):
         return obs.holding_cost                # competitive: offer at the cost of holding
 
     def ic_nomination(self, obs):
-        # flow towards the dearer market at full capacity when the forecast spread covers the cost of
-        # trading across the link (losses and fees, config IC_SPREAD)
+        # nominate the flow a coupled market would give on the trader's forecasts, requiring the spread
+        # to cover the cost of trading across the link (losses and fees, config IC_SPREAD)
         return {"threshold": obs.srmc if obs.srmc is not None else 12.0, "share": 1.0}
+
+    def bm_markup(self, obs):
+        # pay-as-bid: an accepted offer is paid as offered, so choose the markup with the most profit, (price -
+        # cost) x the MW NESO would accept at that price: hour by hour against the acceptance expected at gate
+        # closure (bm_market["period"] "hour", bid-offer prices are set per settlement period), or one markup
+        # summed over the year ("year")
+        from .bm_equilibrium import pay_as_bid_markup
+        b = obs.bm_market
+        period = b.get("period")
+        return pay_as_bid_markup(b["cost"], b["prices"], b["accepted"], b["grid"], per_hour=period in ("hour", "day"),
+                                 block=24 if period == "day" else 1, extra=b.get("extra_profit"))
+
+    def niv_policy(self, obs):
+        # the measured response of balancing positions to the expected imbalance price (config.NIV_TRADING)
+        return {k: float(NIV_TRADING[k]) for k in ("response_mw_per_gbp", "cap_mw", "trading_cost")}
 
     def hedge_policy(self, obs):
         # GB suppliers hedge most of next year's demand 12-18 months ahead; a modest PPA book
@@ -146,6 +194,13 @@ class RuleBased(DecisionMaker):
 
     def forward_policy(self, obs):
         return {"sell_share": 0.5}
+
+    def supply_policy(self, obs):
+        # contract the supplier's share of the measured long bias above forecast demand (config.SUPPLY_LONG_BIAS_MW);
+        # an integrated group hedges its own supply book from its own generation first (config.INTEGRATED_SUPPLY;
+        # ASSUMPTION: all of it, an upper bound, since CMA 2016 found integrated firms trade several times their
+        # own volumes)
+        return {"long_mw": float(obs.share or 0.0) * float(_config.SUPPLY_LONG_BIAS_MW), "internal_share": 1.0}
 
     def da_position(self, obs):
         return {"bias": 0.0}                   # sell the forecast
@@ -156,9 +211,37 @@ class RuleBased(DecisionMaker):
         return {"trade_share": 1.0, "offer_markup": m, "bid_discount": m}
 
     def bm_policy(self, obs):
-        if obs.tech in STORAGE_TECHS:          # storage: a margin over the day-ahead price for cycling
-            return {"offer_markup": 5.0, "bid_discount": 5.0}
-        return {"offer_markup": 0.0, "bid_discount": 0.0}   # cost-reflective
+        # under the published regime (Policy.bm_offer_regime): "observed", the levels observed in GB
+        # (config.BM_OFFERS: gas plant offers at SRMC x 1.29, storage around the hour's price at the 2024
+        # Elexon medians); "fundamentals", sourced technical and financial costs only (config.BM_FUNDAMENTALS);
+        # "cost", cost-reflective. Shares scale the offer (storage: the hour's price)
+        regime = getattr(obs.market.policy, "bm_offer_regime", "observed") if obs.market is not None else "observed"
+        zero = {"offer_markup": 0.0, "bid_discount": 0.0, "offer_share": 0.0, "bid_share": 0.0}
+        if regime == "cost":
+            return zero
+        if regime in ("fundamentals", "best_response"):
+            f = _config.BM_FUNDAMENTALS
+            if obs.tech in STORAGE_TECHS:
+                eta = TECHS[obs.tech].efficiency
+                pol = dict(zero, offer_share=1.0 / eta - 1.0, bid_share=1.0 - eta)
+            else:
+                pol = dict(zero, offer_markup=float(f["offer_markup"].get(obs.tech, 0.0)),
+                           bid_share=float(f["bid_share"].get(obs.tech, 0.0)))
+            # (under "best_response" these are the costs; the markup is the decision bm_markup)
+            return pol
+        o = _config.BM_OFFERS
+        if obs.tech in o["storage"]:
+            up, down = o["storage"][obs.tech]
+            return dict(zero, offer_markup=up, bid_discount=down)
+        # gas bids were not measured (FTI measured accepted offers): part-load efficiency, as in "fundamentals"
+        return dict(zero, offer_share=float(o["offer_share"].get(obs.tech, 0.0)),
+                    bid_share=float(_config.BM_FUNDAMENTALS["bid_share"].get(obs.tech, 0.0)))
+
+    def exchange_policy(self, obs):
+        # trade away from the position only when the price covers the cost of crossing the spread and the
+        # exchange fee (config.SELF_DISPATCH)
+        m = float(SELF_DISPATCH["half_spread"]) + float(SELF_DISPATCH["exchange_fee"])
+        return {"sell_margin": m, "buyback_margin": m}
 
     def commitment_policy(self, obs):
         # bridge a gap when that costs less than a new start; bid minimum stable output down to the
@@ -201,6 +284,11 @@ class RuleBased(DecisionMaker):
         cf = obs.market.capacity_factor(obs.tech)
         lcoe = (capex_kw(obs.tech, online, r) * 1000 * crf + fom_kw(obs.tech, online) * 1000) / (8760 * cf) + t.vom
         return lcoe * (1 + 0.05 * obs.market.rng.standard_normal())
+
+    def closure(self, obs):
+        # close when the plant is not expected to cover its avoidable fixed cost (FOM) going forward: the
+        # economic exit test (sunk capital is ignored); the losses of past years only bring the question up
+        return {"close": 1.0 if obs.margin_per_kw < fom_kw(obs.plant.tech, obs.plant.online) else 0.0}
 
     def cm_bid(self, obs):
         """Net missing money."""

@@ -1,3 +1,4 @@
+import pytest
 import logging
 import warnings
 
@@ -15,6 +16,7 @@ def test_bands_statistics():
     assert b.loc[2026, ("x", "median")] == 5.0
 
 
+@pytest.mark.slow
 def test_ensemble_long_format_and_seed_reproducibility():
     ens = run_ensemble("baseline", [1, 2], end=2026, network_every=0)
     assert sorted(ens.seed.unique()) == [1, 2]
@@ -37,6 +39,7 @@ def test_ensemble_restores_caller_warning_and_logging_state():
     assert logging.root.manager.disable == logging.NOTSET
 
 
+@pytest.mark.slow
 def test_ensemble_parallel_matches_serial():
     par = run_ensemble("baseline", [1, 2], jobs=2, end=2025, network_every=0)
     ser = run_ensemble("baseline", [1, 2], jobs=1, end=2025, network_every=0)

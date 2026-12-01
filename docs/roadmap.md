@@ -1,5 +1,13 @@
 # Roadmap: what the model is missing
 
+*30 Nov 2026: the short-run markets' status against outturn, the open gaps, the proposed tolerances and the order of work are in [short_run_status.md](short_run_status.md).*
+
+*29 Nov 2026: the project's question is now the mix of planning and markets across electricity, heat and
+hydrogen ([research_question.md](research_question.md)), and the work is ordered by it: foundations
+(metrics table, planner held to the same target, convergence), the rows of the matrix as agent rules,
+multi-energy, then the experiments. The sections below still describe what is missing and why; the gap
+is now the distance to the all-central corner, one metric among five.*
+
 The project asks how far the system that many actors build (emergent) is from the one a single planner
 would build (optimal), where the gap comes from, and which market designs and plans close it. The first
 measurement ([gap.md](gap.md)) put the baseline gap at about £32bn (10 %) over 2025–54. It also showed

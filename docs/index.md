@@ -1,5 +1,5 @@
 ---
-title: pypsa-gb-abm
+title: The Visible Hand
 ---
 # Agent-based modelling of the GB (multi-)energy market
 
@@ -16,11 +16,20 @@ linked to [PyPSA-GB](https://github.com/andrewlyden/PyPSA-GB), with heat, gas, E
   standards for reusable models), the assumptions that do not hold up, and a proposed order of work.
   The literature survey's sections 4–8 hold the sources. [Code review, Nov 2026](review_2026-11.md).
 
+* [Evidence register](evidence.md): every sourced number and data check, and what the model does with it.
+
 ## 2. Model design
 * [Architecture, agents, annual loop, extension hooks](model_design.md)
 * [Assumptions & limitations](assumptions.md)
 
-## 3. Optimal versus emergent
+## 3. The question: the mix of planning and markets
+GB mixes central decisions (CfD volumes, the Capacity Market target, network and spatial plans, hydrogen
+allocation) with market ones (investment, dispatch, trading, household heating). The project asks how the
+split of each decision between central bodies and market actors, within and across electricity, heat and
+hydrogen, shapes cost, bills, emissions, security of supply and who bears risk:
+[research question](research_question.md). [Self-dispatch](self_dispatch.md) is the first row moved.
+
+### Optimal versus emergent (the gap to the all-central corner)
 How far the system the agents build is from the least-cost plan, where the gap comes from, and which
 market designs close it: [the gap](gap.md). On the current model (illustrative) the baseline costs about
 £83bn (20 %) more than the optimum over 2025–54, mostly in what is built. The government now buys the FES
@@ -50,4 +59,4 @@ Single seed, all scenarios:
 pip install -e . && pytest -q
 python scripts/run_scenarios.py && python scripts/run_gap.py && python scripts/make_plots.py
 ```
-See the [README](https://github.com/andrewlyden/pypsa-gb-abm#readme) for the STATUS / roadmap.
+See the [README](https://github.com/andrewlyden/visible-hand#readme) for the STATUS / roadmap.

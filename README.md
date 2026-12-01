@@ -1,4 +1,15 @@
-# pypsa-gb-abm — agent-based GB electricity market model linked to PyPSA-GB
+# The Visible Hand
+
+*Planning and markets in GB's energy system: an agent-based model of GB electricity markets, set against a
+least-cost plan.*
+
+> Adam Smith's invisible hand coordinates through prices. Coase asked why we ever coordinate any other way;
+> Chandler's *The Visible Hand* showed that where assets are large, interlocked and long-lived, deliberate
+> coordination often wins. Power systems are the textbook case. This model asks how much visible hand GB's
+> energy system needs: many market actors are set against a least-cost plan, and every decision can be moved
+> between the two.
+
+*Formerly `pypsa-gb-abm`. The Python package is still `ukabm`; it will be renamed `visible_hand`.*
 
 A Python (Mesa + PyPSA) agent-based model of the **GB electricity market**: hourly operation (offers,
 dispatch, prices) and annual investment (CfD rounds, Capacity Market auctions, merchant projects) by
@@ -7,6 +18,16 @@ least-cost plan for the same system. It is linked to [PyPSA-GB](https://github.c
 for the zonal network and for market rules and data, and has **multi-energy coupling** to heat
 (household heat-pump agents), gas networks, EVs and hydrogen.
 
+**Research question** ([docs/research_question.md](docs/research_question.md)): *in GB's mix of planning
+and markets across electricity, heat and hydrogen, how does the split of each decision between central
+bodies and market actors, within and across energy vectors, shape cost, bills, emissions, security of
+supply and who bears risk, and which split works best?* GB is neither planned nor a market: the
+government sets CfD volumes from a pathway, NESO sets the Capacity Market target and plans the network
+and (from 2026) siting, and firms invest, bid, self-dispatch and trade. Every one of those choices is an
+agent decision here, so each can be moved between central and market by changing that agent's rule: in
+effect, the market arrangements reviewed in REMA together with the planning side. The least-cost plan
+(the all-central corner) is one reference point; the gap to it is one of five metrics.
+
 > ⚠️ Research prototype. The operating model is calibrated on 2025 and checked on 2021–2024; the first
 > auctions and the 2030–2050 fleet are compared with the auctions held and with published pathways, and
 > nothing is fitted to them ([how parameters are set and checked](docs/calibration.md)). Numbers are not
@@ -14,9 +35,10 @@ for the zonal network and for market rules and data, and has **multi-energy coup
 
 * Design: [model design](docs/model_design.md) · [description by the ODD protocol](docs/odd.md) ·
   [assumptions & limitations](docs/assumptions.md)
-* Evidence: [calibration and checks](docs/calibration.md) · [parameter register](docs/parameters.md) ·
+* Evidence: [evidence register](docs/evidence.md) (every sourced number and data check, and what the model does with it) · [calibration and checks](docs/calibration.md) · [parameter register](docs/parameters.md) ·
   [data register and licences](docs/data.md)
-* Optimal vs emergent: [the gap](docs/gap.md) · [roadmap: what the model is missing](docs/roadmap.md)
+* Question: [the mix of planning and markets](docs/research_question.md) · [the gap to the all-central
+  corner](docs/gap.md) · [self-dispatch](docs/self_dispatch.md) · [roadmap: what the model is missing](docs/roadmap.md)
 * Reviews: [foundations review](docs/review_2026-11_foundations.md) (how the model compares with other
   approaches; a table at its top says what was done about each finding) · [code review](docs/review_2026-11.md)
 * Research: [literature review](docs/research/literature_review.md) ·
@@ -41,6 +63,7 @@ python scripts/run_convergence.py                        # convergence test: com
 python scripts/run_planner_sensitivity.py                # the optimum under other build limits, VoLL, carbon value, cost of capital
 python scripts/make_plots.py                             # -> docs/figures/
 python scripts/build_docs.py --open                      # README and docs/ as HTML in a browser (pip install markdown)
+pip install -e .[viz] && solara run ukabm.dashboard      # interactive dashboard: step the model live, compare saved runs, short-run markets
 # rebuild the inputs from their sources (public data, no key)
 python scripts/build_profiles.py 2024                    # hourly demand, wind, solar from NESO and Elexon
 python scripts/build_fleet.py                            # starting fleet, owners and pipeline from DUKES and the CfD register
@@ -83,6 +106,7 @@ ukabm/ensemble.py      multi-seed runs (run_ensemble, parallel) and per-year ban
 ukabm/costs.py         system-cost accounting shared by every run (resource cost; transfers cancel)
 ukabm/planner.py       the optimum: PyPSA multi-period capacity expansion; least-cost evaluator dispatch
 ukabm/gap.py           optimal vs emergent: gap runs, investment/operation split, ladder of agent frictions
+ukabm/dashboard.py     Solara dashboard: live run with policy levers, saved scenarios, optimal vs emergent, short-run markets
 data/                  profiles, fleet, parameters, history, fes, outturn, external, pypsagb_snapshot (docs/data.md)
 ```
 
@@ -128,6 +152,25 @@ multi-period least-cost plan (one planner, perfect foresight, 3.5 %), both coste
 dispatch over 8,760 h, both holding the same reserve and response requirement
 ([method and results](docs/gap.md)). Present value of system cost 2025–2054, £bn, for the seed with
 the median gap; the baseline on seeds 1–3 [range], other runs on seed 1:
+
+**The two corners over the full horizon (batch of 29 Nov 2026; code before the 30 Nov short-run
+work, to be re-run):**
+* **Free planner:** the gap is £103bn [98–108], 23.6 %.
+* **Planner held to the pathway's capacity:** the gap is £1bn [−9 to 6]. The pathway costs
+  £92–117bn more than the free plan, and the agents deliver it at about that cost.
+* **Planner held to the agents' emissions:** the gap is £104bn [99–109]. It meets the cap mostly by
+  dispatch, with close to the free planner's fleet.
+
+So on this model the gap is the pathway's choice of technologies, not the market's delivery of it.
+The model is copperplate with one weather year, so it does not see the network, siting or
+weather-security reasons for that choice ([docs/gap.md](docs/gap.md)).
+
+**After the re-calibration of the short-run markets (29 Nov 2026):** baseline **£106bn [102–111], 25.1 %**
+(investment 71, operation 35), convergence 11.1–12.7 %. The changes: interconnector traders forecast
+the committed market (the 2025 back-cast mean price is £78 against £80 outturn), the intraday share of
+forecast error is set on 2025 Elexon imbalance volumes, reserve is sized on forecast error (NESO's
+Dynamic Reserve Setting), and PPAs are sourced. Details, the table and what is left open:
+[docs/gap.md](docs/gap.md). The table below is from before the re-calibration.
 
 **With the short-run markets (roadmap group G, 28 Nov 2026):** every item has a coarse first version,
 and every choice in it is an agent decision:
@@ -257,7 +300,15 @@ The central gas path includes the 2026 spike (£55/MWh_th in 2026, £63 in 2027,
 
 **Next (priority order)**
 
-The project's focus is the gap between the optimal and the emergent system ([docs/gap.md](docs/gap.md)):
+**Since 29 Nov 2026 the work is ordered by the research question** ([docs/research_question.md](docs/research_question.md)):
+(1) finish self-dispatch and Phase A; (2) foundations: a metrics table for every run (items 13, 40), the
+planner held to the same target (10a), convergence below 3 % (7, 42); (3) the rows of the planning and
+markets matrix as agent rules: risk (37), what is built and firm capacity (2, 5, 6, 22), where and the
+network (Phase B); (4) multi-energy: the planner with heat and hydrogen (14, 15), a hydrogen market with
+allocation rounds as a government rule, siloed or joint planning across vectors; (5) the matrix
+experiments (20–22). The item list below keeps its numbers.
+
+Before that, the project's focus was the gap between the optimal and the emergent system ([docs/gap.md](docs/gap.md)):
 how large it is, where it comes from, and which market designs and plans close it. The first measurement
 showed that the model cannot yet say where the gap comes from, because the CfD volume, the Capacity
 Market target and the carbon price are fixed parameters rather than decisions anyone makes. The roadmap
@@ -316,7 +367,8 @@ re-run `scripts/run_gap.py` and update [docs/gap.md](docs/gap.md).
    time, e.g. by caching or reduced-hour forecasts. Items 14–17 and section D need many more runs.
 9. ✅ **Reserve and response in the optimum.** Done: `planner.plan` and `planner.evaluate` hold 1,800 MW
    of frequency response on storage (an hour of energy behind it) and operating reserve of 10 % of
-   available wind and solar on thermal and storage headroom, shortfall at £1,000/MWh (`config.RESERVE`,
+   available wind and solar (sized on forecast error since the re-calibration of 29 Nov 2026) on thermal
+   and storage headroom, shortfall at £1,000/MWh (`config.RESERVE`,
    scenario key `reserve`). It removes none of the gap (£31.7bn on, off and ~£31.4bn doubled): the
    optimum adds 3 GW of batteries (5 GW doubled) against the agents' 25 GW, so the agents' batteries follow
    their revenue pots, not system value ([docs/gap.md](docs/gap.md#does-valuing-reserve-and-response-close-it)). Planner
@@ -571,7 +623,7 @@ reserve; stochastic or rolling dispatch for forecast error).
 56. ✅ **Reserve and response market.** Done: hourly holding auctions for the item 9 requirement in the
     agents' world (`GBMarketModel.ancillary_market`, `market.clear_holding`). Response (1.8 GW) is
     auctioned before the energy market on storage ratings, and that capacity does not arbitrage;
-    reserve (10 % of available wind and solar) after it, on thermal and storage headroom. Providers
+    reserve (sized on forecast error since the re-calibration; 10 % of available wind and solar before) after it, on thermal and storage headroom. Providers
     offer at their holding cost (`config.RESERVE["holding_cost"]`: storage £3/MW/h, the low end of
     Dynamic Containment prices after saturation; thermal £4), the price is the marginal offer, and a
     shortfall clears at £1,000/MWh and is costed with unserved energy. The holding cost is a resource
@@ -609,7 +661,7 @@ reserve; stochastic or rolling dispatch for forecast error).
     Balancing Mechanism, Balancing Mechanism premiums (rules offer at cost, so imbalance prices are
     too tame and battery trading revenue low: 2025 stack ~GBP 46k/MW against Modo's 73k).
     *Intraday added (28 Nov, maintainer's request):* between day-ahead and balancing, on an intraday forecast
-    half as wrong (`INTRADAY_ERROR_SHARE`), wind and solar owners trade out a share of their expected
+    with 30 % of the day-ahead error left (`INTRADAY_ERROR_SHARE`, set on 2025 Elexon imbalance volumes; first assumed 50 %), wind and solar owners trade out a share of their expected
     deviation (GenCo decision `intraday_policy`, rules: all of it) and demand its expected change; flexible
     units clear it at one price; NESO balances only the rest (2025: imbalance sd 1.0 GW, from 2.1).
     Commitment is final at the intraday stage: plant not committed day-ahead may start there (offer +
@@ -637,6 +689,23 @@ reserve; stochastic or rolling dispatch for forecast error).
     replacing the assumed 10 % discount and fixing review finding B2 (PPA revenue settled).
 60. **Half-hourly resolution** (optional). GB settles in 30-minute periods; the market, storage
     dispatch and forecasts at half-hourly resolution, if items 57–58 show the hourly step matters.
+
+**Network constraints (Phase A, in progress on `roadmap/phaseA-constraints`, 29 Nov 2026).** The network
+stage is now a boundary model on five zones: B2, B4, B6 and B9, which capture 94–97 % of all mapped ETYS
+boundaries in 2030–2040 and about 90 % in 2025. Limits come from NESO's day-ahead limits in historical
+years and from ETYS capability by FES pathway in future years. It runs every hour, and CfD units bid
+their whole strike (PyPSA-GB's convention). 2025: £1.1bn against NESO's £1.29bn excluding premia.
+Study and status: [docs/network_study.md](docs/network_study.md). Next: interconnector counter-trading,
+and the premia (the maintainer's decision).
+
+62. **Self-dispatch** (in progress on `roadmap/self-dispatch`, 29 Nov 2026; [docs/self_dispatch.md](docs/self_dispatch.md)).
+    GB firms self-commit and self-schedule; the day-ahead stage was a pool. *Stage 1 done:* each firm
+    commits its thermal plant on its own day-ahead price forecast (error from GB forecasting studies) and
+    trades the residual on the exchange at a margin (decision `exchange_policy`); `dispatch: "central"`
+    keeps the pool. Back-cast 2021–2025: +2.0–2.6 % on the year's system cost (US evidence 0.5–4 %).
+    *Next:* stage 2, NIV-chasing traders in balancing (Cary and Morstyn 2026), with the intraday share of
+    forecast error re-set on 2025 Elexon imbalance volume; stage 3, vertical integration and the
+    suppliers' long bias.
 
 61. ✅ (coarse) **Interconnector capacity markets.** Built as a first version: one
     `InterconnectorTrader` agent per explicitly allocated link (FR, BE, NL, DK1, DE) with the decision

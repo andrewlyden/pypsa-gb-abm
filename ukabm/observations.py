@@ -75,18 +75,25 @@ class PlantView:
     history: tuple = ()
     energy_history: tuple = ()
     cfd_paid_negative: bool = False
+    ppa_price: float = 0.0             # fixed-price pay-as-produced PPA (README item 59), GBP/MWh
+    ppa_end: int = 0
+    cfd_start: int = 0                 # first year the CfD pays (0: from the start)
+    must_run: bool = False             # heat-led CHP part of a CCGT (runs whatever the power price)
 
     def scheme(self, year):
         """The support that pays the plant in *year*: "ro", "cfd" or None (as Plant.scheme)."""
         from .agents import support_scheme
-        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year)
+        return support_scheme(self.support, self.strike, self.cfd_end, self.ro_end, year, self.cfd_start)
 
     @classmethod
     def of(cls, p, with_history: bool = True) -> "PlantView":
         return cls(p.pid, p.tech, p.zone, p.mw, p.online, p.retire, p.support, p.strike, p.cfd_end,
                    p.ro_end, p.cm_price, p.cm_start, p.cm_end, p.efficiency, p.availability,
                    tuple(p.history) if with_history else (), tuple(p.energy_history) if with_history else (),
-                   getattr(p, "cfd_paid_negative", False))
+                   getattr(p, "cfd_paid_negative", False),
+                   float(p.ppa_price or 0.0) if getattr(p, "ppa_buyer", "") else 0.0,
+                   int(p.ppa_end or 0) if getattr(p, "ppa_buyer", "") else 0,
+                   int(getattr(p, "cfd_start", 0) or 0), bool(getattr(p, "must_run", False)))
 
 
 @dataclass(frozen=True)
@@ -121,6 +128,11 @@ class Observation:
     options: tuple = ()              # candidate actions where the action space is a choice
     holding_cost: float | None = None   # GBP/MW/h, the plant's own cost of holding reserve (reserve_offer)
     ppa: tuple | None = None         # (discount, MWh a year still wanted) of the PPA market (merchant_investment)
+    # bm_markup (docs/self_dispatch.md): the firm's residual demand in the Balancing Mechanism for one of its
+    # technologies: {"side", "mode", "grid", "cost" [H], "prices" [H, M] (its price at each markup in grid),
+    # "accepted" [H, M] (MW NESO would accept at that price, given the competitors' current offers)}
+    bm_market: dict | None = None
+    share: float | None = None       # a supplier's share of GB demand (supply_policy, hedge_policy)
 
     def to_dict(self) -> dict:
         """JSON-safe summary: arrays as mean / percentiles, tools and the generator left out."""
@@ -141,7 +153,7 @@ class Observation:
                     plant=None if self.plant is None else dict(tech=self.plant.tech, mw=self.plant.mw,
                                                                support=self.plant.support),
                     margin_per_kw=self.margin_per_kw, new=self.new, decision_year=self.year,
-                    holding_cost=self.holding_cost,
+                    holding_cost=self.holding_cost, share=self.share,
                     options=list(self.options))
 
 
@@ -174,6 +186,8 @@ ACTIONS = {
     "merchant_investment": Choice(),                   # (tech, MW, NPV) with tech in options, or None
     "cfd_bid": Continuous(0.0, 1e4, allow_none=True),  # strike GBP/MWh, None = abstain
     "cm_bid": Continuous(0.0, 1e4),                    # GBP/kW/yr de-rated (capped by the auction)
+    # whether an existing plant closes at the end of the year (1) or stays open (0)
+    "closure": Policy((("close", 0.0, 1.0),)),
     # README items 56-57 (agent-based markets): a plant's offer to hold reserve or response, GBP/MW/h,
     # and a thermal technology's commitment strategy for the year (market.commitment_tranches):
     # bridge a gap at minimum stable output if its loss <= bridge_factor x start cost; offer minimum
@@ -185,7 +199,21 @@ ACTIONS = {
     # (offer = its day-ahead offer + offer_markup; bid = day-ahead offer - bid_discount; storage around
     # the day-ahead price)
     "da_position": Policy((("bias", -0.5, 0.5),)),
-    "bm_policy": Policy((("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4))),
+    # self-dispatch (docs/self_dispatch.md): the margin (GBP/MWh) a firm's ``obs.tech`` plant needs to
+    # trade away from its own scheduled position on the day-ahead exchange: sell more above offer +
+    # sell_margin, buy back (turn down) below offer - buyback_margin
+    "exchange_policy": Policy((("sell_margin", 0.0, 1e3), ("buyback_margin", 0.0, 1e3))),
+    # self-dispatch stage 2: an imbalance trader's position per GBP/MWh of expected spread between the
+    # imbalance and day-ahead prices, its largest position, and the spread it needs before trading
+    # the markup on a technology's cost of flexibility in the Balancing Mechanism (a share of the cost for
+    # thermal plant, GBP/MWh otherwise), chosen against its residual demand (bm_market): one value for the year,
+    # or an array with one value per hour (bm_market["period"] == "hour")
+    "bm_markup": Continuous(0.0, 1e4),
+    "niv_policy": Policy((("response_mw_per_gbp", 0.0, 1e3), ("cap_mw", 0.0, 1e4), ("trading_cost", 0.0, 1e3))),
+    # (self-dispatch stage 2: offer_share and bid_share scale the offer; storage's markup and discount are
+    # around the hour's day-ahead price)
+    "bm_policy": Policy((("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4), ("offer_share", 0.0, 5.0),
+                         ("bid_share", 0.0, 5.0))),
     # intraday: the share of its expected deviation a wind or solar owner trades out intraday, and the
     # mark-ups at which a firm offers its flexibility in the intraday auction
     "intraday_policy": Policy((("trade_share", 0.0, 1.0), ("offer_markup", 0.0, 1e4), ("bid_discount", 0.0, 1e4))),
@@ -197,6 +225,9 @@ ACTIONS = {
     # share of its expected unsupported output sold forward
     "hedge_policy": Policy((("forward_share", 0.0, 1.5), ("ppa_share", 0.0, 1.0), ("ppa_discount", 0.0, 0.5))),
     "forward_policy": Policy((("sell_share", 0.0, 1.0),)),
+    # self-dispatch stage 3: a supplier's day-ahead demand position, MW above its forecast (its long bias), and
+    # the share of its integrated groups' forward hedge met inside the group from their own generation
+    "supply_policy": Policy((("long_mw", -1e3, 1e3), ("internal_share", 0.0, 1.0))),
 }
 
 
@@ -221,6 +252,11 @@ def validate(kind: str, action, obs: Observation):
         tech = action[0]
         if tech not in obs.options:
             raise ValueError(f"{kind}: {tech!r} is not one of the options {obs.options}")
+        return action
+    if np.ndim(action) > 0:          # one value per hour (e.g. bm_markup by period)
+        x = np.asarray(action, dtype=float)
+        if not np.isfinite(x).all() or (x < space.low).any() or (x > space.high).any():
+            raise ValueError(f"{kind}: values outside [{space.low}, {space.high}]")
         return action
     x = float(action)
     if not np.isfinite(x) or not space.low <= x <= space.high:

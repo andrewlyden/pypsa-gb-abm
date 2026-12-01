@@ -4,7 +4,8 @@ For one scenario and seed:
 
 1. Run 2, many actors: the agent-based model runs 2025-2050 (`GBMarketModel`).
 2. Run 1, one planner: `planner.plan` builds the least-cost pathway from the same starting fleet,
-   against the agent run's realised inflexible demand, in 5-year investment periods.
+   against the agent run's realised inflexible demand, in 5-year investment periods; with the scenario
+   key ``planner_target`` it is held to the agents' emissions or to the government's pathway (item 10a).
 3. Both capacity pathways are dispatched at least cost by the same evaluator (`planner.evaluate`)
    in each period year, and costed with the same definition (`ukabm.costs`).
 
@@ -29,6 +30,7 @@ import pandas as pd
 
 from .config import SOCIAL_DISCOUNT_RATE
 from .costs import COMPONENTS, present_value, total
+from .metrics import metrics_table
 from .model import GBMarketModel
 from .planner import evaluate, plan
 from .scenarios import LADDER, get_scenario, with_ideal
@@ -54,18 +56,34 @@ def gap_run(scenario: str = "baseline", seed: int = 42, ideal=(), label: str = "
             annual = m.run()
             years = list(range(start, end + 1, step))
             loads = {y: m.hourly[y]["load"].values for y in years}
+            # the agents' fleet is scored before the plan is made (evaluate is deterministic), so the
+            # agents' emissions, evaluated (default) or realised, can cap the planner (planner_target
+            # "emissions", README item 10a); plan ignores them for the other targets
+            with m.realised():
+                ev_agents = {y: evaluate(m, y, m.plants, loads[y]) for y in years}
+            if sc.get("planner_emissions", "evaluated") == "evaluated":
+                emissions = {y: ev_agents[y]["emissions_t"] for y in years}
+            else:
+                emissions = {y: float(annual.loc[y, "emissions_mt"]) * 1e6 for y in years}
             with m.realised():         # the optimum foresees the drawn future (README item 35)
-                p = plan(m, loads)
+                p = plan(m, loads, emissions=emissions)
             rows, cap = [], []
             for y in years:
                 fleets = {"planner": list(m.initial_fleet) + p.units, "agents": m.plants}
+                # the emissions-matched corner is scored on both sides at the carbon price that delivers
+                # the agents' emissions: the published price plus the cap's shadow price (item 10a)
+                adder = p.co2_price.get(y, 0.0) if p.target.startswith("emissions") else 0.0
                 with m.realised():
-                    ev = {k: evaluate(m, y, f, loads[y]) for k, f in fleets.items()}
+                    ev = {k: evaluate(m, y, f, loads[y], co2_adder=adder)
+                          for k, f in fleets.items() if k == "planner" or adder > 0}
+                ev.setdefault("agents", ev_agents[y])
                 realised = {k: annual.loc[y, f"syscost_{k}_bn"] * 1e9 for k in COMPONENTS}
+                realised["carbon"] += adder * annual.loc[y, "emissions_mt"] * 1e6   # the same price, no re-dispatch
                 for kind, c, extra in (("planner", ev["planner"]["costs"], ev["planner"]),
                                        ("agents_eval", ev["agents"]["costs"], ev["agents"]),
                                        ("agents_realised", realised, None)):
-                    row = dict(year=y, kind=kind, **{k: v / 1e9 for k, v in c.items()}, total=total(c) / 1e9)
+                    row = dict(year=y, kind=kind, **{k: v / 1e9 for k, v in c.items()}, total=total(c) / 1e9,
+                               co2_adder=adder)
                     if extra is not None:
                         row["emissions_mt"] = extra["emissions_t"] / 1e6
                         row["unserved_gwh"] = extra["unserved_mwh"] / 1e3
@@ -118,7 +136,8 @@ def _task(args):
 
 def run_many(tasks, jobs: int = 1, **kw) -> dict:
     """tasks: iterable of (scenario, seed, ideal_groups, label[, scenario overrides]). Returns
-    concatenated DataFrames, plus 'failed': a list of (label, seed, error) for runs that raised."""
+    concatenated DataFrames, 'metrics' (the five metrics per run and seed, ukabm.metrics), and
+    'failed': a list of (label, seed, error) for runs that raised."""
     args = [(t[0], int(t[1]), list(t[2]), t[3], t[4] if len(t) > 4 else None, kw) for t in tasks]
     if jobs > 1:
         with ProcessPoolExecutor(max_workers=jobs) as ex:
@@ -128,6 +147,7 @@ def run_many(tasks, jobs: int = 1, **kw) -> dict:
     ok = [r for r in res if "failed" not in r]
     out = {k: pd.concat([r[k] for r in ok], ignore_index=True) if ok else pd.DataFrame()
            for k in ("costs", "capacity", "annual")}
+    out["metrics"] = metrics_table(out)
     out["failed"] = [r["failed"] for r in res if "failed" in r]
     return out
 

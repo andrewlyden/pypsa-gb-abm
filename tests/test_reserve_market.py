@@ -35,10 +35,8 @@ def test_holding_cost_lookup():
 
 
 @pytest.fixture(scope="module")
-def year2025():
-    m = GBMarketModel(end=2025, network_every=0)
-    m.run()
-    return m
+def year2025(default_run_2025):
+    return default_run_2025[0]
 
 
 def test_competitive_market_pays_holding_cost_only(year2025):
@@ -57,12 +55,10 @@ def test_competitive_market_pays_holding_cost_only(year2025):
     assert r.syscost_fuel_bn > r.ancillary_holding_cost_bn > 0
 
 
-def test_response_capacity_does_not_arbitrage():
-    m = GBMarketModel(end=2025, network_every=0)
-    plants = m.active(2025)
+def test_response_capacity_does_not_arbitrage(default_market_2025):
+    m, plants, res = default_market_2025
     held = m.response_held(plants)
     assert sum(held.values()) == pytest.approx(RESERVE["response_mw"])
-    res = m.run_market(2025, plants)
     for tech, net in res["storage"].items():
         mw = sum(p.mw for p in plants if p.tech == tech)
         assert net.max() <= mw - held.get(tech, 0.0) + 1e-6       # discharge within the capacity left
@@ -102,7 +98,8 @@ def test_optimum_pays_the_holding_cost():
     n.add("Generator", "ccgt", bus="b", carrier="ccgt", p_nom=100.0, marginal_cost=50.0)
     n.add("Generator", "wind", bus="b", carrier="wind_onshore", p_nom=100.0, p_max_pu=0.5, marginal_cost=0.0)
     n.add("StorageUnit", "bat", bus="b", carrier="battery", p_nom=10.0, max_hours=2.0, cyclic_state_of_charge=True)
-    s = dict(RESERVE, response_mw=3.0, vre_share=0.1, holding_cost={"battery": 3.0, "default": 4.0})
+    s = dict(RESERVE, response_mw=3.0, vre_share=0.1, forecast_z=0.0,   # the output-share rule
+             holding_cost={"battery": 3.0, "default": 4.0})
     status, _ = n.optimize(solver_name="highs", solver_options={"output_flag": False},
                            extra_functionality=lambda n_, _s: _add_reserve(n_, s))
     assert status == "ok"

@@ -36,6 +36,7 @@ def test_existing_plant_bids_its_missing_money():
         assert bid == pytest.approx(max(-profit_per_kw, 0) / t.derating)
 
 
+@pytest.mark.slow
 def test_cm_agreements_pay_from_delivery_and_are_not_overwritten(run):
     m, _ = run
     new = [p for p in m.plants if p.cm_end >= p.cm_start + 14 and p.cm_start > 0]
@@ -47,6 +48,7 @@ def test_cm_agreements_pay_from_delivery_and_are_not_overwritten(run):
         assert a["procured_mw"] <= a["target_mw"] + 1500 + max(t.chunk_mw * t.derating for t in TECHS.values())
 
 
+@pytest.mark.slow
 def test_legacy_cm_agreements_cover_the_years_before_the_first_t4(run):
     m, r = run
     assert r.loc[2025, "cm_cost_bn"] > 0.5                    # 2025/26 agreements pre-date the model
@@ -81,6 +83,7 @@ def test_capex_annuity_runs_over_the_economic_life():
 
 
 # ---- A5, A6: RO end and legacy CfD strikes
+@pytest.mark.slow
 def test_ro_support_ends_and_cfd_strikes_are_capacity_weighted(run):
     m, _ = run
     ro = [p for p in m.plants if p.support == "ro"]

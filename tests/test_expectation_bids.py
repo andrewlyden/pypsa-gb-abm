@@ -61,6 +61,7 @@ def test_myopic_firms_use_this_years_prices(setup):
     m.last_price = None
 
 
+@pytest.mark.slow
 def test_runs_with_the_target_tracking_government():
     sc = get_scenario("baseline")
     sc.update(decision_logic="expectations", government="targets")

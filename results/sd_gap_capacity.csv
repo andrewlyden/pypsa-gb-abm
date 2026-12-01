@@ -1,0 +1,696 @@
+run,seed,year,pathway,tech,gw
++ strategic mark-ups (full model),1,2025,planner,ccgt,30.000000000000004
++ strategic mark-ups (full model),1,2025,planner,ocgt,3.7000036999999995
++ strategic mark-ups (full model),1,2025,planner,biomass,3.0
++ strategic mark-ups (full model),1,2025,planner,wind_onshore,14.800029600000013
++ strategic mark-ups (full model),1,2025,planner,wind_offshore,16.399950800000003
++ strategic mark-ups (full model),1,2025,planner,solar,20.300040600000003
++ strategic mark-ups (full model),1,2025,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2025,planner,battery,6.400012800000002
++ strategic mark-ups (full model),1,2025,planner,pumped_hydro,2.9
++ strategic mark-ups (full model),1,2025,planner,other,0.7
++ strategic mark-ups (full model),1,2025,planner,nuclear,5.9
++ strategic mark-ups (full model),1,2025,agents,ccgt,30.000000000000004
++ strategic mark-ups (full model),1,2025,agents,ocgt,3.7000036999999995
++ strategic mark-ups (full model),1,2025,agents,biomass,3.0
++ strategic mark-ups (full model),1,2025,agents,wind_onshore,14.800029600000013
++ strategic mark-ups (full model),1,2025,agents,wind_offshore,16.399950800000003
++ strategic mark-ups (full model),1,2025,agents,solar,20.300040600000003
++ strategic mark-ups (full model),1,2025,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2025,agents,battery,6.400012800000002
++ strategic mark-ups (full model),1,2025,agents,pumped_hydro,2.9
++ strategic mark-ups (full model),1,2025,agents,other,0.7
++ strategic mark-ups (full model),1,2025,agents,nuclear,5.9
++ strategic mark-ups (full model),1,2030,planner,ccgt,28.809960000000007
++ strategic mark-ups (full model),1,2030,planner,ocgt,2.8221861
++ strategic mark-ups (full model),1,2030,planner,biomass,3.0
++ strategic mark-ups (full model),1,2030,planner,wind_onshore,25.77942960000002
++ strategic mark-ups (full model),1,2030,planner,wind_offshore,27.261550800000002
++ strategic mark-ups (full model),1,2030,planner,solar,50.30004060000002
++ strategic mark-ups (full model),1,2030,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2030,planner,battery,6.400012800000002
++ strategic mark-ups (full model),1,2030,planner,pumped_hydro,4.1439
++ strategic mark-ups (full model),1,2030,planner,other,0.5950639853747715
++ strategic mark-ups (full model),1,2030,planner,nuclear,2.83
++ strategic mark-ups (full model),1,2030,agents,ccgt,28.809960000000007
++ strategic mark-ups (full model),1,2030,agents,ocgt,2.8221861
++ strategic mark-ups (full model),1,2030,agents,biomass,3.0
++ strategic mark-ups (full model),1,2030,agents,wind_onshore,25.80922960000002
++ strategic mark-ups (full model),1,2030,agents,wind_offshore,33.2615508
++ strategic mark-ups (full model),1,2030,agents,solar,46.493340600000025
++ strategic mark-ups (full model),1,2030,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2030,agents,battery,6.400012800000002
++ strategic mark-ups (full model),1,2030,agents,pumped_hydro,4.1439
++ strategic mark-ups (full model),1,2030,agents,other,0.5950639853747715
++ strategic mark-ups (full model),1,2030,agents,nuclear,2.83
++ strategic mark-ups (full model),1,2035,planner,ccgt,27.221550000000004
++ strategic mark-ups (full model),1,2035,planner,ocgt,2.8187007
++ strategic mark-ups (full model),1,2035,planner,biomass,3.0
++ strategic mark-ups (full model),1,2035,planner,wind_onshore,38.27942960000002
++ strategic mark-ups (full model),1,2035,planner,wind_offshore,35.50655080000001
++ strategic mark-ups (full model),1,2035,planner,solar,80.30004060000002
++ strategic mark-ups (full model),1,2035,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2035,planner,battery,5.465254400000003
++ strategic mark-ups (full model),1,2035,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),1,2035,planner,other,0.5643510054844607
++ strategic mark-ups (full model),1,2035,planner,nuclear,5.04
++ strategic mark-ups (full model),1,2035,agents,ccgt,26.08194
++ strategic mark-ups (full model),1,2035,agents,ocgt,2.8187007
++ strategic mark-ups (full model),1,2035,agents,biomass,3.0
++ strategic mark-ups (full model),1,2035,agents,wind_onshore,37.30922960000002
++ strategic mark-ups (full model),1,2035,agents,wind_offshore,65.50655080000001
++ strategic mark-ups (full model),1,2035,agents,solar,60.493340600000025
++ strategic mark-ups (full model),1,2035,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2035,agents,battery,5.465254400000003
++ strategic mark-ups (full model),1,2035,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),1,2035,agents,other,0.5643510054844607
++ strategic mark-ups (full model),1,2035,agents,nuclear,5.04
++ strategic mark-ups (full model),1,2035,agents,gas_ccs,4.0
++ strategic mark-ups (full model),1,2035,agents,h2_turbine,2.4
++ strategic mark-ups (full model),1,2040,planner,ccgt,15.68526
++ strategic mark-ups (full model),1,2040,planner,ocgt,5.0802984204719035
++ strategic mark-ups (full model),1,2040,planner,biomass,0.42000000000000004
++ strategic mark-ups (full model),1,2040,planner,wind_onshore,50.77942960000002
++ strategic mark-ups (full model),1,2040,planner,wind_offshore,33.695925200000005
++ strategic mark-ups (full model),1,2040,planner,solar,100.74998269668652
++ strategic mark-ups (full model),1,2040,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2040,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),1,2040,planner,other,0.44981718464351
++ strategic mark-ups (full model),1,2040,planner,nuclear,9.97
++ strategic mark-ups (full model),1,2040,planner,gas_ccs,7.5
++ strategic mark-ups (full model),1,2040,planner,battery,6.4697139399975745
++ strategic mark-ups (full model),1,2040,agents,ccgt,15.68526
++ strategic mark-ups (full model),1,2040,agents,ocgt,1.6142693
++ strategic mark-ups (full model),1,2040,agents,biomass,0.42000000000000004
++ strategic mark-ups (full model),1,2040,agents,wind_onshore,41.30922960000002
++ strategic mark-ups (full model),1,2040,agents,wind_offshore,90.6959252
++ strategic mark-ups (full model),1,2040,agents,solar,73.49334060000002
++ strategic mark-ups (full model),1,2040,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2040,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),1,2040,agents,other,0.44981718464351
++ strategic mark-ups (full model),1,2040,agents,nuclear,9.97
++ strategic mark-ups (full model),1,2040,agents,gas_ccs,7.999999999999999
++ strategic mark-ups (full model),1,2040,agents,h2_turbine,5.699999999999998
++ strategic mark-ups (full model),1,2040,agents,battery,14.0
++ strategic mark-ups (full model),1,2045,planner,ccgt,11.361809999999998
++ strategic mark-ups (full model),1,2045,planner,ocgt,7.687245883563833
++ strategic mark-ups (full model),1,2045,planner,wind_onshore,58.9627284
++ strategic mark-ups (full model),1,2045,planner,wind_offshore,30.871931848624033
++ strategic mark-ups (full model),1,2045,planner,solar,119.86668948503208
++ strategic mark-ups (full model),1,2045,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2045,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),1,2045,planner,other,0.44981718464351
++ strategic mark-ups (full model),1,2045,planner,nuclear,11.850000000000003
++ strategic mark-ups (full model),1,2045,planner,gas_ccs,15.0
++ strategic mark-ups (full model),1,2045,planner,battery,7.554380219260185
++ strategic mark-ups (full model),1,2045,agents,ccgt,11.361809999999998
++ strategic mark-ups (full model),1,2045,agents,ocgt,0.7778584
++ strategic mark-ups (full model),1,2045,agents,wind_onshore,44.992528400000005
++ strategic mark-ups (full model),1,2045,agents,wind_offshore,97.4895776
++ strategic mark-ups (full model),1,2045,agents,solar,88.99334060000002
++ strategic mark-ups (full model),1,2045,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2045,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),1,2045,agents,other,0.44981718464351
++ strategic mark-ups (full model),1,2045,agents,nuclear,11.850000000000003
++ strategic mark-ups (full model),1,2045,agents,gas_ccs,12.000000000000002
++ strategic mark-ups (full model),1,2045,agents,h2_turbine,13.20000000000001
++ strategic mark-ups (full model),1,2045,agents,battery,21.5
++ strategic mark-ups (full model),1,2050,planner,ccgt,6.842699999999999
++ strategic mark-ups (full model),1,2050,planner,ocgt,11.718063432827098
++ strategic mark-ups (full model),1,2050,planner,wind_onshore,67.3615744
++ strategic mark-ups (full model),1,2050,planner,wind_offshore,28.33075999493025
++ strategic mark-ups (full model),1,2050,planner,solar,125.38677269885572
++ strategic mark-ups (full model),1,2050,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2050,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),1,2050,planner,other,0.4178244972577696
++ strategic mark-ups (full model),1,2050,planner,nuclear,14.200000000000006
++ strategic mark-ups (full model),1,2050,planner,gas_ccs,15.386034541466136
++ strategic mark-ups (full model),1,2050,planner,battery,8.126337736100057
++ strategic mark-ups (full model),1,2050,agents,ccgt,6.842699999999999
++ strategic mark-ups (full model),1,2050,agents,ocgt,0.6342762000000001
++ strategic mark-ups (full model),1,2050,agents,wind_onshore,46.89137439999999
++ strategic mark-ups (full model),1,2050,agents,wind_offshore,102.76683680000001
++ strategic mark-ups (full model),1,2050,agents,solar,96.05133940000002
++ strategic mark-ups (full model),1,2050,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),1,2050,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),1,2050,agents,other,0.4178244972577696
++ strategic mark-ups (full model),1,2050,agents,nuclear,14.200000000000006
++ strategic mark-ups (full model),1,2050,agents,gas_ccs,16.000000000000004
++ strategic mark-ups (full model),1,2050,agents,h2_turbine,20.700000000000028
++ strategic mark-ups (full model),1,2050,agents,battery,21.5
++ strategic mark-ups (full model),2,2025,planner,ccgt,30.000000000000004
++ strategic mark-ups (full model),2,2025,planner,ocgt,3.7000036999999995
++ strategic mark-ups (full model),2,2025,planner,biomass,3.0
++ strategic mark-ups (full model),2,2025,planner,wind_onshore,14.800029600000013
++ strategic mark-ups (full model),2,2025,planner,wind_offshore,16.399950800000003
++ strategic mark-ups (full model),2,2025,planner,solar,20.300040600000003
++ strategic mark-ups (full model),2,2025,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2025,planner,battery,6.400012800000002
++ strategic mark-ups (full model),2,2025,planner,pumped_hydro,2.9
++ strategic mark-ups (full model),2,2025,planner,other,0.7
++ strategic mark-ups (full model),2,2025,planner,nuclear,5.9
++ strategic mark-ups (full model),2,2025,agents,ccgt,30.000000000000004
++ strategic mark-ups (full model),2,2025,agents,ocgt,3.7000036999999995
++ strategic mark-ups (full model),2,2025,agents,biomass,3.0
++ strategic mark-ups (full model),2,2025,agents,wind_onshore,14.800029600000013
++ strategic mark-ups (full model),2,2025,agents,wind_offshore,16.399950800000003
++ strategic mark-ups (full model),2,2025,agents,solar,20.300040600000003
++ strategic mark-ups (full model),2,2025,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2025,agents,battery,6.400012800000002
++ strategic mark-ups (full model),2,2025,agents,pumped_hydro,2.9
++ strategic mark-ups (full model),2,2025,agents,other,0.7
++ strategic mark-ups (full model),2,2025,agents,nuclear,5.9
++ strategic mark-ups (full model),2,2030,planner,ccgt,28.809960000000007
++ strategic mark-ups (full model),2,2030,planner,ocgt,2.8221861
++ strategic mark-ups (full model),2,2030,planner,biomass,3.0
++ strategic mark-ups (full model),2,2030,planner,wind_onshore,25.77942960000002
++ strategic mark-ups (full model),2,2030,planner,wind_offshore,27.261550800000002
++ strategic mark-ups (full model),2,2030,planner,solar,50.30004060000002
++ strategic mark-ups (full model),2,2030,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2030,planner,battery,6.400012800000002
++ strategic mark-ups (full model),2,2030,planner,pumped_hydro,4.1439
++ strategic mark-ups (full model),2,2030,planner,other,0.6904021937842779
++ strategic mark-ups (full model),2,2030,planner,nuclear,2.83
++ strategic mark-ups (full model),2,2030,agents,ccgt,28.809960000000007
++ strategic mark-ups (full model),2,2030,agents,ocgt,2.8221861
++ strategic mark-ups (full model),2,2030,agents,biomass,3.0
++ strategic mark-ups (full model),2,2030,agents,wind_onshore,25.80922960000002
++ strategic mark-ups (full model),2,2030,agents,wind_offshore,33.2615508
++ strategic mark-ups (full model),2,2030,agents,solar,46.493340600000025
++ strategic mark-ups (full model),2,2030,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2030,agents,battery,6.400012800000002
++ strategic mark-ups (full model),2,2030,agents,pumped_hydro,4.1439
++ strategic mark-ups (full model),2,2030,agents,other,0.6904021937842779
++ strategic mark-ups (full model),2,2030,agents,nuclear,2.83
++ strategic mark-ups (full model),2,2035,planner,ccgt,27.221550000000004
++ strategic mark-ups (full model),2,2035,planner,ocgt,2.8187007
++ strategic mark-ups (full model),2,2035,planner,biomass,3.0
++ strategic mark-ups (full model),2,2035,planner,wind_onshore,38.27942960000002
++ strategic mark-ups (full model),2,2035,planner,wind_offshore,35.50655080000001
++ strategic mark-ups (full model),2,2035,planner,solar,80.30004060000002
++ strategic mark-ups (full model),2,2035,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2035,planner,battery,6.581459169569085
++ strategic mark-ups (full model),2,2035,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),2,2035,planner,other,0.6392138939670933
++ strategic mark-ups (full model),2,2035,planner,nuclear,5.04
++ strategic mark-ups (full model),2,2035,agents,ccgt,26.08194
++ strategic mark-ups (full model),2,2035,agents,ocgt,2.8187007
++ strategic mark-ups (full model),2,2035,agents,biomass,3.0
++ strategic mark-ups (full model),2,2035,agents,wind_onshore,37.30922960000002
++ strategic mark-ups (full model),2,2035,agents,wind_offshore,65.50655080000001
++ strategic mark-ups (full model),2,2035,agents,solar,60.493340600000025
++ strategic mark-ups (full model),2,2035,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2035,agents,battery,5.465254400000003
++ strategic mark-ups (full model),2,2035,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),2,2035,agents,other,0.6392138939670933
++ strategic mark-ups (full model),2,2035,agents,nuclear,5.04
++ strategic mark-ups (full model),2,2035,agents,gas_ccs,4.0
++ strategic mark-ups (full model),2,2035,agents,h2_turbine,2.4
++ strategic mark-ups (full model),2,2040,planner,ccgt,15.68526
++ strategic mark-ups (full model),2,2040,planner,ocgt,10.209098773791098
++ strategic mark-ups (full model),2,2040,planner,biomass,0.42000000000000004
++ strategic mark-ups (full model),2,2040,planner,wind_onshore,50.77942960000002
++ strategic mark-ups (full model),2,2040,planner,wind_offshore,33.695925200000005
++ strategic mark-ups (full model),2,2040,planner,solar,82.01271028413183
++ strategic mark-ups (full model),2,2040,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2040,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),2,2040,planner,other,0.596983546617916
++ strategic mark-ups (full model),2,2040,planner,nuclear,9.97
++ strategic mark-ups (full model),2,2040,planner,gas_ccs,3.1917253322434602
++ strategic mark-ups (full model),2,2040,planner,battery,5.336328838741596
++ strategic mark-ups (full model),2,2040,agents,ccgt,15.68526
++ strategic mark-ups (full model),2,2040,agents,ocgt,1.6142693
++ strategic mark-ups (full model),2,2040,agents,biomass,0.42000000000000004
++ strategic mark-ups (full model),2,2040,agents,wind_onshore,41.30922960000002
++ strategic mark-ups (full model),2,2040,agents,wind_offshore,91.6959252
++ strategic mark-ups (full model),2,2040,agents,solar,73.49334060000002
++ strategic mark-ups (full model),2,2040,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2040,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),2,2040,agents,other,0.596983546617916
++ strategic mark-ups (full model),2,2040,agents,nuclear,9.97
++ strategic mark-ups (full model),2,2040,agents,gas_ccs,7.999999999999999
++ strategic mark-ups (full model),2,2040,agents,h2_turbine,5.699999999999998
++ strategic mark-ups (full model),2,2040,agents,battery,14.0
++ strategic mark-ups (full model),2,2045,planner,ccgt,11.361809999999998
++ strategic mark-ups (full model),2,2045,planner,ocgt,11.84815206220761
++ strategic mark-ups (full model),2,2045,planner,wind_onshore,58.9627284
++ strategic mark-ups (full model),2,2045,planner,wind_offshore,30.4895776
++ strategic mark-ups (full model),2,2045,planner,solar,96.46913746711506
++ strategic mark-ups (full model),2,2045,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2045,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),2,2045,planner,other,0.5662705667276051
++ strategic mark-ups (full model),2,2045,planner,nuclear,11.850000000000003
++ strategic mark-ups (full model),2,2045,planner,gas_ccs,10.020802846257904
++ strategic mark-ups (full model),2,2045,planner,battery,6.802590067861178
++ strategic mark-ups (full model),2,2045,agents,ccgt,11.361809999999998
++ strategic mark-ups (full model),2,2045,agents,ocgt,0.7778584
++ strategic mark-ups (full model),2,2045,agents,wind_onshore,44.992528400000005
++ strategic mark-ups (full model),2,2045,agents,wind_offshore,97.4895776
++ strategic mark-ups (full model),2,2045,agents,solar,88.99334060000002
++ strategic mark-ups (full model),2,2045,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2045,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),2,2045,agents,other,0.5662705667276051
++ strategic mark-ups (full model),2,2045,agents,nuclear,11.850000000000003
++ strategic mark-ups (full model),2,2045,agents,gas_ccs,12.000000000000002
++ strategic mark-ups (full model),2,2045,agents,h2_turbine,13.20000000000001
++ strategic mark-ups (full model),2,2045,agents,battery,21.0
++ strategic mark-ups (full model),2,2050,planner,ccgt,6.842699999999999
++ strategic mark-ups (full model),2,2050,planner,ocgt,11.854971777044545
++ strategic mark-ups (full model),2,2050,planner,wind_onshore,67.3615744
++ strategic mark-ups (full model),2,2050,planner,wind_offshore,25.766836800000007
++ strategic mark-ups (full model),2,2050,planner,solar,95.52713626711507
++ strategic mark-ups (full model),2,2050,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2050,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),2,2050,planner,other,0.45621572212065814
++ strategic mark-ups (full model),2,2050,planner,nuclear,14.200000000000006
++ strategic mark-ups (full model),2,2050,planner,gas_ccs,17.520802846257904
++ strategic mark-ups (full model),2,2050,planner,battery,5.686385298292096
++ strategic mark-ups (full model),2,2050,agents,ccgt,6.842699999999999
++ strategic mark-ups (full model),2,2050,agents,ocgt,0.6342762000000001
++ strategic mark-ups (full model),2,2050,agents,wind_onshore,46.89137439999999
++ strategic mark-ups (full model),2,2050,agents,wind_offshore,102.76683680000001
++ strategic mark-ups (full model),2,2050,agents,solar,95.55133940000002
++ strategic mark-ups (full model),2,2050,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),2,2050,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),2,2050,agents,other,0.45621572212065814
++ strategic mark-ups (full model),2,2050,agents,nuclear,14.200000000000006
++ strategic mark-ups (full model),2,2050,agents,gas_ccs,16.000000000000004
++ strategic mark-ups (full model),2,2050,agents,h2_turbine,20.700000000000028
++ strategic mark-ups (full model),2,2050,agents,battery,21.0
++ strategic mark-ups (full model),3,2025,planner,ccgt,30.000000000000004
++ strategic mark-ups (full model),3,2025,planner,ocgt,3.7000036999999995
++ strategic mark-ups (full model),3,2025,planner,biomass,3.0
++ strategic mark-ups (full model),3,2025,planner,wind_onshore,14.800029600000013
++ strategic mark-ups (full model),3,2025,planner,wind_offshore,16.399950800000003
++ strategic mark-ups (full model),3,2025,planner,solar,20.300040600000003
++ strategic mark-ups (full model),3,2025,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2025,planner,battery,6.400012800000002
++ strategic mark-ups (full model),3,2025,planner,pumped_hydro,2.9
++ strategic mark-ups (full model),3,2025,planner,other,0.7
++ strategic mark-ups (full model),3,2025,planner,nuclear,5.9
++ strategic mark-ups (full model),3,2025,agents,ccgt,30.000000000000004
++ strategic mark-ups (full model),3,2025,agents,ocgt,3.7000036999999995
++ strategic mark-ups (full model),3,2025,agents,biomass,3.0
++ strategic mark-ups (full model),3,2025,agents,wind_onshore,14.800029600000013
++ strategic mark-ups (full model),3,2025,agents,wind_offshore,16.399950800000003
++ strategic mark-ups (full model),3,2025,agents,solar,20.300040600000003
++ strategic mark-ups (full model),3,2025,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2025,agents,battery,6.400012800000002
++ strategic mark-ups (full model),3,2025,agents,pumped_hydro,2.9
++ strategic mark-ups (full model),3,2025,agents,other,0.7
++ strategic mark-ups (full model),3,2025,agents,nuclear,5.9
++ strategic mark-ups (full model),3,2030,planner,ccgt,28.809960000000007
++ strategic mark-ups (full model),3,2030,planner,ocgt,2.8221861
++ strategic mark-ups (full model),3,2030,planner,biomass,3.0
++ strategic mark-ups (full model),3,2030,planner,wind_onshore,25.77942960000002
++ strategic mark-ups (full model),3,2030,planner,wind_offshore,27.261550800000002
++ strategic mark-ups (full model),3,2030,planner,solar,50.30004060000002
++ strategic mark-ups (full model),3,2030,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2030,planner,battery,6.400012800000002
++ strategic mark-ups (full model),3,2030,planner,pumped_hydro,4.1439
++ strategic mark-ups (full model),3,2030,planner,other,0.7
++ strategic mark-ups (full model),3,2030,planner,nuclear,2.83
++ strategic mark-ups (full model),3,2030,agents,ccgt,28.809960000000007
++ strategic mark-ups (full model),3,2030,agents,ocgt,2.8221861
++ strategic mark-ups (full model),3,2030,agents,biomass,3.0
++ strategic mark-ups (full model),3,2030,agents,wind_onshore,25.80922960000002
++ strategic mark-ups (full model),3,2030,agents,wind_offshore,33.2615508
++ strategic mark-ups (full model),3,2030,agents,solar,46.493340600000025
++ strategic mark-ups (full model),3,2030,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2030,agents,battery,6.400012800000002
++ strategic mark-ups (full model),3,2030,agents,pumped_hydro,4.1439
++ strategic mark-ups (full model),3,2030,agents,other,0.7
++ strategic mark-ups (full model),3,2030,agents,nuclear,2.83
++ strategic mark-ups (full model),3,2035,planner,ccgt,27.221550000000004
++ strategic mark-ups (full model),3,2035,planner,ocgt,2.8187007
++ strategic mark-ups (full model),3,2035,planner,biomass,3.0
++ strategic mark-ups (full model),3,2035,planner,wind_onshore,38.27942960000002
++ strategic mark-ups (full model),3,2035,planner,wind_offshore,35.50655080000001
++ strategic mark-ups (full model),3,2035,planner,solar,80.30004060000002
++ strategic mark-ups (full model),3,2035,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2035,planner,battery,5.465254400000003
++ strategic mark-ups (full model),3,2035,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),3,2035,planner,other,0.6520109689213894
++ strategic mark-ups (full model),3,2035,planner,nuclear,5.04
++ strategic mark-ups (full model),3,2035,agents,ccgt,24.98367
++ strategic mark-ups (full model),3,2035,agents,ocgt,2.8187007
++ strategic mark-ups (full model),3,2035,agents,biomass,3.0
++ strategic mark-ups (full model),3,2035,agents,wind_onshore,37.30922960000002
++ strategic mark-ups (full model),3,2035,agents,wind_offshore,65.50655080000001
++ strategic mark-ups (full model),3,2035,agents,solar,60.493340600000025
++ strategic mark-ups (full model),3,2035,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2035,agents,battery,5.465254400000003
++ strategic mark-ups (full model),3,2035,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),3,2035,agents,other,0.6520109689213894
++ strategic mark-ups (full model),3,2035,agents,nuclear,5.04
++ strategic mark-ups (full model),3,2035,agents,gas_ccs,4.0
++ strategic mark-ups (full model),3,2035,agents,h2_turbine,2.4
++ strategic mark-ups (full model),3,2040,planner,ccgt,15.890427280758953
++ strategic mark-ups (full model),3,2040,planner,ocgt,11.447924355490287
++ strategic mark-ups (full model),3,2040,planner,biomass,0.42000000000000004
++ strategic mark-ups (full model),3,2040,planner,wind_onshore,50.77942960000002
++ strategic mark-ups (full model),3,2040,planner,wind_offshore,33.695925200000005
++ strategic mark-ups (full model),3,2040,planner,solar,104.99218973135864
++ strategic mark-ups (full model),3,2040,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2040,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),3,2040,planner,other,0.609780621572212
++ strategic mark-ups (full model),3,2040,planner,nuclear,9.97
++ strategic mark-ups (full model),3,2040,planner,gas_ccs,0.8462017181935418
++ strategic mark-ups (full model),3,2040,planner,battery,5.846056624288352
++ strategic mark-ups (full model),3,2040,agents,ccgt,15.68526
++ strategic mark-ups (full model),3,2040,agents,ocgt,1.6142693
++ strategic mark-ups (full model),3,2040,agents,biomass,0.42000000000000004
++ strategic mark-ups (full model),3,2040,agents,wind_onshore,41.30922960000002
++ strategic mark-ups (full model),3,2040,agents,wind_offshore,90.6959252
++ strategic mark-ups (full model),3,2040,agents,solar,73.49334060000002
++ strategic mark-ups (full model),3,2040,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2040,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),3,2040,agents,other,0.609780621572212
++ strategic mark-ups (full model),3,2040,agents,nuclear,9.97
++ strategic mark-ups (full model),3,2040,agents,gas_ccs,7.999999999999999
++ strategic mark-ups (full model),3,2040,agents,h2_turbine,5.699999999999998
++ strategic mark-ups (full model),3,2040,agents,battery,14.5
++ strategic mark-ups (full model),3,2045,planner,ccgt,11.566977280758952
++ strategic mark-ups (full model),3,2045,planner,ocgt,14.581006771781633
++ strategic mark-ups (full model),3,2045,planner,wind_onshore,58.9627284
++ strategic mark-ups (full model),3,2045,planner,wind_offshore,30.4895776
++ strategic mark-ups (full model),3,2045,planner,solar,106.2677470798526
++ strategic mark-ups (full model),3,2045,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2045,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),3,2045,planner,other,0.5457952468007312
++ strategic mark-ups (full model),3,2045,planner,nuclear,11.850000000000003
++ strategic mark-ups (full model),3,2045,planner,gas_ccs,7.367529151811223
++ strategic mark-ups (full model),3,2045,planner,battery,5.846056624288352
++ strategic mark-ups (full model),3,2045,agents,ccgt,11.361809999999998
++ strategic mark-ups (full model),3,2045,agents,ocgt,0.7778584
++ strategic mark-ups (full model),3,2045,agents,wind_onshore,44.992528400000005
++ strategic mark-ups (full model),3,2045,agents,wind_offshore,97.4895776
++ strategic mark-ups (full model),3,2045,agents,solar,88.99334060000002
++ strategic mark-ups (full model),3,2045,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2045,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),3,2045,agents,other,0.5457952468007312
++ strategic mark-ups (full model),3,2045,agents,nuclear,11.850000000000003
++ strategic mark-ups (full model),3,2045,agents,gas_ccs,12.000000000000002
++ strategic mark-ups (full model),3,2045,agents,h2_turbine,13.20000000000001
++ strategic mark-ups (full model),3,2045,agents,battery,22.0
++ strategic mark-ups (full model),3,2050,planner,ccgt,7.047867280758951
++ strategic mark-ups (full model),3,2050,planner,ocgt,14.48913521602109
++ strategic mark-ups (full model),3,2050,planner,wind_onshore,67.3615744
++ strategic mark-ups (full model),3,2050,planner,wind_offshore,26.5010753272135
++ strategic mark-ups (full model),3,2050,planner,solar,125.7758524736545
++ strategic mark-ups (full model),3,2050,planner,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2050,planner,pumped_hydro,7.0399
++ strategic mark-ups (full model),3,2050,planner,other,0.5361974405850092
++ strategic mark-ups (full model),3,2050,planner,nuclear,14.200000000000006
++ strategic mark-ups (full model),3,2050,planner,gas_ccs,11.490755066718545
++ strategic mark-ups (full model),3,2050,planner,battery,7.9539013091983275
++ strategic mark-ups (full model),3,2050,agents,ccgt,6.842699999999999
++ strategic mark-ups (full model),3,2050,agents,ocgt,0.6342762000000001
++ strategic mark-ups (full model),3,2050,agents,wind_onshore,46.89137439999999
++ strategic mark-ups (full model),3,2050,agents,wind_offshore,102.76683680000001
++ strategic mark-ups (full model),3,2050,agents,solar,96.05133940000002
++ strategic mark-ups (full model),3,2050,agents,hydro,1.4999969999999998
++ strategic mark-ups (full model),3,2050,agents,pumped_hydro,7.0399
++ strategic mark-ups (full model),3,2050,agents,other,0.5361974405850092
++ strategic mark-ups (full model),3,2050,agents,nuclear,14.200000000000006
++ strategic mark-ups (full model),3,2050,agents,gas_ccs,16.000000000000004
++ strategic mark-ups (full model),3,2050,agents,h2_turbine,20.700000000000028
++ strategic mark-ups (full model),3,2050,agents,battery,22.0
+self-dispatch off: central clearing,1,2025,planner,ccgt,30.000000000000004
+self-dispatch off: central clearing,1,2025,planner,ocgt,3.7000036999999995
+self-dispatch off: central clearing,1,2025,planner,biomass,3.0
+self-dispatch off: central clearing,1,2025,planner,wind_onshore,14.800029600000013
+self-dispatch off: central clearing,1,2025,planner,wind_offshore,16.399950800000003
+self-dispatch off: central clearing,1,2025,planner,solar,20.300040600000003
+self-dispatch off: central clearing,1,2025,planner,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2025,planner,battery,6.400012800000002
+self-dispatch off: central clearing,1,2025,planner,pumped_hydro,2.9
+self-dispatch off: central clearing,1,2025,planner,other,0.7
+self-dispatch off: central clearing,1,2025,planner,nuclear,5.9
+self-dispatch off: central clearing,1,2025,agents,ccgt,30.000000000000004
+self-dispatch off: central clearing,1,2025,agents,ocgt,3.7000036999999995
+self-dispatch off: central clearing,1,2025,agents,biomass,3.0
+self-dispatch off: central clearing,1,2025,agents,wind_onshore,14.800029600000013
+self-dispatch off: central clearing,1,2025,agents,wind_offshore,16.399950800000003
+self-dispatch off: central clearing,1,2025,agents,solar,20.300040600000003
+self-dispatch off: central clearing,1,2025,agents,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2025,agents,battery,6.400012800000002
+self-dispatch off: central clearing,1,2025,agents,pumped_hydro,2.9
+self-dispatch off: central clearing,1,2025,agents,other,0.7
+self-dispatch off: central clearing,1,2025,agents,nuclear,5.9
+self-dispatch off: central clearing,1,2030,planner,ccgt,28.809960000000007
+self-dispatch off: central clearing,1,2030,planner,ocgt,2.8221861
+self-dispatch off: central clearing,1,2030,planner,biomass,3.0
+self-dispatch off: central clearing,1,2030,planner,wind_onshore,25.77942960000002
+self-dispatch off: central clearing,1,2030,planner,wind_offshore,27.261550800000002
+self-dispatch off: central clearing,1,2030,planner,solar,50.30004060000002
+self-dispatch off: central clearing,1,2030,planner,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2030,planner,battery,6.400012800000002
+self-dispatch off: central clearing,1,2030,planner,pumped_hydro,4.1439
+self-dispatch off: central clearing,1,2030,planner,other,0.5950639853747715
+self-dispatch off: central clearing,1,2030,planner,nuclear,2.83
+self-dispatch off: central clearing,1,2030,agents,ccgt,28.809960000000007
+self-dispatch off: central clearing,1,2030,agents,ocgt,2.8221861
+self-dispatch off: central clearing,1,2030,agents,biomass,3.0
+self-dispatch off: central clearing,1,2030,agents,wind_onshore,25.80922960000002
+self-dispatch off: central clearing,1,2030,agents,wind_offshore,33.2615508
+self-dispatch off: central clearing,1,2030,agents,solar,46.493340600000025
+self-dispatch off: central clearing,1,2030,agents,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2030,agents,battery,6.400012800000002
+self-dispatch off: central clearing,1,2030,agents,pumped_hydro,4.1439
+self-dispatch off: central clearing,1,2030,agents,other,0.5950639853747715
+self-dispatch off: central clearing,1,2030,agents,nuclear,2.83
+self-dispatch off: central clearing,1,2035,planner,ccgt,27.221550000000004
+self-dispatch off: central clearing,1,2035,planner,ocgt,2.8187007
+self-dispatch off: central clearing,1,2035,planner,biomass,3.0
+self-dispatch off: central clearing,1,2035,planner,wind_onshore,38.27942960000002
+self-dispatch off: central clearing,1,2035,planner,wind_offshore,35.50655080000001
+self-dispatch off: central clearing,1,2035,planner,solar,80.30004060000002
+self-dispatch off: central clearing,1,2035,planner,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2035,planner,battery,5.465254400000003
+self-dispatch off: central clearing,1,2035,planner,pumped_hydro,7.0399
+self-dispatch off: central clearing,1,2035,planner,other,0.5643510054844607
+self-dispatch off: central clearing,1,2035,planner,nuclear,5.04
+self-dispatch off: central clearing,1,2035,agents,ccgt,27.221550000000004
+self-dispatch off: central clearing,1,2035,agents,ocgt,2.8187007
+self-dispatch off: central clearing,1,2035,agents,biomass,3.0
+self-dispatch off: central clearing,1,2035,agents,wind_onshore,37.30922960000002
+self-dispatch off: central clearing,1,2035,agents,wind_offshore,65.50655080000001
+self-dispatch off: central clearing,1,2035,agents,solar,60.493340600000025
+self-dispatch off: central clearing,1,2035,agents,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2035,agents,battery,5.465254400000003
+self-dispatch off: central clearing,1,2035,agents,pumped_hydro,7.0399
+self-dispatch off: central clearing,1,2035,agents,other,0.5643510054844607
+self-dispatch off: central clearing,1,2035,agents,nuclear,5.04
+self-dispatch off: central clearing,1,2035,agents,gas_ccs,4.0
+self-dispatch off: central clearing,1,2035,agents,h2_turbine,2.4
+self-dispatch off: central clearing,1,2040,planner,ccgt,15.68526
+self-dispatch off: central clearing,1,2040,planner,ocgt,5.13989024055643
+self-dispatch off: central clearing,1,2040,planner,biomass,0.42000000000000004
+self-dispatch off: central clearing,1,2040,planner,wind_onshore,50.77942960000002
+self-dispatch off: central clearing,1,2040,planner,wind_offshore,33.695925200000005
+self-dispatch off: central clearing,1,2040,planner,solar,100.88805288439191
+self-dispatch off: central clearing,1,2040,planner,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2040,planner,pumped_hydro,7.0399
+self-dispatch off: central clearing,1,2040,planner,other,0.44981718464351
+self-dispatch off: central clearing,1,2040,planner,nuclear,9.97
+self-dispatch off: central clearing,1,2040,planner,gas_ccs,7.5
+self-dispatch off: central clearing,1,2040,planner,battery,6.489553419809693
+self-dispatch off: central clearing,1,2040,agents,ccgt,15.68526
+self-dispatch off: central clearing,1,2040,agents,ocgt,1.6142693
+self-dispatch off: central clearing,1,2040,agents,biomass,0.42000000000000004
+self-dispatch off: central clearing,1,2040,agents,wind_onshore,41.30922960000002
+self-dispatch off: central clearing,1,2040,agents,wind_offshore,90.6959252
+self-dispatch off: central clearing,1,2040,agents,solar,73.49334060000002
+self-dispatch off: central clearing,1,2040,agents,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2040,agents,pumped_hydro,7.0399
+self-dispatch off: central clearing,1,2040,agents,other,0.44981718464351
+self-dispatch off: central clearing,1,2040,agents,nuclear,9.97
+self-dispatch off: central clearing,1,2040,agents,gas_ccs,7.999999999999999
+self-dispatch off: central clearing,1,2040,agents,h2_turbine,5.699999999999998
+self-dispatch off: central clearing,1,2040,agents,battery,14.0
+self-dispatch off: central clearing,1,2045,planner,ccgt,11.361809999999998
+self-dispatch off: central clearing,1,2045,planner,ocgt,7.749444487409891
+self-dispatch off: central clearing,1,2045,planner,wind_onshore,58.9627284
+self-dispatch off: central clearing,1,2045,planner,wind_offshore,30.951215057653936
+self-dispatch off: central clearing,1,2045,planner,solar,119.78498151940708
+self-dispatch off: central clearing,1,2045,planner,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2045,planner,pumped_hydro,7.0399
+self-dispatch off: central clearing,1,2045,planner,other,0.44981718464351
+self-dispatch off: central clearing,1,2045,planner,nuclear,11.850000000000003
+self-dispatch off: central clearing,1,2045,planner,gas_ccs,15.0
+self-dispatch off: central clearing,1,2045,planner,battery,7.560409393915142
+self-dispatch off: central clearing,1,2045,agents,ccgt,11.361809999999998
+self-dispatch off: central clearing,1,2045,agents,ocgt,0.7778584
+self-dispatch off: central clearing,1,2045,agents,wind_onshore,44.992528400000005
+self-dispatch off: central clearing,1,2045,agents,wind_offshore,97.4895776
+self-dispatch off: central clearing,1,2045,agents,solar,88.99334060000002
+self-dispatch off: central clearing,1,2045,agents,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2045,agents,pumped_hydro,7.0399
+self-dispatch off: central clearing,1,2045,agents,other,0.44981718464351
+self-dispatch off: central clearing,1,2045,agents,nuclear,11.850000000000003
+self-dispatch off: central clearing,1,2045,agents,gas_ccs,12.000000000000002
+self-dispatch off: central clearing,1,2045,agents,h2_turbine,13.20000000000001
+self-dispatch off: central clearing,1,2045,agents,battery,22.0
+self-dispatch off: central clearing,1,2050,planner,ccgt,6.842699999999999
+self-dispatch off: central clearing,1,2050,planner,ocgt,11.716465005013864
+self-dispatch off: central clearing,1,2050,planner,wind_onshore,67.3615744
+self-dispatch off: central clearing,1,2050,planner,wind_offshore,28.31932390134698
+self-dispatch off: central clearing,1,2050,planner,solar,125.39636917321906
+self-dispatch off: central clearing,1,2050,planner,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2050,planner,pumped_hydro,7.0399
+self-dispatch off: central clearing,1,2050,planner,other,0.4178244972577696
+self-dispatch off: central clearing,1,2050,planner,nuclear,14.200000000000006
+self-dispatch off: central clearing,1,2050,planner,gas_ccs,15.378450398409463
+self-dispatch off: central clearing,1,2050,planner,battery,8.13284913093874
+self-dispatch off: central clearing,1,2050,agents,ccgt,6.842699999999999
+self-dispatch off: central clearing,1,2050,agents,ocgt,0.6342762000000001
+self-dispatch off: central clearing,1,2050,agents,wind_onshore,46.89137439999999
+self-dispatch off: central clearing,1,2050,agents,wind_offshore,102.76683680000001
+self-dispatch off: central clearing,1,2050,agents,solar,96.05133940000002
+self-dispatch off: central clearing,1,2050,agents,hydro,1.4999969999999998
+self-dispatch off: central clearing,1,2050,agents,pumped_hydro,7.0399
+self-dispatch off: central clearing,1,2050,agents,other,0.4178244972577696
+self-dispatch off: central clearing,1,2050,agents,nuclear,14.200000000000006
+self-dispatch off: central clearing,1,2050,agents,gas_ccs,16.000000000000004
+self-dispatch off: central clearing,1,2050,agents,h2_turbine,20.700000000000028
+self-dispatch off: central clearing,1,2050,agents,battery,22.0
+firm errors correlated 0.5,1,2025,planner,ccgt,30.000000000000004
+firm errors correlated 0.5,1,2025,planner,ocgt,3.7000036999999995
+firm errors correlated 0.5,1,2025,planner,biomass,3.0
+firm errors correlated 0.5,1,2025,planner,wind_onshore,14.800029600000013
+firm errors correlated 0.5,1,2025,planner,wind_offshore,16.399950800000003
+firm errors correlated 0.5,1,2025,planner,solar,20.300040600000003
+firm errors correlated 0.5,1,2025,planner,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2025,planner,battery,6.400012800000002
+firm errors correlated 0.5,1,2025,planner,pumped_hydro,2.9
+firm errors correlated 0.5,1,2025,planner,other,0.7
+firm errors correlated 0.5,1,2025,planner,nuclear,5.9
+firm errors correlated 0.5,1,2025,agents,ccgt,30.000000000000004
+firm errors correlated 0.5,1,2025,agents,ocgt,3.7000036999999995
+firm errors correlated 0.5,1,2025,agents,biomass,3.0
+firm errors correlated 0.5,1,2025,agents,wind_onshore,14.800029600000013
+firm errors correlated 0.5,1,2025,agents,wind_offshore,16.399950800000003
+firm errors correlated 0.5,1,2025,agents,solar,20.300040600000003
+firm errors correlated 0.5,1,2025,agents,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2025,agents,battery,6.400012800000002
+firm errors correlated 0.5,1,2025,agents,pumped_hydro,2.9
+firm errors correlated 0.5,1,2025,agents,other,0.7
+firm errors correlated 0.5,1,2025,agents,nuclear,5.9
+firm errors correlated 0.5,1,2030,planner,ccgt,28.809960000000007
+firm errors correlated 0.5,1,2030,planner,ocgt,2.8221861
+firm errors correlated 0.5,1,2030,planner,biomass,3.0
+firm errors correlated 0.5,1,2030,planner,wind_onshore,25.77942960000002
+firm errors correlated 0.5,1,2030,planner,wind_offshore,27.261550800000002
+firm errors correlated 0.5,1,2030,planner,solar,50.30004060000002
+firm errors correlated 0.5,1,2030,planner,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2030,planner,battery,6.400012800000002
+firm errors correlated 0.5,1,2030,planner,pumped_hydro,4.1439
+firm errors correlated 0.5,1,2030,planner,other,0.5950639853747715
+firm errors correlated 0.5,1,2030,planner,nuclear,2.83
+firm errors correlated 0.5,1,2030,agents,ccgt,28.809960000000007
+firm errors correlated 0.5,1,2030,agents,ocgt,2.8221861
+firm errors correlated 0.5,1,2030,agents,biomass,3.0
+firm errors correlated 0.5,1,2030,agents,wind_onshore,25.80922960000002
+firm errors correlated 0.5,1,2030,agents,wind_offshore,33.2615508
+firm errors correlated 0.5,1,2030,agents,solar,46.493340600000025
+firm errors correlated 0.5,1,2030,agents,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2030,agents,battery,6.400012800000002
+firm errors correlated 0.5,1,2030,agents,pumped_hydro,4.1439
+firm errors correlated 0.5,1,2030,agents,other,0.5950639853747715
+firm errors correlated 0.5,1,2030,agents,nuclear,2.83
+firm errors correlated 0.5,1,2035,planner,ccgt,27.221550000000004
+firm errors correlated 0.5,1,2035,planner,ocgt,2.8187007
+firm errors correlated 0.5,1,2035,planner,biomass,3.0
+firm errors correlated 0.5,1,2035,planner,wind_onshore,38.27942960000002
+firm errors correlated 0.5,1,2035,planner,wind_offshore,35.50655080000001
+firm errors correlated 0.5,1,2035,planner,solar,80.30004060000002
+firm errors correlated 0.5,1,2035,planner,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2035,planner,battery,5.465254400000003
+firm errors correlated 0.5,1,2035,planner,pumped_hydro,7.0399
+firm errors correlated 0.5,1,2035,planner,other,0.5643510054844607
+firm errors correlated 0.5,1,2035,planner,nuclear,5.04
+firm errors correlated 0.5,1,2035,agents,ccgt,26.08194
+firm errors correlated 0.5,1,2035,agents,ocgt,2.8187007
+firm errors correlated 0.5,1,2035,agents,biomass,3.0
+firm errors correlated 0.5,1,2035,agents,wind_onshore,37.30922960000002
+firm errors correlated 0.5,1,2035,agents,wind_offshore,65.50655080000001
+firm errors correlated 0.5,1,2035,agents,solar,60.493340600000025
+firm errors correlated 0.5,1,2035,agents,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2035,agents,battery,5.465254400000003
+firm errors correlated 0.5,1,2035,agents,pumped_hydro,7.0399
+firm errors correlated 0.5,1,2035,agents,other,0.5643510054844607
+firm errors correlated 0.5,1,2035,agents,nuclear,5.04
+firm errors correlated 0.5,1,2035,agents,gas_ccs,4.0
+firm errors correlated 0.5,1,2035,agents,h2_turbine,2.4
+firm errors correlated 0.5,1,2040,planner,ccgt,15.68526
+firm errors correlated 0.5,1,2040,planner,ocgt,5.070274315155399
+firm errors correlated 0.5,1,2040,planner,biomass,0.42000000000000004
+firm errors correlated 0.5,1,2040,planner,wind_onshore,50.77942960000002
+firm errors correlated 0.5,1,2040,planner,wind_offshore,33.695925200000005
+firm errors correlated 0.5,1,2040,planner,solar,100.73782286122439
+firm errors correlated 0.5,1,2040,planner,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2040,planner,pumped_hydro,7.0399
+firm errors correlated 0.5,1,2040,planner,other,0.44981718464351
+firm errors correlated 0.5,1,2040,planner,nuclear,9.97
+firm errors correlated 0.5,1,2040,planner,gas_ccs,7.5
+firm errors correlated 0.5,1,2040,planner,battery,6.4665306884248945
+firm errors correlated 0.5,1,2040,agents,ccgt,15.68526
+firm errors correlated 0.5,1,2040,agents,ocgt,1.6142693
+firm errors correlated 0.5,1,2040,agents,biomass,0.42000000000000004
+firm errors correlated 0.5,1,2040,agents,wind_onshore,41.30922960000002
+firm errors correlated 0.5,1,2040,agents,wind_offshore,90.6959252
+firm errors correlated 0.5,1,2040,agents,solar,73.49334060000002
+firm errors correlated 0.5,1,2040,agents,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2040,agents,pumped_hydro,7.0399
+firm errors correlated 0.5,1,2040,agents,other,0.44981718464351
+firm errors correlated 0.5,1,2040,agents,nuclear,9.97
+firm errors correlated 0.5,1,2040,agents,gas_ccs,7.999999999999999
+firm errors correlated 0.5,1,2040,agents,h2_turbine,5.699999999999998
+firm errors correlated 0.5,1,2040,agents,battery,13.5
+firm errors correlated 0.5,1,2045,planner,ccgt,11.361809999999998
+firm errors correlated 0.5,1,2045,planner,ocgt,7.679027385019161
+firm errors correlated 0.5,1,2045,planner,wind_onshore,58.9627284
+firm errors correlated 0.5,1,2045,planner,wind_offshore,30.85892894644239
+firm errors correlated 0.5,1,2045,planner,solar,119.92232823643752
+firm errors correlated 0.5,1,2045,planner,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2045,planner,pumped_hydro,7.0399
+firm errors correlated 0.5,1,2045,planner,other,0.44981718464351
+firm errors correlated 0.5,1,2045,planner,nuclear,11.850000000000003
+firm errors correlated 0.5,1,2045,planner,gas_ccs,15.0
+firm errors correlated 0.5,1,2045,planner,battery,7.553911335511677
+firm errors correlated 0.5,1,2045,agents,ccgt,11.361809999999998
+firm errors correlated 0.5,1,2045,agents,ocgt,0.7778584
+firm errors correlated 0.5,1,2045,agents,wind_onshore,44.992528400000005
+firm errors correlated 0.5,1,2045,agents,wind_offshore,97.4895776
+firm errors correlated 0.5,1,2045,agents,solar,88.99334060000002
+firm errors correlated 0.5,1,2045,agents,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2045,agents,pumped_hydro,7.0399
+firm errors correlated 0.5,1,2045,agents,other,0.44981718464351
+firm errors correlated 0.5,1,2045,agents,nuclear,11.850000000000003
+firm errors correlated 0.5,1,2045,agents,gas_ccs,12.000000000000002
+firm errors correlated 0.5,1,2045,agents,h2_turbine,13.20000000000001
+firm errors correlated 0.5,1,2045,agents,battery,22.5
+firm errors correlated 0.5,1,2050,planner,ccgt,6.842699999999999
+firm errors correlated 0.5,1,2050,planner,ocgt,11.705495704366458
+firm errors correlated 0.5,1,2050,planner,wind_onshore,67.3615744
+firm errors correlated 0.5,1,2050,planner,wind_offshore,28.324877445172447
+firm errors correlated 0.5,1,2050,planner,solar,125.38959855675871
+firm errors correlated 0.5,1,2050,planner,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2050,planner,pumped_hydro,7.0399
+firm errors correlated 0.5,1,2050,planner,other,0.4178244972577696
+firm errors correlated 0.5,1,2050,planner,nuclear,14.200000000000006
+firm errors correlated 0.5,1,2050,planner,gas_ccs,15.353404912215424
+firm errors correlated 0.5,1,2050,planner,battery,8.130709315936695
+firm errors correlated 0.5,1,2050,agents,ccgt,6.842699999999999
+firm errors correlated 0.5,1,2050,agents,ocgt,0.6342762000000001
+firm errors correlated 0.5,1,2050,agents,wind_onshore,46.89137439999999
+firm errors correlated 0.5,1,2050,agents,wind_offshore,102.76683680000001
+firm errors correlated 0.5,1,2050,agents,solar,95.55133940000002
+firm errors correlated 0.5,1,2050,agents,hydro,1.4999969999999998
+firm errors correlated 0.5,1,2050,agents,pumped_hydro,7.0399
+firm errors correlated 0.5,1,2050,agents,other,0.4178244972577696
+firm errors correlated 0.5,1,2050,agents,nuclear,14.200000000000006
+firm errors correlated 0.5,1,2050,agents,gas_ccs,16.000000000000004
+firm errors correlated 0.5,1,2050,agents,h2_turbine,20.700000000000028
+firm errors correlated 0.5,1,2050,agents,battery,22.5
