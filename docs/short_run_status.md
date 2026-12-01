@@ -3,27 +3,28 @@
 Where the day-ahead, intraday, imbalance, balancing, reserve, constraint, interconnector and forward markets
 stand against GB outturn, what is open, and the order of work.
 
-The status table below was reviewed on 30 Nov 2026. Update it as checks change. Sourced numbers are in
+The status table below was reviewed on 1 Dec 2026. Update it as checks change. Sourced numbers are in
 the [evidence register](evidence.md); the rules for setting and checking parameters are in
 [calibration](calibration.md). The scorecards are made by `scripts/short_run_scorecard.py` (back-cast years) and
 `scripts/future_scorecard.py` (future years).
 
 ## Status, 2025 back-cast (model / outturn)
 
-Integration code of 30 Nov 2026. The interconnector rows include the holder, ramp and neighbour-price work on its
-branches (not yet merged).
+Integration code of 1 Dec 2026 (constraints, neighbour prices and the dashboard merged; scorecard `m30`, seed 42,
+network stage every hour). The dashboard's "Short-run markets" tab shows the same numbers, market by market.
 
 | Market | Price | Volume | Cost | Status |
 |---|---|---|---|---|
-| Day-ahead | mean 77.6 / 80.7 (IMRP); p50 79.9 / 81.3; p95 128 / 123 | gas 77.9 / 77.3 TWh | – | Good; low tail too high (p05 23 / 13) |
-| Intraday | mean 81.2 / 79.9 (MID); p95 122 / 123 | 7 / 44 TWh traded (not like-for-like: MID is all near-delivery trading) | – | Price good; negative hours 194 / 244 with holders |
-| Imbalance | mean 79.8 / 80.6; minus intraday, short +10 / +17 and long −11 / −13 | NIV sd 0.61 / 0.60 GW; long 54 % / 54 % | net energy balancing ≈ 0 / ≈ 0 | Good; the short-side spread and the tails (p05 33 / −3) are open |
+| Day-ahead | mean 77.4 / 80.7 (IMRP); p50 79.6 / 81.3; p95 128 / 123 | gas 77.6 / 77.3 TWh | – | Good; low tail too high (p05 23 / 13) |
+| Intraday | mean 78.8 / 79.9 (MID); p95 125 / 123 | 4.6 / 44 TWh traded (not like-for-like: MID is all near-delivery trading) | – | Price good; negative hours 188 / 244 |
+| Imbalance | mean 79.6 / 80.6; minus intraday, short +12.5 / +17 and long −9.5 / −13 | NIV sd 0.61 / 0.60 GW; long 54 % / 54 % | net energy balancing ≈ 0 / ≈ 0 | Good; the short-side spread and the tails (p05 33 / −3) are open |
 | Reserve and response | – | – | 0.11 / 0.17 GBP bn | Under by a third |
-| Thermal constraints | gas offers ≈ 1.27 × cost behind boundaries (equilibrium) | turn-down 10.2 / ≈ 14 TWh; turn-up: see below | 1.32 / 1.83 GBP bn | Largest cost gap; next |
+| Thermal constraints | gas offers ≈ 1.27 × cost behind boundaries (equilibrium) | turn-down 9.4 / 14.0 TWh; turn-up 4.9 / 6.3; by technology below | 1.29 / 1.83 GBP bn | Largest cost gap |
+| NESO's interconnector trades | – | bought 4.5 / 0.40 TWh, sold 0.00 / 0.86 (Elexon DISBSAD, system-flagged) | – | Far too many buys, no sells: open |
 | Voltage, inertia, largest loss | – | NESO 2025: voltage 3.2, inertia 1.7 TWh, mostly turn-up | ≈ 0.01 / 0.24 GBP bn | Mostly not modelled |
-| Interconnectors | neighbours' prices respond to the flow (branch) | gross imports 42.2 / 43.8, exports 15.5 / 14.7 TWh; net after balancing 29.8 / 29.1 | – | Good; Irish links at full export in 39 % / 17 % of hours |
+| Interconnectors | neighbours' prices respond to the flow | gross imports 39.1 / 44.0, exports 17.1 / 14.8 TWh; net after balancing 31.5 / 29.1 | – | Fair; net imports after NESO's trades too high |
 | Forwards and PPAs | forward premium ex post 21–30 % / ≈ 8 % (BMRP) | new-build fixed-price PPAs: none | – | Weak; not yet reviewed in this pass |
-| Total balancing (BSUoS basis) | – | – | 1.43 / 2.29 GBP bn | Constraints, the other system services, reserve |
+| Total balancing (BSUoS basis) | – | – | 1.40 / 2.29 GBP bn | Constraints, the other system services, reserve |
 
 **Subsidised biomass in the operation gap**
 - The agents run 14.3 TWh of biomass in 2025 (seed 1) under the Renewables Obligation, at its sourced fuel cost of about
@@ -40,9 +41,32 @@ branches (not yet merged).
 - Pumped storage: 0.7 / 1.3 TWh. 1.36 GW is held for ancillary services, and storage has no role in the redispatch.
 - Gas after redispatch: 84.7 / 77.3 TWh. Curtailed wind is replaced by gas only.
 
+**Constraint volumes by technology, model / Elexon system-flagged acceptances (TWh, 2025)**
+
+Elexon BOAV joined to BOALF (data/outturn/bm_volumes_by_type_<year>.csv). System-flagged actions are mostly
+constraints, with some reserve.
+
+| | Turn-up | Turn-down |
+|---|---|---|
+| CCGT | 4.49 / 4.72 | 1.02 / 1.22 |
+| Wind | 0.03 / 0.01 | 7.67 / 9.86 |
+| Pumped storage | 0.00 / 0.02 | 0.72 / 1.06 |
+| Batteries | 0.00 / 0.01 | 0.21 / 0.33 |
+| Biomass | 0.35 / 0.09 | 0.03 / 0.02 |
+| Hydro | 0.00 / 0.01 | 0.79 / 0.52 |
+| OCGT (model only) | 0.88 / ≈ 0 | – |
+
+- Storage takes only charge-side constraint actions in the redispatch (`constraint_storage` "charge", the default):
+  NESO skips most storage offers (LCP Phase 2 for NESO: 81 % of battery offers skipped after system actions). This
+  is a modelling choice from that evidence, flagged for review.
+- Biomass is now committed like gas: an off unit cannot be turned up within the hour (Elexon notice to deviate from
+  zero: Drax 85–180 min).
+- Open: wind turn-down is short by a fifth; OCGT is turned up where real NESO uses almost none; NESO's interconnector
+  buys are ten times too many (the table above).
+
 **Other years**
-- 2024 is close on cost: thermal constraints 1.33 / 1.48.
-- 2023 is weak: constraint cost 0.49 / 0.98, and the imbalance short spread +9 / +25.
+- 2024 is close on cost: thermal constraints 1.41 / 1.48; wind turn-down 8.2 / 8.1 TWh; CCGT turn-up 5.0 / 4.0.
+- 2023 is weak: constraint cost 0.48 / 0.98; turn-up 1.1 / 6.0 TWh; the imbalance short spread +10 / +25.
 
 **Future years**
 - The last 2050 scorecard predates the new defaults and the TYNDP neighbour prices.
