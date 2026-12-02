@@ -3,7 +3,7 @@ title: pypsa-gb-abm
 ---
 # Agent-based modelling of the GB (multi-)energy market
 
-**What:** a Mesa + PyPSA agent-based model of the GB electricity market (operation + investment + policy),
+**What:** a Python + PyPSA agent-based model of the GB electricity market (operation + investment + policy),
 linked to [PyPSA-GB](https://github.com/andrewlyden/PyPSA-GB), with heat, gas, EV and hydrogen coupling.
 **Status:** prototype — 2025 operation calibrated against GB outturn ([assumptions](assumptions.md#2025-calibration-vs-outturn)); 2026-2050 pathway illustrative.
 

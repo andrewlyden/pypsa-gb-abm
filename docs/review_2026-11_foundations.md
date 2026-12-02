@@ -42,7 +42,7 @@ finding stands now. Numbers quoted in the review (the 9.9 % gap, 88 GW of offsho
 | F20 no test of investment | Partly: operating back-cast 2021–2025, auction check, pathway comparison; the 2015 hindcast is not run |
 | F21 uncertainty | Partly: parameter register; no sensitivity analysis |
 | F22–F25 learning and LLM agents | Open (notes on README items 24, 25) |
-| F26 Mesa | Done: firm panel through a Mesa DataCollector; Mesa is a hard dependency |
+| F26 Mesa | Done: dropped (Dec 2026; first used for the firm panel in Nov 2026) |
 | F27 inputs as data | Partly: scenarios in TOML with validation; costs, fleet, profiles, drivers and history in `data/`; policy constants still in code |
 | F28 licence | Done for the default inputs (NESO and Elexon open data); see the [data register](data.md) for what is left |
 | F29 releases, citation | Partly: CITATION.cff, CHANGELOG, CONTRIBUTING; no release or DOI |

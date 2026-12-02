@@ -1,6 +1,6 @@
 # pypsa-gb-abm — agent-based GB electricity market model linked to PyPSA-GB
 
-A Python (Mesa + PyPSA) agent-based model of the **GB electricity market**: hourly operation (offers,
+A Python (PyPSA) agent-based model of the **GB electricity market**: hourly operation (offers,
 dispatch, prices) and annual investment (CfD rounds, Capacity Market auctions, merchant projects) by
 twelve firms with the plants their companies own, a government and a system operator, compared with a
 least-cost plan for the same system. It is linked to [PyPSA-GB](https://github.com/andrewlyden/PyPSA-GB)
@@ -28,7 +28,7 @@ for the zonal network and for market rules and data, and has **multi-energy coup
 
 ## Quick start
 ```bash
-pip install -e .            # Python >= 3.11; numpy pandas scipy matplotlib mesa pypsa highspy
+pip install -e .            # Python >= 3.11; numpy pandas scipy matplotlib pypsa highspy
 pytest -q                   # 125 tests, about 14 minutes (they include planner solves)
 python scripts/run_scenarios.py baseline --end 2030      # ~1 min
 python scripts/run_scenarios.py                          # all 6 scenarios 2025-2050 (~3 min each)
@@ -67,7 +67,7 @@ legacy = get_scenario("legacy_rules")       # the model as it was before Novembe
 ## Layout
 ```
 ukabm/config.py        technologies, costs, hurdle rates, policy parameters, defaults (docs/parameters.md)
-ukabm/agents.py        firms (Mesa agents) and their plants
+ukabm/agents.py        firms, traders and suppliers (agents) and their plants
 ukabm/decisions.py     decision interface: DecisionMaker; ExpectationBids (default), RuleBased; registry
 ukabm/observations.py  what a firm may know (Observation), action spaces, rewards (Outcome)
 ukabm/institutions.py  government (CfD round settings; targets | fixed | least_cost | bills | political), system operator
@@ -234,7 +234,7 @@ The central gas path includes the 2026 spike (£55/MWh_th in 2026, £63 in 2027,
 | Operating back-cast 2021–2025 (`scripts/run_backcast.py`) | ✅ calibrated on 2025 only: wind and solar within 3 %, gas within 10 %, mean price within 3 % (2023–25) and 12 % low (2021–22). [results/backcast.md](results/backcast.md) |
 | Hourly profiles (`scripts/build_profiles.py`) | ✅ demand, onshore and offshore wind (available output) and solar for 2021–2025 from NESO and Elexon open data, checked against DESNZ load factors. ⚠️ forward runs use one weather year (2024); regional wind profiles built but not used |
 | Starting fleet, owners, contracted pipeline (`scripts/build_fleet.py`) | ✅ DUKES 2026 station list and capacities, CfD register, RO rules; 32 GW of contracted wind and solar. ⚠️ contracts matched to plant by round and year, not by project; no attrition; Capacity Market agreements of unbuilt batteries not included |
-| Firms | ✅ twelve firms with real portfolios (`data/fleet/firms.csv`); firm panel (`firm_panel()`, Mesa DataCollector). ⚠️ traits by five types are assumptions |
+| Firms | ✅ twelve firms with real portfolios (`data/fleet/firms.csv`); firm panel (`firm_panel()`). ⚠️ traits by five types are assumptions |
 | Costs and required returns | ✅ DESNZ Electricity Generation Costs 2025 by commissioning year; CEPA 2025 hurdle rates by technology, merchant uplift. ⚠️ battery, nuclear, biomass costs indicative |
 | Storage arbitrage (battery, pumped hydro), smart EV valley-filling, electrolysers | ✅ works (heuristic, perfect intra-day foresight; storage fleet dispatched in price-aware tranches) |
 | Decision interface (`ukabm.decisions`, `ukabm.observations`) | ✅ every firm decision behind one `DecisionMaker` with a declared information set; `expectations` by default, `rules` for the earlier model; ready for learning and LLM decision makers |
@@ -427,8 +427,8 @@ their priority)*
     either learn mark-ups in a fast stage game with the fleet frozen or present the table as an adaptive
     heuristic with parameter sweeps; "collusion" needs Nash and monopoly benchmarks, forced-deviation
     tests and an exploration sweep before the word is used. To be decided before this item starts.
-    Record each firm's states, actions and rewards per year with a Mesa `DataCollector` (agent
-    reporters), the panel that items 24 and 25 are compared on.
+    Record each firm's states, actions and rewards per year as columns of the firm panel
+    (`firm_panel()`), the panel that items 24 and 25 are compared on.
 25. **LLM agents on open-weight models, compared with rules and Q-learning** (needs item 34). LLM implementations of the
     government's round settings and firms' investment and bid decisions behind the item 1 interface.
     * *Models:* open-weight, Apache-2.0 by default (e.g. Qwen3, gpt-oss, Mistral Small), with the model
@@ -440,10 +440,11 @@ their priority)*
       run).
     * *Reproducibility:* temperature 0 and a seed; every response cached by (model, prompt) hash in
       `results/llm_cache/`, so a cached run repeats exactly and the cache can be published.
-    * *Framework:* evaluate Mesa-LLM (the Mesa extension for LLM-reasoning agents; LiteLLM, so Ollama
-      and hosted models; early, API may change) as the engine behind an LLM `DecisionMaker`, with the
-      item 34 `Observation`, action spaces and `validate` as the boundary, so the model never depends on
-      its API.
+    * *Framework:* none. An LLM `DecisionMaker` with its own small client (LiteLLM or the OpenAI client,
+      so Ollama, vLLM and hosted models), with the item 34 `Observation`, action spaces and `validate`
+      as the boundary. Mesa-LLM (item 53) was considered: its multi-step reasoning loops and tool calls
+      would let the LLM act around that boundary and make several calls per decision; memory of past
+      rounds goes into the `Observation` instead.
     * *Tests:* a fake client with canned responses, so CI needs no model. Development runs use a 4-bit
       7–8B model under Ollama (~1–3 h per run on a CPU laptop).
     * *Experiments:* rules vs Q-learning vs LLM on the scenarios of items 21–22, and a model-size ladder
@@ -546,8 +547,12 @@ last only to keep the numbering stable.*
     independent replication of a headline number (e.g. dispatch in ASSUME or PyPSA-GB).
 52. **Real firm portfolios (F14).** ✅ *Done, Nov 2026:* twelve firms with the plants their companies own (`data/fleet/`); traits by type. Map the initial fleet to its actual owners (DUKES, REPD, TEC
     register) and firm types, so that portfolio effects and market power can be studied.
-53. **Mesa: use it or drop it (F26).** ✅ *Done, Nov 2026:* used; the firm panel is a Mesa DataCollector. Either agents, data collection and batch runs through Mesa, or
-    remove the dependency and say what the model is built on.
+53. **Mesa: use it or drop it (F26).** ✅ *Done, Dec 2026:* dropped. Mesa supplied only the agent and
+    model base classes and the firm panel's `DataCollector` (used Nov 2026); the model orders its own
+    phases, `ukabm.ensemble` and `ukabm.gap` run seeds and scenarios in parallel, and the panel is a
+    list of rows. Agents derive from `ukabm.agents.Agent`; results are unchanged. Removing it ends the
+    workaround for Mesa 3.5's `Model.scenario`. Either agents, data collection and batch runs through
+    Mesa, or remove the dependency and say what the model is built on.
 54. **Equilibrium cross-check for the risk rung (F6).** A small stochastic equilibrium model with
     CVaR investors and complete or incomplete risk trading (e.g. by ADMM) on the model's technologies,
     as the exact answer that items 35 and 37 are compared with.
@@ -674,4 +679,4 @@ list and capacity, Electricity Generation Costs, CfD and Capacity Market paramet
 Scenarios 2025, the LCCC CfD register, Ofgem, Energy-Charts (neighbour prices), and extracts and market rules
 from PyPSA-GB (MIT). Every dataset, its licence and what is still to confirm: [docs/data.md](docs/data.md);
 what is taken from which model: [docs/research/what_we_take.md](docs/research/what_we_take.md).
-Framework: Mesa, PyPSA, HiGHS.
+Built on PyPSA and HiGHS (no ABM framework).

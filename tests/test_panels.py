@@ -1,4 +1,4 @@
-"""Firm panel (Mesa DataCollector) and the tidy auction frame."""
+"""Firm panel and the tidy auction frame."""
 import logging
 import warnings
 

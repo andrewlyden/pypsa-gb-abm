@@ -51,7 +51,7 @@ imperfect expectations and investment behaviour outside of ideal conditions" [EM
 4. **GB-specific policy instruments** (CfD allocation rounds with pots, T-4/T-1 Capacity Market with sloping
    demand curve, RO, UK ETS + Carbon Price Support) are only partially represented (ElecSim/EMLab for
    carbon & capacity mechanisms; AMIRIS for support schemes but German-centric).
-5. **Mesa is the natural Python substrate** to link to PyPSA (both Python), unlike Java-based AMIRIS/EMLab.
+5. **Mesa is the natural Python substrate** to link to PyPSA (both Python), unlike Java-based AMIRIS/EMLab. (The model used Mesa until Dec 2026, then dropped it: README item 53.)
 
 ## 4. How other models decide to invest
 

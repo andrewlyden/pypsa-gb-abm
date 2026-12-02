@@ -20,7 +20,7 @@ Last column = this repository (*ukabm v0.1*) as built for the workshop.
 | Transport / EV charging | ◐ | ○ | ◐ | ○ | ○ | ○ | ○ | ◐ FES demand | ◐ stock path, unmanaged vs smart valley-filling |
 | Consumer behaviour & retail bills | ○ | ○ | ○ | ○ | ○ | ○ | ● | ◐ consumer-bill layer | ◐ retail tariffs incl. levy pass-through, rebalancing |
 | Decarbonisation pathways (FES/CP30) | ◐ | ● | ◐ | ● | ● | ○ | ◐ | ● FES/CP30 | ◐ endogenous pathway; FES calibration TODO |
-| Open, Python, PyPSA-linkable | ◐ (Java, pyfame) | ○ (Java) | ● | ○ | ● | ◐ | ● | ● | ● (Mesa + PyPSA) |
+| Open, Python, PyPSA-linkable | ◐ (Java, pyfame) | ○ (Java) | ● | ○ | ● | ◐ | ● | ● | ● (Python + PyPSA) |
 
 Machine-readable version: [capability_matrix.csv](capability_matrix.csv).
 

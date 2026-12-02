@@ -105,7 +105,7 @@ design and its history.
    decisions, re-forecasting after each (agents see each other's commitments), the order of firms drawn
    again before each. Awards and projects are limited by each technology's build rate
    (`build_room`), the same limits as the planner's.
-8. Records: the annual row, the firm panel (`firm_panel()`, a Mesa DataCollector) and the auction table
+8. Records: the annual row, the firm panel (`firm_panel()`) and the auction table
    (`auctions()`).
 
 ## Agents
