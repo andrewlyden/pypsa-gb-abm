@@ -59,7 +59,7 @@ rate, split into an *investment gap* (what was built) and an *operation gap* (ho
 
 | Entity | Implemented as | Number (default) | State variables |
 |---|---|---|---|
-| **Firm** (generation company) | `ukabm.agents.GenCo`, a Mesa agent | 12 (`data/fleet/firms.csv`: RWE, SSE, EDF, Orsted, ScottishPower, Uniper, Drax, and the groups IndependentThermal, OtherUtilities, InfrastructureFunds, OilMajors, Independents); 5 stylised firms with scenario `firms = "stylised"` | name; type (utility, generator, major, fund, developer); cost of capital `wacc`; technology hurdle rates (CEPA rates shifted by `wacc` − 7.7 %); merchant uplift; expectation type (myopic, adaptive, carbon optimist); offer mark-up; risk aversion; annual capital budget; technologies it invests in; decision maker (`decisions.ExpectationBids` by default); this year's panel row |
+| **Firm** (generation company) | `ukabm.agents.GenCo` (an `Agent`) | 12 (`data/fleet/firms.csv`: RWE, SSE, EDF, Orsted, ScottishPower, Uniper, Drax, and the groups IndependentThermal, OtherUtilities, InfrastructureFunds, OilMajors, Independents); 5 stylised firms with scenario `firms = "stylised"` | name; type (utility, generator, major, fund, developer); cost of capital `wacc`; technology hurdle rates (CEPA rates shifted by `wacc` − 7.7 %); merchant uplift; expectation type (myopic, adaptive, carbon optimist); offer mark-up; risk aversion; annual capital budget; technologies it invests in; decision maker (`decisions.ExpectationBids` by default); this year's panel row |
 | **Plant** | `ukabm.agents.Plant` (data class; not an agent) one per row and zone of `data/fleet/fleet_2025.csv` (850 rows), plus nuclear units and pipeline blocks; grows with every award and project | owner; technology; zone; MW; first and last year of operation; support scheme (merchant, CfD, RO) with strike, contract end, whether paid at negative prices; CM agreement (price, first and last delivery year) and pre-2025 agreements; availability and efficiency where they differ from the technology; route (initial, pipeline, cfd, cm, dpa, merchant); profit history; consecutive loss years |
 | **Government** | `ukabm.institutions.TargetTracking` (default); `FixedRules`, `LeastCost`, `BillsFirst`, `Political` | 1 | target capacity path per technology; current administrative strike price (cap) per pot; last clearing strike per pot; rule parameters; log of rounds |
 | **System operator** | `ukabm.institutions.SystemOperator` (mode `standard`) | 1 | mode; reliability-standard parameters; log of targets |
@@ -81,7 +81,7 @@ Money is in real 2024 pounds, except in historical years run in money of the day
 ### I.iii Process overview and scheduling
 
 `GBMarketModel.step` runs once per year *y*, in this order. All firms act within a phase before the
-next phase starts; the model, not a Mesa scheduler, sets the order.
+next phase starts; the model, not a scheduler, sets the order.
 
 1. **Fleet of the year.** Plants with first year ≤ *y* ≤ last year are active (this is how the
    pipeline commissions and how closures take effect).
@@ -108,7 +108,7 @@ next phase starts; the model, not a Mesa scheduler, sets the order.
    round**; the **government tender for gas CCS and hydrogen power** (`dpa_round`); the **T-4 Capacity
    Market auction** (delivery *y* + 4); the **T-1 auction** (delivery *y* + 1); up to six **merchant
    investment decisions**, each preceded by a new forecast and a new random order of firms.
-10. **Records**: the annual results row, hourly series, the firm panel (Mesa `DataCollector`), then
+10. **Records**: the annual results row, hourly series, the firm panel, then
     *y* ← *y* + 1.
 
 Decisions in year *y* take effect after each technology's lead time (1–10 years), so the fleet of a
@@ -309,7 +309,7 @@ percentiles, negative hours), demand by component, generation and capacity by te
 exports, emissions and two carbon intensities (direct, and on NESO's accounting basis), CfD, RO and CM
 costs, the levy, system cost by component, battery revenue stack, retail prices, heat-pump homes, EV
 stock, gas network tariff, and network-stage results in network years. It also keeps hourly series per
-year (`hourly`), a panel of every firm and year from a Mesa `DataCollector` (`firm_panel`: profit,
+year (`hourly`), a panel of every firm and year (`firm_panel`: profit,
 capacity by technology, MW closed, MW committed by route), one row per auction pot and year
 (`auctions`), and the logs of the government and the system operator. `ukabm.gap` adds the planner's
 and the evaluator's costs, capacity by pathway and the present-value gap. `ukabm.outturn.compare` sets
@@ -321,7 +321,7 @@ a year's results against GB outturn.
 
 ### III.i Implementation details
 
-Python ≥ 3.11; Mesa ≥ 3 (agents and data collection); PyPSA ≥ 0.30 with the HiGHS solver (network
+Python ≥ 3.11, no ABM framework (Mesa was used until Dec 2026); PyPSA ≥ 0.30 with the HiGHS solver (network
 stage, planner, evaluator); NumPy, pandas, SciPy. Hourly market clearing is vectorised NumPy
 (`ukabm/market.py`). The package is MIT-licensed; see `README.md` for how to run it and
 [CONTRIBUTING.md](../CONTRIBUTING.md) for scripts.

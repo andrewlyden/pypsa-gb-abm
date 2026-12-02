@@ -58,9 +58,6 @@ class _Realised:
     def carbon_price(self, year):                      # Policy
         return self._base.carbon_price(year) * self._model.shock("carbon", year)
 
-import mesa
-
-ModelBase = mesa.Model
 PANEL_ROUTES = ("cfd", "cm", "merchant", "dpa")
 DPA_TECHS = ("gas_ccs", "h2_turbine")     # contracted by the government (Dispatchable Power Agreement, hydrogen to power)
 H2_BISECTION_STEPS = 8      # electrolysers' part-load volume to 1/256 of capacity
@@ -145,25 +142,10 @@ def _weighted_median(x, w):
     return float(x[o][np.searchsorted(c, 0.5 * c[-1])])
 
 
-class GBMarketModel(ModelBase):
-    # Mesa >= 3.5 defines Model.scenario (a mesa Scenario object, set in Model.__init__). This model
-    # uses `scenario` for its own dict of overrides, so keep Mesa's object in `_scenario` and the
-    # dict in `_ukabm_scenario`.
-    @property
-    def scenario(self) -> dict:
-        return self.__dict__.get("_ukabm_scenario", {})
-
-    @scenario.setter
-    def scenario(self, value):
-        if isinstance(value, dict):
-            self._ukabm_scenario = value
-        else:
-            self._scenario = value
-
+class GBMarketModel:
     def __init__(self, scenario: dict | None = None, data: PyPSAGBData | None = None,
                  start: int = 2025, end: int = 2050, seed: int = 42,
                  network_every: int = 5, network_hours: int = 96):
-        super().__init__(seed=seed)
         self.scenario = validate_scenario(scenario or {})    # an unknown key is an error
         self.rng = np.random.default_rng(seed)
         self._fe_seed = int(seed)             # forecast errors draw from their own generator (item 58)
@@ -232,11 +214,10 @@ class GBMarketModel(ModelBase):
         self.records, self.hourly = [], {}
         self.network_results = {}
         self.auction_log: list[dict] = []        # one row per auction pot and year (see auctions())
-        # Mesa DataCollector: one row per firm and year (see firm_panel())
-        fields = (["year", "profit_gbp", "capacity_mw", "retired_mw"] + [f"added_{r}_mw" for r in PANEL_ROUTES]
-                  + [f"cap_{t}_mw" for t in TECHS])
-        self.datacollector = mesa.DataCollector(
-            agent_reporters={k: (lambda a, k=k: a.panel.get(k, 0.0)) for k in fields})
+        # firm panel: one row per firm and year (see firm_panel())
+        self.panel_fields = (["year", "profit_gbp", "capacity_mw", "retired_mw"]
+                             + [f"added_{r}_mw" for r in PANEL_ROUTES] + [f"cap_{t}_mw" for t in TECHS])
+        self.panel_rows: list[dict] = []
 
     # ------------------------------------------------------------------ fleet
     def new_plant(self, owner, tech, zone, mw, online, retire=None, **kw):
@@ -2136,7 +2117,8 @@ class GBMarketModel(ModelBase):
                                        "ev": res["ev"], "h2": res["h2"], "export": res["export"],
                                        "load": res["base"] + res["heat"] + res["ev"]})   # inflexible load
         self._firm_rows(y, plants, n_before)
-        self.datacollector.collect(self)
+        self.panel_rows += [{"firm": g.name, **{k: g.panel.get(k, 0.0) for k in self.panel_fields}}
+                            for g in self.gencos]
         self.year += 1
 
     def _firm_rows(self, y, plants, n_before):
@@ -2156,14 +2138,11 @@ class GBMarketModel(ModelBase):
             g.panel = row
 
     def firm_panel(self) -> pd.DataFrame:
-        """One row per firm and year, from the Mesa DataCollector: profit (GBP), operating capacity (MW,
-        total and by technology), MW closed, and MW committed that year by route."""
-        df = self.datacollector.get_agent_vars_dataframe().reset_index()
-        names = {g.unique_id: g.name for g in self.gencos}
-        df = df[df["AgentID"].isin(names)]          # firms only (interconnector traders are agents too)
-        df.insert(0, "firm", df["AgentID"].map(names))
+        """One row per firm and year: profit (GBP), operating capacity (MW, total and by technology),
+        MW closed, and MW committed that year by route."""
+        df = pd.DataFrame(self.panel_rows, columns=["firm", *self.panel_fields])
         df["year"] = df["year"].astype(int)
-        return df.drop(columns=[c for c in ("Step", "AgentID") if c in df]).sort_values(["year", "firm"]).reset_index(drop=True)
+        return df.sort_values(["year", "firm"]).reset_index(drop=True)
 
     def auctions(self) -> pd.DataFrame:
         """One row per auction pot and year. CfD rounds: one row per technology (volume limit, accepted

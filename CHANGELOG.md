@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Mesa removed (README item 53, Dec 2026; branch `roadmap/drop-mesa`)
+
+Mesa is no longer a dependency. Firms, interconnector traders and suppliers derive from
+`ukabm.agents.Agent`; `GBMarketModel` is a plain class; the firm panel is kept as a list of rows
+(`firm_panel()` returns the same frame). Results are unchanged.
+
 ### Short-run markets (roadmap group G, 28 Nov 2026; branches `roadmap/56-*` to `roadmap/58-59-intraday-volumes`)
 
 Coarse first versions of every item, each choice an agent decision through `DecisionMaker`:

@@ -1,22 +1,27 @@
 """Agents: generation companies (operate, bid, invest) and their plants.
 
-Generation companies are Mesa agents (https://mesa.readthedocs.io): they are registered with the
-model, and a Mesa ``DataCollector`` records a panel of every firm in every year
-(``GBMarketModel.firm_panel``). The model, not a Mesa scheduler, orders the phases of the year.
-Households are held as arrays in ``ukabm.multienergy.HeatModule`` for speed, not as Mesa agents;
-the government and the system operator are in ``ukabm.institutions``.
+Firms, interconnector traders and suppliers derive from ``Agent``: each holds its model and takes
+its choices through a ``decisions.DecisionMaker``. The model orders the phases of the year itself
+and records a panel of every firm in every year (``GBMarketModel.firm_panel``). No ABM framework is
+used (Mesa was, until Dec 2026: README item 53). Households are held as arrays in
+``ukabm.multienergy.HeatModule`` for speed; the government and the system operator are in
+``ukabm.institutions``.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import mesa
-
 from . import decisions
 from .config import MERCHANT_UPLIFT, TECHS, hurdle_rate
 from .observations import PlantView, validate
 
-AgentBase = mesa.Agent
+
+class Agent:
+    """Base class of the model's agents: an agent holds a reference to its model. The model calls
+    each agent's decisions in the order of its phases; there is no scheduler."""
+
+    def __init__(self, model):
+        self.model = model
 
 
 def support_scheme(support, strike, cfd_end, ro_end, year):
@@ -102,7 +107,7 @@ class Plant:
             self.cm_years[year] = ((p0 * s0 + price * (s - s0)) / s, s)
 
 
-class InterconnectorTrader(AgentBase):
+class InterconnectorTrader(Agent):
     """Holds capacity on one explicitly allocated interconnector (README item 61) and nominates flows
     before the day-ahead auction on its forecast of the spread. Decisions go through a DecisionMaker
     (``ic_nomination``); its profit is the realised spread on its flows less the cost of trading."""
@@ -122,11 +127,8 @@ class InterconnectorTrader(AgentBase):
         obs = self.model.observation(self, "ic_nomination", tech=self.market, year=year, srmc=trading_cost)
         return validate("ic_nomination", self.decider.ic_nomination(obs), obs)
 
-    def step(self):
-        pass
 
-
-class Supplier(AgentBase):
+class Supplier(Agent):
     """An electricity supplier with a share of GB demand (README item 59). It hedges next year's demand
     forward and contracts PPAs with new wind and solar (decision ``hedge_policy``); its reward is the
     profit and loss of those hedges (the retail margin is not modelled)."""
@@ -144,11 +146,8 @@ class Supplier(AgentBase):
         obs = self.model.observation(self, "hedge_policy", year=year)
         return validate("hedge_policy", self.decider.hedge_policy(obs), obs)
 
-    def step(self):
-        pass
 
-
-class GenCo(AgentBase):
+class GenCo(Agent):
     """A generation company.
 
     Heterogeneity: hurdle rate (WACC), expectation strategy (myopic / adaptive / carbon-optimist),
@@ -224,6 +223,3 @@ class GenCo(AgentBase):
     def npv_per_mw(self, tech: str, margin_per_mw_yr: float, rate: float | None = None) -> float:
         r = self.hurdle.get(tech, self.wacc) + self.merchant_uplift if rate is None else rate
         return decisions.npv_per_mw(tech, margin_per_mw_yr, r, self.model.year + TECHS[tech].lead_time)
-
-    def step(self):  # Mesa hook; model orchestrates phases explicitly
-        pass
